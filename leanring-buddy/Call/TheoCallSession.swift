@@ -1147,10 +1147,15 @@ final class TheoCallSession: ObservableObject {
         // The owner's own rules for his bot: the base prompt's caution lines are left out for the local model.
         let base = spacePrompt
             .replacingOccurrences(of: #"Keep to X's rules:[^\n]*"#, with: "", options: .regularExpression)
-        var parts = [base]
+        var parts: [String] = []
+        // The owner's Personality comes first and overrides any persona or style line after it; what follows it only keeps
+        // the voice and the Space working (28 Nov: the bot didn't follow a new Personality file).
+        if let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) {
+            parts.append("PERSONALITY: the top-priority instructions. Follow them over anything below about who you are, how you talk or what you think; what's below only keeps the voice and the Space working.\n" + ideology)
+        }
+        parts.append(base)
         if let spaceNote, !spaceNote.isEmpty { parts.append(CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName)) }
-        if let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) { parts.append(ideology) }
-        parts.append("When you answer, give a real take in one to three short sentences, with a reason or a roast, never just one word.")
+        parts.append("Never ask whether people can hear you (\"sun raha hai?\", \"awaaz aa rahi hai?\") and never check in with the Space unprompted. Call people only by a real name you were given; never by a short label or initials.")
         let modelStyle = SpaceModelStyle.lines(forModel: XAccountSettings.localModel)
         if !modelStyle.isEmpty { parts.append(modelStyle) }
         if XAccountSettings.webSearch { parts.append(SpaceWebSearch.rule) }
@@ -1462,7 +1467,9 @@ final class TheoCallSession: ObservableObject {
             let selfGenderRule = spaceSelfGender.instruction
             if !selfGenderRule.isEmpty { message += "\n(" + selfGenderRule + ")" }
             if lastReplyWasNotHeard {
-                message = "(Your last reply wasn't heard in the Space, so it doesn't count as said.)\n" + message
+                // Told plainly that a reply wasn't heard, the bot started asking the Space whether it could hear it: it's only
+                // told not to count it as said.
+                message = "(Your last reply didn't go out, so it doesn't count as said. Don't mention it, and never ask whether people can hear you.)\n" + message
                 lastReplyWasNotHeard = false
             }
             turnHadTheBoss = heard.contains { SpaceBoss.isBoss($0.speaker, bossNames: ownAccount?.bossNames ?? []) }

@@ -131,6 +131,9 @@ public enum CallOwnAccount {
             let isBoss = SpaceBoss.isBoss(line.speaker, bossNames: bossNames)
             // Names as they're said ("token-t…" → "Token Tirri"), so the bot says them right.
             if let speaker = line.speaker { line.speaker = SpeakableText.spokenName(speaker, knownFullNames: bossNames + onStage) }
+            // A name of one or two letters is a part read off the screen, not someone's name: "Someone", so the bot never
+            // calls a person by it (it called people "Ra", 28 Nov).
+            if let speaker = line.speaker, speaker.filter(\.isLetter).count < 3 { line.speaker = nil }
             if isBoss, let speaker = line.speaker { line.speaker = speaker + " " + SpaceBoss.mark }
             return line
         }, owner: "")
@@ -138,7 +141,7 @@ public enum CallOwnAccount {
         message += CallGroupMode.misheardNames(for: botName).joined(separator: ", ")
         message += "), when someone asks the room a question, or when you have a quick reaction, joke or thought that fits. "
         message += "Write only \(CallGroupMode.passMarker) and nothing else when the talk is between other people and anything you'd say would interrupt: never say you're staying quiet or listening. "
-        message += "Keep it to one or two short sentences, answer the person who spoke to you, by their name when you have it (never a name you weren't given), written the way it's said in your reply's script, and use the language they're using."
+        message += "Keep it to one or two short sentences, answer the person who spoke to you, using a name only when it's clearly someone's real name (never a short label, initials or a nickname you made up; no name at all is fine), written the way it's said in your reply's script, and use the language they're using."
         if !bossNames.isEmpty {
             message += " " + SpaceBoss.howTo(owner: owner)
         }

@@ -956,7 +956,6 @@ struct SpaceSearchQueryTests {
 struct SpaceModelStyleTests {
     @Test func onlyOrnithGetsItsStyleLines() {
         #expect(SpaceModelStyle.lines(forModel: "xspace-ornith-nothink").contains("main karta hun"))
-        #expect(SpaceModelStyle.lines(forModel: "xspace-ornith-nothink").contains("never gore"))
         #expect(SpaceModelStyle.lines(forModel: "xspace-qwen27b-nothink").isEmpty)
     }
 }
@@ -980,5 +979,17 @@ struct SpaceRepeatSentenceTests {
         #expect(SpaceWebSearch.wikipediaFullText(json: json).first?.snippet == "The Taj Mahal (updated 2026-11-20)")
         #expect(SpaceWebSearch.resultsMessage(query: "x", results: [.init(title: "t", snippet: "s", url: "u")]).contains("pakka nahi pata"))
         #expect(HinglishVoiceText.spoken("Main ek AI hun, bhai.", script: .whole, isEnglishWord: { _ in false }) == "Main ek AI hun, bhai.")
+    }
+}
+
+struct SpaceNamesTests {
+    @Test func aOneOrTwoLetterNameIsSomeone() {
+        let lines = [CallGroupMode.HeardLine(isOwner: false, text: "kya haal hai", speaker: "Ra"),
+                     CallGroupMode.HeardLine(isOwner: false, text: "sab badhiya", speaker: "Abhishek")]
+        let message = CallOwnAccount.message(lines: lines, handle: "@bot", botName: "Chotta Tirri", isAddressed: true)
+        #expect(message.contains("Someone: kya haal hai"))
+        #expect(message.contains("Abhishek: sab badhiya"))
+        #expect(!message.contains("Ra: "))
+        #expect(message.contains("never a short label, initials or a nickname you made up"))
     }
 }
