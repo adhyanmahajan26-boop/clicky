@@ -71,7 +71,7 @@ SETTINGS = {
 DEFAULTS = {"webSearch": True, "banter": True, "repeatCheck": True, "replyLength": "short", "gapSeconds": 0.7,
             "yieldSeconds": 2.0, "voicePace": 1.1}
 # Which controls the running build already reads; the rest take effect after the next app restart.
-LIVE_NOW = {"webSearch"}
+LIVE_NOW = set(SETTINGS)
 
 LOCAL_MODEL = "xspace-ornith-nothink"
 LOG_MARKERS = {
