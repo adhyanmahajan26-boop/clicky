@@ -337,7 +337,7 @@ struct CallOwnAccountTests {
     }
 
     @Test func theBotWaitsForAClearPause() {
-        #expect(CallOwnAccount.pauseBeforeAnswering >= 1.2 && CallOwnAccount.pauseBeforeAnswering <= 1.5)
+        #expect(CallOwnAccount.pauseBeforeAnswering >= 0.8 && CallOwnAccount.pauseBeforeAnswering <= 1.5)
         #expect(CallOwnAccount.pauseBeforeAnswering > CallGroupMode.longestWaitSeconds)
     }
 
@@ -992,5 +992,30 @@ struct SpaceNamesTests {
         #expect(message.contains("Abhishek: sab badhiya"))
         #expect(!message.contains("Ra: "))
         #expect(message.contains("never a short label, initials or a nickname you made up"))
+    }
+}
+
+struct SpaceLocalPromptTests {
+    @Test func theLocalBrainGetsOnlyWhatTheAppNeeds() {
+        let rules = SpaceLocalPrompt.technicalRules(searches: true)
+        #expect(rules.contains(CallGroupMode.passMarker))
+        #expect(rules.contains("SEARCH:"))
+        #expect(rules.contains("don't claim to be human"))
+        for persona in ["roast", "witty", "naughty", "feminist", "Token Tirri", "one or two short sentences"] { #expect(!rules.contains(persona)) }
+        #expect(!SpaceLocalPrompt.technicalRules(searches: false).contains("SEARCH:"))
+        let lines = [CallGroupMode.HeardLine(isOwner: false, text: "kya scene hai", speaker: "Abhishek"),
+                     CallGroupMode.HeardLine(isOwner: false, text: "haan", speaker: "Ra")]
+        let message = SpaceLocalPrompt.message(lines: lines, isAddressed: true, bossNames: [], onStage: [])
+        #expect(message.contains("Abhishek: kya scene hai"))
+        #expect(message.contains("Someone: haan"))
+        #expect(message.contains("(Someone called you by name.)"))
+        #expect(!message.contains("Keep it to"))
+    }
+
+    @Test func aWaitingReplyIsNeverDropped() {
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 60, talkMovedOn: true, neverDrops: true) == .wait)
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.5, secondsWaiting: 60, talkMovedOn: true, neverDrops: true) == .start)
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.2, secondsWaiting: 1, talkMovedOn: false, neverDrops: true) == .wait)
+        #expect(CallOwnAccount.sarvamPace == 1.1)
     }
 }

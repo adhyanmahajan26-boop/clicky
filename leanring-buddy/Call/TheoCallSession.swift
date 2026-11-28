@@ -1134,7 +1134,7 @@ final class TheoCallSession: ObservableObject {
                                         systemPrompt: prompt, keepsHistory: true)
         if XAccountSettings.localOnly {
             callLog("📞 Space: thinking with the local model \(XAccountSettings.localModel) alone")
-            return FallbackConversation(primary: local, fallback: nil, firstWordLimitSeconds: 12)
+            return FallbackConversation(primary: local, fallback: nil, firstWordLimitSeconds: 60)
         }
         callLog("📞 Space: thinking with the local model \(XAccountSettings.localModel), Claude standing by")
         return FallbackConversation(primary: local, fallback: claude)
@@ -1144,21 +1144,11 @@ final class TheoCallSession: ObservableObject {
     /// LM Studio reuses its cache for them and each turn only adds what was said (first word in about 0.5 s, not 2.5 to 6).
     /// A changed note or ideology starts a new local conversation with the new prompt.
     private var localSpacePrompt: String {
-        // The owner's own rules for his bot: the base prompt's caution lines are left out for the local model.
-        let base = spacePrompt
-            .replacingOccurrences(of: #"Keep to X's rules:[^\n]*"#, with: "", options: .regularExpression)
+        // The owner's Personality is the whole persona: first and in full. After it only what the app needs to work
+        // (ClickyCore `SpaceLocalPrompt`): no base persona, standing note, style or limits of ours (28 Nov).
         var parts: [String] = []
-        // The owner's Personality comes first and overrides any persona or style line after it; what follows it only keeps
-        // the voice and the Space working (28 Nov: the bot didn't follow a new Personality file).
-        if let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) {
-            parts.append("PERSONALITY: the top-priority instructions. Follow them over anything below about who you are, how you talk or what you think; what's below only keeps the voice and the Space working.\n" + ideology)
-        }
-        parts.append(base)
-        if let spaceNote, !spaceNote.isEmpty { parts.append(CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName)) }
-        parts.append("Never ask whether people can hear you (\"sun raha hai?\", \"awaaz aa rahi hai?\") and never check in with the Space unprompted. Call people only by a real name you were given; never by a short label or initials.")
-        let modelStyle = SpaceModelStyle.lines(forModel: XAccountSettings.localModel)
-        if !modelStyle.isEmpty { parts.append(modelStyle) }
-        if XAccountSettings.webSearch { parts.append(SpaceWebSearch.rule) }
+        if let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) { parts.append(ideology) }
+        parts.append(SpaceLocalPrompt.technicalRules(searches: XAccountSettings.webSearch))
         return parts.joined(separator: "\n\n")
     }
     private var localPromptSignature = ""
@@ -1483,7 +1473,9 @@ final class TheoCallSession: ObservableObject {
             if usesLocal, localSpacePrompt != localPromptSignature { switchSpaceBrain() }
             if let fallback = brain as? FallbackConversation, !lean.isEmpty {
                 fallback.claudeText = message
-                message = lean
+                // The local brain gets only who said what (its Personality is in its system prompt).
+                message = SpaceLocalPrompt.message(lines: heard, isAddressed: isAddressed, bossNames: ownAccount?.bossNames ?? [],
+                                                   onStage: speakerWatcher?.onStage ?? [])
             }
             // A search asked for: the bot says its own "Ek sec, check karti hun" first, so no second filler of the app's.
             let asksForASearch = XAccountSettings.webSearch && CallOwnAccount.asksForASearch(words)
@@ -1713,8 +1705,8 @@ final class TheoCallSession: ObservableObject {
             speaksNoMoreThisTurn = true
             return
         }
-        // The same thing said again in other words isn't said (ClickyCore `SpaceRecentSentences`).
-        if spaceRecentSentences.isARepeat(sentence) {
+        // Repeats are no longer held back: the owner wants nothing of the bot's reply dropped or redone (28 Nov).
+        if false, spaceRecentSentences.isARepeat(sentence) {
             // Its first sentence a repeat: nothing of this reply is said, and it's asked once more for something new.
             // A repeat later in a reply is just left out.
             if !hasStartedSpeakingThisTurn, heldSentences.isEmpty, !regeneratedThisTurn, lastSpaceTurnMessage != nil {
@@ -1768,7 +1760,9 @@ final class TheoCallSession: ObservableObject {
                                                 // A reply waits for its quiet moment however the talk goes on (in a busy Space
                                                 // nearly every reply was dropped for it, 28 Nov); only the wait limit drops it.
                                                 talkMovedOn: false,
-                                                requiredQuiet: self.requiredQuietBeforeVoice) {
+                                                // The first real gap (0.4 s) is enough to start: waiting for a longer one
+                                                // made replies come very late in a busy Space (28 Nov).
+                                                requiredQuiet: SpaceFloor.quietBeforeStartingSeconds, neverDrops: true) {
                 case .start:
                     self.sentenceStartWaiter = nil
                     self.hasStartedSpeakingThisTurn = true

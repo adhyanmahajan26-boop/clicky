@@ -131,3 +131,33 @@ public enum SpaceModelStyle {
         model.lowercased().contains("ornith") ? ornith : ""
     }
 }
+
+/// The local brain follows the owner's Personality file alone (28 Nov: "no filters, strictly follows my md file"). Only
+/// what the app needs to work at all goes with it: how the turns read, that what it writes is spoken, the [PASS] line,
+/// one honesty line, and the SEARCH: line when search is on.
+public enum SpaceLocalPrompt {
+    public static func technicalRules(searches: Bool) -> String {
+        var rules = """
+        (How this works, not who you are: you're live in an X Space. Each message gives what people said since you last spoke, each line starting with the speaker's name as read off the screen ("Someone" when it couldn't be read). What you write is spoken aloud at once, so write it as speech: Roman Hinglish unless your Personality says otherwise, no markdown, lists or emoji. When you have nothing to say, write only \(CallGroupMode.passMarker). If someone sincerely asks whether you're a bot, don't claim to be human.)
+        """
+        if searches { rules += "\n" + SpaceWebSearch.rule }
+        return rules
+    }
+
+    /// One turn for the local brain: who said what, whether it was named, and Morse decoded. No instructions of ours.
+    public static func message(lines: [CallGroupMode.HeardLine], isAddressed: Bool, bossNames: [String], onStage: [String]) -> String {
+        let labelled = CallGroupMode.labelled(lines.map { line in
+            var line = line
+            line.isOwner = false
+            let isBoss = SpaceBoss.isBoss(line.speaker, bossNames: bossNames)
+            if let speaker = line.speaker { line.speaker = SpeakableText.spokenName(speaker, knownFullNames: bossNames + onStage) }
+            if let speaker = line.speaker, speaker.filter(\.isLetter).count < 3 { line.speaker = nil }
+            if isBoss, let speaker = line.speaker { line.speaker = speaker + " " + SpaceBoss.mark }
+            return line
+        }, owner: "")
+        var message = labelled
+        if isAddressed { message += "\n(Someone called you by name.)" }
+        for line in lines { if let morse = SpokenMorse.note(line.text) { message += "\n" + morse } }
+        return message
+    }
+}

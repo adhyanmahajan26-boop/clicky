@@ -38,7 +38,9 @@ public enum XHandle {
 public enum CallOwnAccount {
     /// The quiet on the Space's audio before the bot answers, named or not. A group call's 0.7 to 1 s had it starting
     /// over people catching a breath in a busy public Space (25 Nov).
-    public static let pauseBeforeAnswering = 1.3
+    /// 1.1 since 28 Nov (was 1.3): in a busy Space a 1.3 s pause rarely came and replies came very late. Still longer
+    /// than a group's own longest wait.
+    public static let pauseBeforeAnswering = 1.1
     /// The shorter quiet when the bot was just named and the words sound finished (a question, a full sentence): the
     /// owner's own rule for near-instant replies, still never over a voice.
     /// 0.5 s since 26 Nov: in a live Space most of the 4 s to an answer was waiting, and a named, finished question
@@ -60,7 +62,8 @@ public enum CallOwnAccount {
     /// clipping or breaks; the companion styles sounded breathy in a Space.
     public static let defaultSarvamSpeaker = "simran_enhi_customer"
     /// The voice's pace in a Space: neutral.
-    public static let sarvamPace = 1.0
+    /// 1.1 since 28 Nov: at 1.0 the owner found the voice slow in a Space.
+    public static let sarvamPace = 1.1
 
     /// Shown when a Space is joined: the two taps only a person may make.
     public static let joinNote = "In the bot's browser: tap Join, then Request to speak."

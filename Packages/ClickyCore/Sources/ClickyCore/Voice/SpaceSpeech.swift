@@ -203,8 +203,9 @@ public enum SpaceFloor {
     /// `requiredQuiet`: the quiet the turn needs before the bot's voice may start (`CallOwnAccount.pauseBeforeAnswering`):
     /// a reply that was started early, on the words so far, still waits for it.
     public static func startDecision(someoneIsSpeaking: Bool, quietSeconds: Double, secondsWaiting: Double, talkMovedOn: Bool,
-                                     requiredQuiet: Double = quietBeforeStartingSeconds) -> StartDecision {
-        if talkMovedOn || secondsWaiting > dropAfterWaitingSeconds { return .drop }
+                                     requiredQuiet: Double = quietBeforeStartingSeconds, neverDrops: Bool = false) -> StartDecision {
+        // `neverDrops`: a reply waits for its gap however long it takes (the owner's rule since 28 Nov).
+        if !neverDrops, talkMovedOn || secondsWaiting > dropAfterWaitingSeconds { return .drop }
         if someoneIsSpeaking || quietSeconds < max(quietBeforeStartingSeconds, requiredQuiet) { return .wait }
         return .start
     }
