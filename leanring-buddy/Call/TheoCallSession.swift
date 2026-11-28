@@ -1130,8 +1130,10 @@ final class TheoCallSession: ObservableObject {
         guard XAccountSettings.brain == "local" else { return claude }
         let prompt = localSpacePrompt
         localPromptSignature = prompt
+        // A spoken reply needs a few hundred tokens; asking for the 16k a thinking model gets made the server cut the
+        // conversation to fit it, and the bot lost its own last turns (28 Nov).
         let local = OneTurnConversation(model: BrainModel(provider: .api, modelIdentifier: "lmstudio/" + XAccountSettings.localModel),
-                                        systemPrompt: prompt, keepsHistory: true)
+                                        systemPrompt: prompt, keepsHistory: true, maxOutputTokens: 800)
         if XAccountSettings.localOnly {
             callLog("📞 Space: thinking with the local model \(XAccountSettings.localModel) alone")
             return FallbackConversation(primary: local, fallback: nil, firstWordLimitSeconds: 60)
@@ -1144,11 +1146,17 @@ final class TheoCallSession: ObservableObject {
     /// LM Studio reuses its cache for them and each turn only adds what was said (first word in about 0.5 s, not 2.5 to 6).
     /// A changed note or ideology starts a new local conversation with the new prompt.
     private var localSpacePrompt: String {
-        // The owner's Personality is the whole persona: first and in full. After it only what the app needs to work
-        // (ClickyCore `SpaceLocalPrompt`): no base persona, standing note, style or limits of ours (28 Nov).
+        // The owner's Personality is the whole persona: first and in full, no base persona of ours. After it the rules that
+        // keep the voice and the Space working (28 Nov, restored the same day): how turns read and how long a reply is
+        // (ClickyCore `SpaceLocalPrompt`), the owner's standing note, never asking whether people hear it, and the
+        // model's own grammar lines.
         var parts: [String] = []
         if let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) { parts.append(ideology) }
         parts.append(SpaceLocalPrompt.technicalRules(searches: XAccountSettings.webSearch))
+        if let spaceNote, !spaceNote.isEmpty { parts.append(CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName)) }
+        parts.append("Never ask whether people can hear you (\"sun raha hai?\", \"awaaz aa rahi hai?\") and never check in with the Space unprompted. Call people only by a real name you were given; never by a short label or initials.")
+        let modelStyle = SpaceModelStyle.lines(forModel: XAccountSettings.localModel)
+        if !modelStyle.isEmpty { parts.append(modelStyle) }
         return parts.joined(separator: "\n\n")
     }
     private var localPromptSignature = ""
@@ -1705,8 +1713,8 @@ final class TheoCallSession: ObservableObject {
             speaksNoMoreThisTurn = true
             return
         }
-        // Repeats are no longer held back: the owner wants nothing of the bot's reply dropped or redone (28 Nov).
-        if false, spaceRecentSentences.isARepeat(sentence) {
+        // The same thing said again in other words isn't said (ClickyCore `SpaceRecentSentences`), back since 28 Nov.
+        if spaceRecentSentences.isARepeat(sentence) {
             // Its first sentence a repeat: nothing of this reply is said, and it's asked once more for something new.
             // A repeat later in a reply is just left out.
             if !hasStartedSpeakingThisTurn, heldSentences.isEmpty, !regeneratedThisTurn, lastSpaceTurnMessage != nil {
@@ -1922,7 +1930,8 @@ final class TheoCallSession: ObservableObject {
             }
             guard let self, self.state != .ended, self.turnNumber == turn, !self.speaksNoMoreThisTurn else { return }
             if self.audio.loudestDecibelsSinceReset > -55 { return }
-            if !isRetry {
+            // The second try in Roman letters is gone: it could say again a line that had played (28 Nov).
+            if false, !isRetry {
                 callLog("📞 Space: that reply made no sound, saying it again in Roman letters")
                 self.audio.resetLoudness()
                 let roman = SpeakableText.speakable(text).applyingTransform(.toLatin, reverse: false) ?? text

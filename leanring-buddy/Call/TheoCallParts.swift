@@ -77,6 +77,7 @@ final class OneTurnConversation: ConversationBrain {
     private let model: BrainModel
     private let systemPrompt: String
     private let keepsHistory: Bool
+    private let maxOutputTokens: Int
     /// BrainCLIRunner and APIChat keep the earlier turns of one conversation under this id.
     private let conversationIdentifier = "conversation-\(UUID().uuidString.lowercased())"
     private var isStarted = false
@@ -88,10 +89,11 @@ final class OneTurnConversation: ConversationBrain {
     private var waiting: [WaitingTurn] = []
     var onEnded: ((String) -> Void)?
 
-    init(model: BrainModel, systemPrompt: String, keepsHistory: Bool) {
+    init(model: BrainModel, systemPrompt: String, keepsHistory: Bool, maxOutputTokens: Int = APIChat.roomForThinkingTokens) {
         self.model = model
         self.systemPrompt = systemPrompt
         self.keepsHistory = keepsHistory
+        self.maxOutputTokens = maxOutputTokens
     }
 
     var isRunning: Bool { isStarted }
@@ -126,13 +128,14 @@ final class OneTurnConversation: ConversationBrain {
         let model = model
         let systemPrompt = systemPrompt
         let sessionIdentifier = keepsHistory ? conversationIdentifier : nil
+        let maxOutputTokens = maxOutputTokens
         currentTask = Task { @MainActor [weak self] in
             let result: Result<String, Error>
             do {
                 // Room for a thinking model to think before it answers (an OpenAI-style server's own default can stop it first).
                 let finished = try await BrainCLIRunner.runTurn(model: model, systemPrompt: systemPrompt, contentBlocks: [.text(turn.text)] + turn.images,
                                                                 persistentSessionIdentifier: sessionIdentifier,
-                                                                maxOutputTokens: APIChat.roomForThinkingTokens,
+                                                                maxOutputTokens: maxOutputTokens,
                                                                 onTextChunk: { rawSoFar in
                     guard let self, !self.currentTurnWasInterrupted else { return }
                     // Never the thinking: APIChat already takes it out, and this catches any brain that writes it inline.

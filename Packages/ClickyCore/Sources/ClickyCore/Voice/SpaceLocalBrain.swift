@@ -132,19 +132,23 @@ public enum SpaceModelStyle {
     }
 }
 
-/// The local brain follows the owner's Personality file alone (28 Nov: "no filters, strictly follows my md file"). Only
-/// what the app needs to work at all goes with it: how the turns read, that what it writes is spoken, the [PASS] line,
-/// one honesty line, and the SEARCH: line when search is on.
+/// The local brain's rules after the owner's Personality file: how the turns read, that what it writes is spoken, how long
+/// a reply is, the [PASS] line, one honesty line, and the SEARCH: line when search is on. The Personality comes first and
+/// decides who the bot is; the content filter stays off (28 Nov). The length rule came back the same day: without it
+/// replies ran long and looped.
 public enum SpaceLocalPrompt {
     public static func technicalRules(searches: Bool) -> String {
         var rules = """
-        (How this works, not who you are: you're live in an X Space. Each message gives what people said since you last spoke, each line starting with the speaker's name as read off the screen ("Someone" when it couldn't be read). What you write is spoken aloud at once, so write it as speech: Roman Hinglish unless your Personality says otherwise, no markdown, lists or emoji. When you have nothing to say, write only \(CallGroupMode.passMarker). If someone sincerely asks whether you're a bot, don't claim to be human.)
+        (How this works, not who you are: you're live in an X Space. Each message gives what people said since you last spoke, each line starting with the speaker's name as read off the screen ("Someone" when it couldn't be read). What you write is spoken aloud at once, so write it as speech: Roman Hinglish unless your Personality says otherwise, no markdown, lists or emoji. Keep each reply to one or two short sentences, starting with a short first sentence of three to six words, and say something new each time. When you have nothing to say, write only \(CallGroupMode.passMarker). If someone sincerely asks whether you're a bot, don't claim to be human.)
         """
         if searches { rules += "\n" + SpaceWebSearch.rule }
         return rules
     }
 
-    /// One turn for the local brain: who said what, whether it was named, and Morse decoded. No instructions of ours.
+    /// The reminder at the end of each turn, so the length holds deep into a long Space.
+    public static let turnReminder = "(One or two short sentences, something new, or only \(CallGroupMode.passMarker).)"
+
+    /// One turn for the local brain: who said what, whether it was named, Morse decoded, and the length reminder.
     public static func message(lines: [CallGroupMode.HeardLine], isAddressed: Bool, bossNames: [String], onStage: [String]) -> String {
         let labelled = CallGroupMode.labelled(lines.map { line in
             var line = line
@@ -158,6 +162,7 @@ public enum SpaceLocalPrompt {
         var message = labelled
         if isAddressed { message += "\n(Someone called you by name.)" }
         for line in lines { if let morse = SpokenMorse.note(line.text) { message += "\n" + morse } }
+        message += "\n" + turnReminder
         return message
     }
 }

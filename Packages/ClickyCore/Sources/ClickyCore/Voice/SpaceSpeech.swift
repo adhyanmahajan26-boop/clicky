@@ -181,7 +181,8 @@ public enum SpaceFloor {
     /// Another voice on the Space's audio this long while the bot talks makes it stop. Laughs and "haan" are shorter.
     public static let yieldAfterOtherVoiceSeconds = 2.0
     /// Quiet needed before a reply that waited starts.
-    public static let quietBeforeStartingSeconds = 0.4
+    /// 0.7 s since 28 Nov (was 0.4): at 0.4 s it started in breaths mid-sentence and was talked over and had to stop.
+    public static let quietBeforeStartingSeconds = 0.7
     /// A reply that couldn't start within this long of being ready is dropped: the moment has passed. 10 s since 28 Nov:
     /// in a busy Space 26 of 38 replies were dropped at 4 s and the bot hardly spoke.
     public static let dropAfterWaitingSeconds = 10.0

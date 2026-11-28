@@ -21,7 +21,7 @@ public enum SpaceWebSearch {
 
     /// The instruction for the local model's system prompt.
     public static let rule = """
-    You can search the web. Only when someone asks you to search, Google, check or look something up, or asks for the latest news or a fact you'd need to check: write one short line first ("Ek sec, check karta hun."), then on its own line write SEARCH: followed by a short search query in English, and stop there. You'll get the results in the next message, and then you answer from them. Never write SEARCH: when nobody asked.
+    You can search the web. Only when someone asks you to search, Google, check or look something up, or asks for the latest news or a fact you'd need to check: write one short line first ("Ek sec, check karta hun."), then on its own line write SEARCH: followed by a short search query in English, and stop there. You'll get the results in the next message, and then you answer from them in one or two short sentences. Never write SEARCH: when nobody asked.
     """
 
     /// The query in a line the model wrote, or nil when the line isn't a search.

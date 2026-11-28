@@ -591,7 +591,8 @@ struct SpaceFloorTests {
     @Test func itNeverStartsOverSomeoneAndDropsAStaleReply() {
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 1, talkMovedOn: false) == .wait)
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.2, secondsWaiting: 1, talkMovedOn: false) == .wait)
-        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.5, secondsWaiting: 1, talkMovedOn: false) == .start)
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.5, secondsWaiting: 1, talkMovedOn: false) == .wait)   // a breath
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.75, secondsWaiting: 1, talkMovedOn: false) == .start)
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 4.5, talkMovedOn: false) == .wait)
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 10.5, talkMovedOn: false) == .drop)
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 1, secondsWaiting: 1, talkMovedOn: true) == .drop)
@@ -1001,7 +1002,8 @@ struct SpaceLocalPromptTests {
         #expect(rules.contains(CallGroupMode.passMarker))
         #expect(rules.contains("SEARCH:"))
         #expect(rules.contains("don't claim to be human"))
-        for persona in ["roast", "witty", "naughty", "feminist", "Token Tirri", "one or two short sentences"] { #expect(!rules.contains(persona)) }
+        for persona in ["roast", "witty", "naughty", "feminist", "Token Tirri"] { #expect(!rules.contains(persona)) }
+        #expect(rules.contains("one or two short sentences"))
         #expect(!SpaceLocalPrompt.technicalRules(searches: false).contains("SEARCH:"))
         let lines = [CallGroupMode.HeardLine(isOwner: false, text: "kya scene hai", speaker: "Abhishek"),
                      CallGroupMode.HeardLine(isOwner: false, text: "haan", speaker: "Ra")]
@@ -1009,12 +1011,13 @@ struct SpaceLocalPromptTests {
         #expect(message.contains("Abhishek: kya scene hai"))
         #expect(message.contains("Someone: haan"))
         #expect(message.contains("(Someone called you by name.)"))
-        #expect(!message.contains("Keep it to"))
+        #expect(message.hasSuffix(SpaceLocalPrompt.turnReminder))
     }
 
     @Test func aWaitingReplyIsNeverDropped() {
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 60, talkMovedOn: true, neverDrops: true) == .wait)
-        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.5, secondsWaiting: 60, talkMovedOn: true, neverDrops: true) == .start)
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.75, secondsWaiting: 60, talkMovedOn: true, neverDrops: true) == .start)
+        #expect(SpaceFloor.quietBeforeStartingSeconds == 0.7)
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.2, secondsWaiting: 1, talkMovedOn: false, neverDrops: true) == .wait)
         #expect(CallOwnAccount.sarvamPace == 1.1)
     }
