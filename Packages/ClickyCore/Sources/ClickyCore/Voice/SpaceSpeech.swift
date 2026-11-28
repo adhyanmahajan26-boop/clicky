@@ -188,8 +188,9 @@ public enum SpaceFloor {
     public static let dropAfterWaitingSeconds = 10.0
 
     /// Whether the bot stops talking now: another voice has gone on for `otherVoiceSeconds` while it speaks.
-    public static func yields(otherVoiceSeconds: Double) -> Bool {
-        otherVoiceSeconds > yieldAfterOtherVoiceSeconds
+    /// `after`: the owner's own yield time from the dashboard, when set.
+    public static func yields(otherVoiceSeconds: Double, after: Double = yieldAfterOtherVoiceSeconds) -> Bool {
+        otherVoiceSeconds > after
     }
 
     public enum StartDecision: Equatable, Sendable {
@@ -204,10 +205,12 @@ public enum SpaceFloor {
     /// `requiredQuiet`: the quiet the turn needs before the bot's voice may start (`CallOwnAccount.pauseBeforeAnswering`):
     /// a reply that was started early, on the words so far, still waits for it.
     public static func startDecision(someoneIsSpeaking: Bool, quietSeconds: Double, secondsWaiting: Double, talkMovedOn: Bool,
-                                     requiredQuiet: Double = quietBeforeStartingSeconds, neverDrops: Bool = false) -> StartDecision {
+                                     requiredQuiet: Double = quietBeforeStartingSeconds, neverDrops: Bool = false,
+                                     minimumQuiet: Double = quietBeforeStartingSeconds) -> StartDecision {
         // `neverDrops`: a reply waits for its gap however long it takes (the owner's rule since 28 Nov).
         if !neverDrops, talkMovedOn || secondsWaiting > dropAfterWaitingSeconds { return .drop }
-        if someoneIsSpeaking || quietSeconds < max(quietBeforeStartingSeconds, requiredQuiet) { return .wait }
+        // `minimumQuiet`: the shortest gap the bot starts in (the owner's gap wait from the dashboard, when set).
+        if someoneIsSpeaking || quietSeconds < max(minimumQuiet, requiredQuiet) { return .wait }
         return .start
     }
 }

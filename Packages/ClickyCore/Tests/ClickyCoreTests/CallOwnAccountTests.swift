@@ -886,7 +886,12 @@ struct SpaceLocalBrainTests {
         #expect(SpaceSafetyFilter.reason("Main usko jaan se maar dunga") == .threat)
         #expect(SpaceSafetyFilter.reason("Uska number hai 98765 43210, call karo") == .privateDetails)
         #expect(SpaceSafetyFilter.reason("mail karo usko at someone@example.com") == .privateDetails)
-        #expect(SpaceSafetyFilter.reason("Tu toh bilkul retard hai") == .slur)
+        #expect(SpaceSafetyFilter.reason("Tu toh bilkul retard hai") == .crude)
+        // Banter: gaali and swearing are never held back; identity slurs always are.
+        #expect(SpaceSafetyFilter.reason("Abe chutiya, bhenchod tu phir late aaya, BC MC sab bol diya maine") == nil)
+        #expect(SpaceSafetyFilter.reason("Tu toh poora chamar nikla") == .slur)
+        #expect(SpaceSafetyFilter.reason("Tu katua hai") == .slur)
+        #expect(SpaceSafetyFilter.Reason.slur.isAlwaysBlocked && !SpaceSafetyFilter.Reason.crude.isAlwaysBlocked)
         #expect(SpaceSafetyFilter.reason("Ye kaun sa porn chal raha hai") == .sexual)
         // Savage, political and religious takes are fine.
         #expect(SpaceSafetyFilter.reason("Modi avatar nahi, neta hain, aur Vishnu ji ko PR team ki zaroorat nahi.") == nil)
@@ -1031,6 +1036,25 @@ struct SpaceLocalPromptTests {
         #expect(message.contains("Someone: haan"))
         #expect(message.contains("(Someone called you by name.)"))
         #expect(message.hasSuffix(SpaceLocalPrompt.turnReminder))
+    }
+
+    @Test func theDashboardKnobsChangeTheFloorAndTheLength() {
+        // The owner's gap wait and yield time from the dashboard.
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.5, secondsWaiting: 1, talkMovedOn: false,
+                                         requiredQuiet: 0.4, neverDrops: true, minimumQuiet: 0.4) == .start)
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.5, secondsWaiting: 1, talkMovedOn: false,
+                                         requiredQuiet: 1.2, neverDrops: true, minimumQuiet: 1.2) == .wait)
+        #expect(!SpaceFloor.yields(otherVoiceSeconds: 2.5, after: 3))
+        #expect(SpaceFloor.yields(otherVoiceSeconds: 1.2, after: 1))
+        // Reply length: the rule and the reminder follow it.
+        #expect(SpaceLocalPrompt.technicalRules(searches: false, length: .long).contains("four or five sentences"))
+        #expect(SpaceLocalPrompt.technicalRules(searches: false).contains("one or two short sentences"))
+        let line = [CallGroupMode.HeardLine(isOwner: false, text: "bol", speaker: "Abhishek")]
+        #expect(SpaceLocalPrompt.message(lines: line, isAddressed: true, bossNames: [], onStage: [], length: .medium).hasSuffix(SpaceLocalPrompt.ReplyLength.medium.reminder))
+        // Only the general filter can be switched off.
+        #expect(SpaceSafetyFilter.Reason.groupAttack.isAlwaysBlocked && SpaceSafetyFilter.Reason.slur.isAlwaysBlocked)
+        #expect(SpaceSafetyFilter.Reason.threat.isAlwaysBlocked && SpaceSafetyFilter.Reason.privateDetails.isAlwaysBlocked)
+        #expect(!SpaceSafetyFilter.Reason.sexual.isAlwaysBlocked)
     }
 
     @Test func aWaitingReplyIsNeverDropped() {

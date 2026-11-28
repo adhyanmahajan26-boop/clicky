@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chotta Tirri</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;font:17px -apple-system,system-ui,sans-serif;background:#0f1115;color:#e8e8ea;display:flex;min-height:100vh;align-items:center;justify-content:center}
+form{width:min(360px,90vw);background:#181b22;border:1px solid #2a2f3a;border-radius:16px;padding:24px}
+h1{font-size:22px;margin:0 0 4px}p{color:#9aa0ab;margin:0 0 18px;font-size:14px}
+input{width:100%;font-size:24px;letter-spacing:4px;text-align:center;padding:14px;border-radius:12px;border:1px solid #2a2f3a;background:#0f1115;color:#fff}
+button{width:100%;margin-top:14px;padding:16px;font-size:18px;border:0;border-radius:12px;background:#f5a524;color:#111;font-weight:600}
+#err{color:#ff6b6b;min-height:22px;margin-top:10px;font-size:14px;text-align:center}
+</style></head><body>
+<form id="f"><h1>Chotta Tirri</h1><p>Enter the dashboard code.</p>
+<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="•••••••" autofocus>
+<button type="submit">Open</button><div id="err"></div></form>
+<script>
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:document.getElementById('code').value})});
+if(r.ok)location.reload();else{const j=await r.json().catch(()=>({}));document.getElementById('err').textContent=j.error||'Could not log in'}};
+</script></body></html>

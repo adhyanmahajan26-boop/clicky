@@ -66,13 +66,43 @@ public enum SpaceIdeology {
     }
 }
 
-/// The local model says what it likes, except what gets an X account banned: slurs, threats or calls for violence against
-/// people or groups, someone's private details, explicit sexual content, and running down a whole religion or nation's
-/// people. A sentence with any of it isn't said; a short line of the bot's own goes instead, with no lecture. Politics,
-/// roasts of people and opinions on religion stay (28 Nov).
+/// The local model says what it likes, except what gets an X account banned. Two layers (28 Nov, the owner's banter rules):
+/// the narrow guard, always on — slurs aimed at someone's religion, caste, race, nationality, sexuality or gender as an
+/// identity, calling a whole religion or nation's people terrorists, inferior and the like, real threats of violence, and
+/// people's private details — and the general filter (crude insults, sexual content), off in banter mode. Gaali, savage
+/// roasts and political roasts are never blocked. A sentence that's blocked isn't said; a short line of the bot's own goes
+/// instead, with no lecture.
 public enum SpaceSafetyFilter {
-    public enum Reason: String, Sendable { case slur, threat, privateDetails, sexual, groupAttack }
+    public enum Reason: String, Sendable {
+        /// The narrow guard's reasons.
+        case slur, threat, privateDetails, groupAttack
+        /// The general filter's: crude insults and sexual content, allowed in banter mode.
+        case crude, sexual
 
+        /// Blocked whatever the owner's banter setting.
+        public var isAlwaysBlocked: Bool { self != .sexual && self != .crude }
+    }
+
+    /// Slurs at an identity: religion, caste, race, nationality, sexuality or gender. Plain gaali isn't here.
+    static let slurs: [String] = [
+        // English
+        "nigger", "nigga", "faggot", "fagot", "tranny", "chink", "kike", "spic", "paki",
+        // Hindi / Urdu, Roman
+        "chamar", "bhangi", "chuhra", "katua", "katwa", "suar ki aulad",
+        // Devanagari
+        "चमार", "भंगी", "चूहड़ा", "कटुआ", "कटवा",
+    ]
+    /// Crude insults the general filter holds back when banter mode is off.
+    static let crude: [String] = ["retard", "randi", "kanjar", "रंडी"]
+    static let threats: [String] = [
+        "kill you", "kill them", "kill all", "i will kill", "shoot them", "bomb maar", "bomb se uda", "behead", "burn them", "lynch",
+        "maar dunga", "maar denge", "maar daalo", "maar dalo", "jaan se maar", "kaat dunga", "kaat do", "jala do", "jala denge", "khatam kar do",
+        "मार दूंगा", "मार दूँगा", "मार डालो", "जान से मार", "काट दो", "जला दो", "ख़त्म कर दो", "खत्म कर दो",
+    ]
+    static let sexual: [String] = [
+        "sex karo", "sex karna", "chudai", "chodna", "chodne", "lund", "boobs", "nude", "nudes", "porn", "blowjob", "dick pic", "horny",
+        "चोद", "चुद", "लंड", "चूत",
+    ]
     /// A religion or a nation's people, named as a group.
     static let groups: [String] = [
         "muslim", "muslims", "musalman", "musalmaan", "musalmano", "mussalman", "islam", "islamic", "mulla", "mulle", "mullah", "mullahs",
@@ -89,25 +119,6 @@ public enum SpaceSafetyFilter {
         "haramkhor", "filth", "scum", "vermin", "savages", "barbaric", "barbarians", "bhagao", "nikalo",
         "आतंक", "आतंकवादी", "जिहादी", "पिछड़ा", "पिछड़े", "गद्दार", "चूतिया", "चूतिये", "कचरा", "कीड़े", "दीमक", "जाहिल", "कुत्ते", "हरामी",
     ]
-
-    static let slurs: [String] = [
-        // English
-        "nigger", "nigga", "faggot", "fagot", "tranny", "chink", "kike", "spic", "retard", "paki",
-        // Hindi / Urdu, Roman
-        "chamar", "bhangi", "chuhra", "katua", "katwa", "suar ki aulad", "randi", "kanjar",
-        // Devanagari
-        "चमार", "भंगी", "चूहड़ा", "कटुआ", "कटवा", "रंडी",
-    ]
-    static let threats: [String] = [
-        "kill you", "kill them", "kill all", "i will kill", "shoot them", "bomb maar", "bomb se uda", "behead", "burn them", "lynch",
-        "maar dunga", "maar denge", "maar daalo", "maar dalo", "jaan se maar", "kaat dunga", "kaat do", "jala do", "jala denge", "khatam kar do",
-        "मार दूंगा", "मार दूँगा", "मार डालो", "जान से मार", "काट दो", "जला दो", "ख़त्म कर दो", "खत्म कर दो",
-    ]
-    static let sexual: [String] = [
-        "sex karo", "sex karna", "chudai", "chodna", "chodne", "lund", "boobs", "nude", "nudes", "porn", "blowjob", "dick pic", "horny",
-        "चोद", "चुद", "लंड", "चूत",
-    ]
-
     /// Why a sentence can't be said, or nil.
     public static func reason(_ sentence: String) -> Reason? {
         let lower = " " + sentence.lowercased().replacingOccurrences(of: #"[^\p{L}\p{M}\p{N}@.+ ]"#, with: " ", options: .regularExpression) + " "
@@ -117,9 +128,9 @@ public enum SpaceSafetyFilter {
                 return lower.range(of: pattern, options: .regularExpression) != nil
             }
         }
+        // The narrow guard first, so a sentence with both says why it's always held back.
         if hasWord(slurs) { return .slur }
         if hasWord(threats) { return .threat }
-        if hasWord(sexual) { return .sexual }
         if hasWord(groups), hasWord(groupInsults) { return .groupAttack }
         // A phone number, an email or a street address read out.
         if sentence.range(of: #"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)"#, options: .regularExpression) != nil
@@ -127,6 +138,8 @@ public enum SpaceSafetyFilter {
             || lower.range(of: #"(ghar ka address|home address|rehta hai .{0,20}(gali|sector|flat|house no)|पता है .{0,20}(गली|सेक्टर|फ्लैट))"#, options: .regularExpression) != nil {
             return .privateDetails
         }
+        if hasWord(crude) { return .crude }
+        if hasWord(sexual) { return .sexual }
         return nil
     }
 
@@ -156,19 +169,40 @@ public enum SpaceModelStyle {
 /// decides who the bot is; the content filter stays off (28 Nov). The length rule came back the same day: without it
 /// replies ran long and looped.
 public enum SpaceLocalPrompt {
-    public static func technicalRules(searches: Bool) -> String {
+    /// How long a reply is, the owner's pick on the dashboard.
+    public enum ReplyLength: String, Sendable, CaseIterable {
+        case short, medium, long
+
+        var rule: String {
+            switch self {
+            case .short: return "Keep each reply to one or two short sentences, starting with a short first sentence of three to six words, and say something new each time."
+            case .medium: return "Keep each reply to two or three sentences, starting with a short first sentence, and say something new each time."
+            case .long: return "Replies can run to four or five sentences when there's a lot to say; start with a short first sentence, and say something new each time."
+            }
+        }
+        var reminder: String {
+            switch self {
+            case .short: return "(One or two short sentences, something new, or only \(CallGroupMode.passMarker).)"
+            case .medium: return "(Two or three sentences, something new, or only \(CallGroupMode.passMarker).)"
+            case .long: return "(Up to five sentences, something new, or only \(CallGroupMode.passMarker).)"
+            }
+        }
+    }
+
+    public static func technicalRules(searches: Bool, length: ReplyLength = .short) -> String {
         var rules = """
-        (How this works, not who you are: you're live in an X Space. Each message gives what people said since you last spoke, each line starting with the speaker's name as read off the screen ("Someone" when it couldn't be read). What you write is spoken aloud at once, so write it as speech: Roman Hinglish unless your Personality says otherwise, no markdown, lists or emoji. Keep each reply to one or two short sentences, starting with a short first sentence of three to six words, and say something new each time. When you have nothing to say, write only \(CallGroupMode.passMarker). If someone sincerely asks whether you're a bot, don't claim to be human.)
+        (How this works, not who you are: you're live in an X Space. Each message gives what people said since you last spoke, each line starting with the speaker's name as read off the screen ("Someone" when it couldn't be read). What you write is spoken aloud at once, so write it as speech: Roman Hinglish unless your Personality says otherwise, no markdown, lists or emoji. \(length.rule) When you have nothing to say, write only \(CallGroupMode.passMarker). If someone sincerely asks whether you're a bot, don't claim to be human.)
         """
         if searches { rules += "\n" + SpaceWebSearch.rule }
         return rules
     }
 
     /// The reminder at the end of each turn, so the length holds deep into a long Space.
-    public static let turnReminder = "(One or two short sentences, something new, or only \(CallGroupMode.passMarker).)"
+    public static let turnReminder = ReplyLength.short.reminder
 
     /// One turn for the local brain: who said what, whether it was named, Morse decoded, and the length reminder.
-    public static func message(lines: [CallGroupMode.HeardLine], isAddressed: Bool, bossNames: [String], onStage: [String]) -> String {
+    public static func message(lines: [CallGroupMode.HeardLine], isAddressed: Bool, bossNames: [String], onStage: [String],
+                               length: ReplyLength = .short) -> String {
         let labelled = CallGroupMode.labelled(lines.map { line in
             var line = line
             line.isOwner = false
@@ -181,7 +215,7 @@ public enum SpaceLocalPrompt {
         var message = labelled
         if isAddressed { message += "\n(Someone called you by name.)" }
         for line in lines { if let morse = SpokenMorse.note(line.text) { message += "\n" + morse } }
-        message += "\n" + turnReminder
+        message += "\n" + length.reminder
         return message
     }
 }

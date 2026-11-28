@@ -629,7 +629,7 @@ final class TheoCallSession: ObservableObject {
             let picked = ownSpeaker ?? fallback
             let speaker = isOwnAccount && SarvamClient.v4VoiceGroups.contains(where: { $0.speakers.contains(picked) })
                 ? picked : SarvamClient.speaker(picked, in: voiceLanguage.setting)
-            let pace = isOwnAccount ? CallOwnAccount.sarvamPace : SarvamVoiceConfig.pace
+            let pace = isOwnAccount ? XAccountSettings.voicePace : SarvamVoiceConfig.pace
             let sarvam = SarvamCallVoice(audio: audio, apiKey: key, speaker: speaker, languageCode: voiceLanguage.code, pace: pace)
             use(voice: sarvam)
         } else {
@@ -801,7 +801,7 @@ final class TheoCallSession: ObservableObject {
         if gate.isSpeaking { spaceVoiceEndedAt = nil }
         let botIsTalking = audio.isVoicePlaying || state == .speaking
         talkOverSeconds = botIsTalking && gate.isSpeaking ? talkOverSeconds + CallAudioBlock.seconds : 0
-        if botIsTalking, SpaceFloor.yields(otherVoiceSeconds: talkOverSeconds) {
+        if botIsTalking, SpaceFloor.yields(otherVoiceSeconds: talkOverSeconds, after: isOwnAccount ? XAccountSettings.yieldSeconds : SpaceFloor.yieldAfterOtherVoiceSeconds) {
             callLog("📞 Space: someone kept talking over it for 2 s, stopping")
             talkOverSeconds = 0
             stopSpeakingThisTurn()
@@ -1152,7 +1152,7 @@ final class TheoCallSession: ObservableObject {
         // model's own grammar lines.
         var parts: [String] = []
         if let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) { parts.append(ideology) }
-        parts.append(SpaceLocalPrompt.technicalRules(searches: XAccountSettings.webSearch))
+        parts.append(SpaceLocalPrompt.technicalRules(searches: XAccountSettings.webSearch, length: XAccountSettings.replyLength))
         if let spaceNote, !spaceNote.isEmpty { parts.append(CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName)) }
         parts.append("Never ask whether people can hear you (\"sun raha hai?\", \"awaaz aa rahi hai?\") and never check in with the Space unprompted. Call people only by a real name you were given; never by a short label or initials.")
         let modelStyle = SpaceModelStyle.lines(forModel: XAccountSettings.localModel)
@@ -1483,7 +1483,7 @@ final class TheoCallSession: ObservableObject {
                 fallback.claudeText = message
                 // The local brain gets only who said what (its Personality is in its system prompt).
                 message = SpaceLocalPrompt.message(lines: heard, isAddressed: isAddressed, bossNames: ownAccount?.bossNames ?? [],
-                                                   onStage: speakerWatcher?.onStage ?? [])
+                                                   onStage: speakerWatcher?.onStage ?? [], length: XAccountSettings.replyLength)
             }
             // A search asked for: the bot says its own "Ek sec, check karti hun" first, so no second filler of the app's.
             let asksForASearch = XAccountSettings.webSearch && CallOwnAccount.asksForASearch(words)
@@ -1714,7 +1714,7 @@ final class TheoCallSession: ObservableObject {
             return
         }
         // The same thing said again in other words isn't said (ClickyCore `SpaceRecentSentences`), back since 28 Nov.
-        if spaceRecentSentences.isARepeat(sentence) {
+        if XAccountSettings.repeatCheck, spaceRecentSentences.isARepeat(sentence) {
             // Its first sentence a repeat: nothing of this reply is said, and it's asked once more for something new.
             // A repeat later in a reply is just left out.
             if !hasStartedSpeakingThisTurn, heldSentences.isEmpty, !regeneratedThisTurn, lastSpaceTurnMessage != nil {
@@ -1735,7 +1735,9 @@ final class TheoCallSession: ObservableObject {
         }
         // On the local model, only when the owner turns it on: the few things that get an X account banned aren't said
         // (ClickyCore `SpaceSafetyFilter`). Off by default: the owner wants the bot to speak naturally.
-        if brain is FallbackConversation, XAccountSettings.contentFilter, let reason = SpaceSafetyFilter.reason(sentence) {
+        // Identity slurs, threats, private details and attacks on a whole religion or nation are always held back; banter
+        // mode (on unless the owner turns it off) lets the rest through (ClickyCore `SpaceSafetyFilter.Reason.isAlwaysBlocked`).
+        if brain is FallbackConversation, let reason = SpaceSafetyFilter.reason(sentence), reason.isAlwaysBlocked || !XAccountSettings.banter {
             callLog("📞 Space: held back a sentence (\(reason.rawValue))")
             sentence = SpaceSafetyFilter.deflection(turn: turnNumber)
             speaksNoMoreThisTurn = true
@@ -1770,7 +1772,8 @@ final class TheoCallSession: ObservableObject {
                                                 talkMovedOn: false,
                                                 // The first real gap (0.4 s) is enough to start: waiting for a longer one
                                                 // made replies come very late in a busy Space (28 Nov).
-                                                requiredQuiet: SpaceFloor.quietBeforeStartingSeconds, neverDrops: true) {
+                                                requiredQuiet: XAccountSettings.gapSeconds, neverDrops: true,
+                                                minimumQuiet: XAccountSettings.gapSeconds) {
                 case .start:
                     self.sentenceStartWaiter = nil
                     self.hasStartedSpeakingThisTurn = true
@@ -1924,7 +1927,10 @@ final class TheoCallSession: ObservableObject {
             for _ in 0..<120 {
                 guard let self, self.state != .ended, self.turnNumber == turn else { return }
                 // A reply still waiting for a quiet moment hasn't failed: it was taken as silent and said again over people.
+                // Nor has one whose first audio is still on its way (the brain still writing, the voice's first piece not
+                // back): checking then took it for silent just before it played (28 Nov, 4 of 5 "not heard").
                 let stillWaiting = !self.heldSentences.isEmpty || self.sentenceStartWaiter != nil
+                    || (self.replyInProgress && !self.turnHasSounded)
                 if !stillWaiting && !self.audio.isVoicePlaying && self.state != .speaking { break }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }

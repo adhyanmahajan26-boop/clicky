@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chotta Tirri control</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--dim:#9aa0ab;--acc:#f5a524;--ok:#3ecf8e;--bad:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;font:16px -apple-system,system-ui,sans-serif;background:var(--bg);color:#e8e8ea;padding:12px;max-width:760px;margin:auto}
+h1{font-size:22px;margin:6px 0 12px;display:flex;justify-content:space-between;align-items:center}h2{font-size:16px;margin:0 0 10px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.stat{background:var(--bg);border-radius:10px;padding:10px}.stat b{display:block;font-size:20px}.stat span{color:var(--dim);font-size:13px}
+button{font:inherit;font-weight:600;padding:14px;border-radius:12px;border:1px solid var(--line);background:#232836;color:#fff;min-height:52px}
+button.acc{background:var(--acc);color:#111;border:0}button.bad{background:#3a1c1f;border-color:#6b2b30}button.on{background:var(--ok);color:#06210f;border:0}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}textarea,input[type=text],select{width:100%;font:inherit;background:var(--bg);color:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+textarea{min-height:110px}#pers{min-height:300px;font-family:ui-monospace,Menlo,monospace;font-size:14px}
+label{display:block;margin:10px 0 6px;color:var(--dim);font-size:14px}.pill{font-size:12px;padding:3px 8px;border-radius:99px;background:#232836;color:var(--dim);margin-left:6px}
+.later{color:var(--acc)}.toggle{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.toggle:last-child{border:0}
+input[type=range]{width:100%}#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#232836;border:1px solid var(--line);padding:10px 16px;border-radius:12px;display:none;max-width:90vw}
+.always{color:var(--ok);font-weight:600}small{color:var(--dim)}
+</style></head><body>
+<h1>Chotta Tirri <button id="logout" style="min-height:0;padding:8px 12px">Log out</button></h1>
+
+<div class="card"><h2>Status</h2>
+<div class="grid">
+<div class="stat"><span>Bot</span><b id="s-run">…</b></div><div class="stat"><span>Brain</span><b id="s-brain">…</b></div>
+<div class="stat"><span>Hearing (Brave)</span><b id="s-hear">…</b></div><div class="stat"><span>Brave mic</span><b id="s-mic">…</b></div>
+<div class="stat"><span>Last reply</span><b id="s-last">…</b></div><div class="stat"><span>Watchdog</span><b id="s-wd">…</b></div>
+</div>
+<div class="grid" style="margin-top:8px;grid-template-columns:repeat(3,1fr)" id="counts"></div>
+<small>Counts since he joined this Space. No transcript text is shown.</small></div>
+
+<div class="card"><h2>Bot</h2>
+<div class="row"><button class="acc" data-bot="start">Start</button><button data-bot="restart">Restart</button><button class="bad" data-bot="stop">Stop</button></div>
+<div class="toggle"><div>Watchdog<br><small>Brings the app and call back if they stop. Turning it on restarts the app.</small></div><button id="wd">…</button></div></div>
+
+<div class="card"><h2>Say this line</h2>
+<textarea id="say" maxlength="400" placeholder="Typed here, said at the next gap"></textarea>
+<div class="row" style="margin-top:8px"><button class="acc" id="sayBtn">Say</button><button id="clipBtn">Play Mercury Baba</button></div>
+<small>Goes through his normal voice and the always-on guard.</small></div>
+
+<div class="card"><h2>Brain and voice</h2>
+<div class="row"><button data-brain="local">Ornith (local)</button><button data-brain="claude">Claude</button></div>
+<label>Voice pace <span id="pace-v"></span><span class="pill later">next restart</span></label><input type="range" id="voicePace" min="0.8" max="1.5" step="0.05"></div>
+
+<div class="card"><h2>Style note</h2>
+<label>Politics</label><div class="row"><button data-int="off">Off</button><button data-int="normal">Normal</button><button data-int="full">Full throttle</button></div>
+<label>Style note (after the Personality)</label><textarea id="style"></textarea>
+<div class="row" style="margin-top:8px"><button class="acc" id="styleBtn">Save and apply</button></div>
+<small>Always added: <span id="guard"></span></small></div>
+
+<div class="card"><h2>Knobs</h2>
+<div class="toggle"><div>Web search</div><button data-set="webSearch">…</button></div>
+<div class="toggle"><div>Banter mode (gaali + roasts)<span class="pill later">filter: next restart</span></div><button data-set="banter">…</button></div>
+<div class="toggle"><div>Repeat check<span class="pill later">next restart</span></div><button data-set="repeatCheck">…</button></div>
+<label>Reply length <span class="pill later">next restart</span></label><div class="row"><button data-len="short">Short</button><button data-len="medium">Medium</button><button data-len="long">Long</button></div>
+<label>Gap wait before speaking <span id="gap-v"></span><span class="pill later">next restart</span></label><input type="range" id="gapSeconds" min="0.3" max="2" step="0.1">
+<label>Yield when talked over <span id="yield-v"></span><span class="pill later">next restart</span></label><input type="range" id="yieldSeconds" min="0.8" max="5" step="0.1">
+<div class="toggle"><div>Narrow guard: identity slurs, attacks on a whole religion or nation, real threats, private details</div><span class="always">Always on</span></div></div>
+
+<div class="card"><h2>Mercury Baba phrases</h2>
+<textarea id="clips" style="min-height:150px;font-family:ui-monospace,Menlo,monospace;font-size:13px"></textarea>
+<div class="row" style="margin-top:8px"><button class="acc" id="clipsBtn">Save phrases</button></div>
+<small>A list of {"name", "clip", "words": [["spelling", …], …]} or {"name", "clip", "phrase": "mercury baba"}.</small></div>
+
+<div class="card"><h2>Personality</h2>
+<textarea id="pers" spellcheck="false"></textarea>
+<div class="row" style="margin-top:8px"><button class="acc" id="persBtn">Save and reload</button><button id="persLoad">Reload from file</button></div>
+<small>A timestamped backup is kept on every save. He reads it again on his next turn.</small></div>
+
+<div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3500)}
+async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-XSD':'1'},body:JSON.stringify(body)});
+if(r.status==401){location.reload();throw new Error('log in')}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.statusText);return j}
+async function run(fn,ok){try{const j=await fn();toast(j&&j.error?j.error:(ok||'Done'))}catch(e){toast(e.message)}refresh()}
+let settings={};
+async function refresh(){try{const s=await api('/api/status');
+$('#s-run').textContent=!s.appUp?'App down':(s.running?'Running':'Stopped');$('#s-brain').textContent=s.brain=='local'?'Ornith':(s.brain||'—');
+$('#s-hear').textContent=s.hearingDb==null?'—':(s.hearingDb<=-99?'silent':Math.round(s.hearingDb)+' dB');$('#s-mic').textContent=s.braveMic==null?'—':(s.braveMic?'open':'closed');
+$('#s-last').textContent=s.lastReply||'—';$('#s-wd').textContent=s.watchdog?'On':'Off';$('#wd').textContent=s.watchdog?'On':'Off';$('#wd').className=s.watchdog?'on':'';
+const names={turns:'Heard',spoken:'Spoken',passed:'Passed',blocked:'Blocked',repeats:'Repeats',talkedOver:'Yielded',notHeard:'Not heard',searches:'Searches',clips:'Clips'};
+$('#counts').innerHTML=Object.entries(s.counts||{}).map(([k,v])=>`<div class="stat"><span>${names[k]||k}</span><b>${v}</b></div>`).join('');
+$$('[data-brain]').forEach(b=>b.className=b.dataset.brain==s.brain?'on':'')}catch(e){}}
+async function loadSettings(){const j=await api('/api/settings');settings=j.settings;
+$$('[data-set]').forEach(b=>{const v=settings[b.dataset.set];b.textContent=v?'On':'Off';b.className=v?'on':''});
+$$('[data-len]').forEach(b=>b.className=b.dataset.len==settings.replyLength?'on':'');
+for(const k of['voicePace','gapSeconds','yieldSeconds']){$('#'+k).value=settings[k]}showRanges()}
+function showRanges(){$('#pace-v').textContent=$('#voicePace').value+'×';$('#gap-v').textContent=$('#gapSeconds').value+' s';$('#yield-v').textContent=$('#yieldSeconds').value+' s'}
+async function loadNote(){const j=await api('/api/note');$('#style').value=j.style;$('#guard').textContent=j.guard;$$('[data-int]').forEach(b=>b.className=b.dataset.int==j.intensity?'on':'')}
+async function loadClips(){const j=await api('/api/clips');$('#clips').value=JSON.stringify((j.phrases||[]).map(p=>({name:p.name,clip:p.clip,words:p.words})),null,1)}
+async function loadPers(){const j=await api('/api/personality');$('#pers').value=j.text}
+$$('[data-bot]').forEach(b=>b.onclick=()=>{const a=b.dataset.bot;if(a!='start'&&!confirm(a=='stop'?'Stop the bot? The watchdog goes off too.':'Restart the call?'))return;run(()=>api('/api/bot',{action:a}),a+' sent')});
+$('#wd').onclick=()=>{const on=$('#wd').textContent!='On';if(on&&!confirm('Turn the watchdog on? It restarts the app first.'))return;run(()=>api('/api/watchdog',{on}),on?'Watchdog on':'Watchdog off')};
+$('#sayBtn').onclick=()=>{const t=$('#say').value.trim();if(!t)return;run(()=>api('/api/say',{text:t}),'Queued for the next gap').then(()=>$('#say').value='')};
+$('#clipBtn').onclick=()=>run(()=>api('/api/clip/play',{}),'Mercury Baba queued');
+$$('[data-brain]').forEach(b=>b.onclick=()=>run(()=>api('/api/brain',{brain:b.dataset.brain}),'Brain switched'));
+$$('[data-set]').forEach(b=>b.onclick=()=>run(()=>api('/api/setting',{key:b.dataset.set,value:!settings[b.dataset.set]}),'Saved').then(loadSettings));
+$$('[data-len]').forEach(b=>b.onclick=()=>run(()=>api('/api/setting',{key:'replyLength',value:b.dataset.len}),'Saved').then(loadSettings));
+for(const k of['voicePace','gapSeconds','yieldSeconds']){$('#'+k).oninput=showRanges;$('#'+k).onchange=()=>run(()=>api('/api/setting',{key:k,value:+$('#'+k).value}),'Saved').then(loadSettings)}
+$$('[data-int]').forEach(b=>b.onclick=()=>run(()=>api('/api/note',{intensity:b.dataset.int}),'Style applied').then(loadNote));
+$('#styleBtn').onclick=()=>run(()=>api('/api/note',{style:$('#style').value}),'Style applied').then(loadNote);
+$('#clipsBtn').onclick=()=>{let p;try{p=JSON.parse($('#clips').value)}catch(e){return toast('Not valid JSON')}run(()=>api('/api/clips',{phrases:p}),'Phrases saved').then(loadClips)};
+$('#persBtn').onclick=()=>{if(!confirm('Save the Personality? A backup is kept.'))return;run(()=>api('/api/personality',{text:$('#pers').value}),'Saved, backup kept')};
+$('#persLoad').onclick=loadPers;
+$('#logout').onclick=async()=>{await fetch('/logout',{method:'POST'});location.reload()};
+refresh();loadSettings();loadNote();loadClips();loadPers();setInterval(refresh,3000);
+</script></body></html>

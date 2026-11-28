@@ -139,6 +139,32 @@ enum XAccountSettings {
     static let contentFilterKey = "v5.xAccount.contentFilter"
     static var contentFilter: Bool { UserDefaults.standard.bool(forKey: contentFilterKey) }
 
+    /// The owner's knobs from the Chotta Tirri dashboard (Tools/xspace-dashboard), read at each use.
+    static let repeatCheckKey = "v5.xAccount.repeatCheck"
+    static let replyLengthKey = "v5.xAccount.replyLength"
+    static let gapSecondsKey = "v5.xAccount.gapSeconds"
+    static let yieldSecondsKey = "v5.xAccount.yieldSeconds"
+    static let voicePaceKey = "v5.xAccount.voicePace"
+    /// Banter mode (gaali + roasts), on unless switched off: the general filter (crude insults, sexual content) is off. The
+    /// narrow guard (ClickyCore `SpaceSafetyFilter.Reason.isAlwaysBlocked`) is on either way.
+    static let banterKey = "v5.xAccount.banter"
+    static var banter: Bool { UserDefaults.standard.object(forKey: banterKey) as? Bool ?? true }
+    /// The repeat check (ClickyCore `SpaceRecentSentences`): on unless switched off.
+    static var repeatCheck: Bool { UserDefaults.standard.object(forKey: repeatCheckKey) as? Bool ?? true }
+    static var replyLength: SpaceLocalPrompt.ReplyLength {
+        SpaceLocalPrompt.ReplyLength(rawValue: UserDefaults.standard.string(forKey: replyLengthKey) ?? "") ?? .short
+    }
+    /// The shortest gap the bot starts speaking in, 0.3 to 2 s.
+    static var gapSeconds: Double { clamped(gapSecondsKey, SpaceFloor.quietBeforeStartingSeconds, 0.3...2) }
+    /// How long another voice goes on over the bot before it stops, 0.8 to 5 s.
+    static var yieldSeconds: Double { clamped(yieldSecondsKey, SpaceFloor.yieldAfterOtherVoiceSeconds, 0.8...5) }
+    /// The voice's pace in a Space, 0.8 to 1.5 (used when the call's voice starts).
+    static var voicePace: Double { clamped(voicePaceKey, CallOwnAccount.sarvamPace, 0.8...1.5) }
+    private static func clamped(_ key: String, _ fallback: Double, _ range: ClosedRange<Double>) -> Double {
+        guard let value = UserDefaults.standard.object(forKey: key) as? Double ?? (UserDefaults.standard.string(forKey: key)).flatMap(Double.init) else { return fallback }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
     /// The owner's ideology for the bot (ClickyCore `SpaceIdeology`), in the Mac user's own home, read again when it changes.
     static var ideologyFile: URL { homes[0].appendingPathComponent("Library/Application Support/VelloXSpace/ideology.md") }
     nonisolated(unsafe) private static var cachedIdeology: (modified: Date?, text: String)?
