@@ -160,6 +160,16 @@ enum SpaceFeminineSelf {
             }
         }
 
+        // 3. A boy's "maine kaha thi": after "maine" the verb goes with what was said, so it's "tha" (28 Nov, on Ornith).
+        if !toFeminine {
+            for index in tokens.indices where index >= 2 && thi.contains(tokens[index].lower) && saidVerbs.contains(tokens[index - 1].lower) {
+                let window = tokens[max(0, index - 5)..<(index - 1)].map(\.lower)
+                if window.contains(where: { meErgative.contains($0) }) {
+                    tokens[index].replacement = tokens[index].lower == "थी" ? "था" : matchCase("tha", tokens[index].word)
+                }
+            }
+        }
+
         var result = ""
         var cursor = text.startIndex
         for token in tokens {
@@ -172,6 +182,10 @@ enum SpaceFeminineSelf {
     }
 
     static let thi: Set<String> = ["thi", "thii", "थी"]
+    static let meErgative: Set<String> = ["maine", "mene", "मैंने", "मैने"]
+    /// Past forms said with "maine" whose "tha" goes with what was said, not with the speaker.
+    static let saidVerbs: Set<String> = ["kaha", "bola", "socha", "dekha", "suna", "pucha", "poocha", "bataya", "likha", "kiya", "samjha",
+                                         "कहा", "बोला", "सोचा", "देखा", "सुना", "पूछा", "बताया", "लिखा", "किया", "समझा"]
     /// The masculine of the forms above, one each ("rahi" → "raha", not "reha").
     static let romanMasculine: [String: String] = {
         var table: [String: String] = [:]

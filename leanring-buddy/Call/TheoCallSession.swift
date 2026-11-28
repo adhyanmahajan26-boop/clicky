@@ -1212,7 +1212,7 @@ final class TheoCallSession: ObservableObject {
         let now = Date()
         let from = wordsLastNamedAt ?? startedAt
         wordsLastNamedAt = now
-        let name = speakerWatcher?.speaker(from: from, to: now)
+        let name = speakerForTest ?? speakerWatcher?.speaker(from: from, to: now)
         callLog("📞 Space: words from \(SpaceSpeakerVotes.label(name))")
         return name
     }
@@ -2271,6 +2271,17 @@ final class TheoCallSession: ObservableObject {
 
     /// `ownAccountTee`: the voice's audio also written to a file. Test use.
     func teeVoiceForTest(to url: URL?) { audio.teeVoice(to: url) }
+
+    /// `ownAccountHearText`: who spoke, instead of the speaker watcher's read of the screen. Test use.
+    private var speakerForTest: String?
+
+    /// `ownAccountHearText`: words taken as if the ears had heard them in the Space, from that speaker, with no audio, so
+    /// a whole conversation can be tested on the real reply path without the ears' or the voice's service. Test use.
+    func hearTextForTest(_ text: String, speaker: String?) {
+        guard isOwnAccount else { return }
+        speakerForTest = speaker
+        heardFinal(text)
+    }
 
     /// `ownAccountSay`: a line said in the Space through the same path a reply takes, with no turn for the brain. Test use.
     func sayInTheSpaceForTest(_ text: String) {

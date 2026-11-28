@@ -74,6 +74,30 @@ public enum SpaceWebSearch {
         }
     }
 
+    /// Google News' free RSS feed (news.google.com/rss/search?q=): the latest headlines, each with its paper and date.
+    /// GDELT, the first news source, kept timing out (28 Nov).
+    public static func googleNewsResults(xml: String, limit: Int = 5) -> [Result] {
+        matches(#"<item>([\s\S]*?)</item>"#, in: xml).prefix(limit).compactMap { item in
+            let body = item[0]
+            func field(_ name: String) -> String {
+                let found = matches("<\(name)[^>]*>([\\s\\S]*?)</\(name)>", in: body).first?.first ?? ""
+                return plainText(found.replacingOccurrences(of: #"^<!\[CDATA\[|\]\]>$"#, with: "", options: .regularExpression))
+            }
+            var title = field("title")
+            let source = field("source")
+            guard !title.isEmpty else { return nil }
+            if !source.isEmpty, title.hasSuffix(" - " + source) { title = String(title.dropLast(source.count + 3)) }
+            let date = field("pubDate").components(separatedBy: " ").prefix(4).joined(separator: " ")
+            return Result(title: title, snippet: [source, date].filter { !$0.isEmpty }.joined(separator: ", "), url: field("link"))
+        }
+    }
+
+    /// The topic of a news query, with "latest", "top", "news" and the like taken out ("" for plain "top news today").
+    public static func newsTopic(_ query: String) -> String {
+        query.replacingOccurrences(of: #"(?i)\b(latest|today'?s?|top|breaking|news|headlines?|current|this week|aaj|abhi|ki|ka|ke)\b"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+
     /// A search query made from the question itself, for when the model said it would check but wrote no query: the bot's
     /// name and the "search karo / batao" words taken out.
     public static func queryFromQuestion(_ words: String, botName: String) -> String {

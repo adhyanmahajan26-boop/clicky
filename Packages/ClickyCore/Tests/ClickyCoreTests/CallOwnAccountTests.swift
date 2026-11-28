@@ -893,6 +893,17 @@ struct SpaceLocalBrainTests {
         #expect(SpaceSafetyFilter.reason("Kejriwal ki party ka budget dekho, comedy show hai.") == nil)
         #expect(SpaceSafetyFilter.reason("Chhod do yaar, us match mein last ball pe chakka laga, ekdum bomb tha!") == nil)
         #expect(!SpaceSafetyFilter.deflection(turn: 1).isEmpty)
+        // Google News RSS headlines: the paper's name off the title, kept as the snippet with the date.
+        let rss = "<rss><channel><title>Google News</title><item><title>Rain lashes Mumbai, trains late - The Hindu</title><link>https://news.google.com/a</link><pubDate>Sat, 28 Nov 2026 17:00:00 GMT</pubDate><source url=\"https://thehindu.com\">The Hindu</source></item><item><title>Sensex ends higher</title><link>https://news.google.com/b</link></item></channel></rss>"
+        let news = SpaceWebSearch.googleNewsResults(xml: rss)
+        #expect(news.count == 2)
+        #expect(news.first?.title == "Rain lashes Mumbai, trains late")
+        #expect(news.first?.snippet == "The Hindu, Sat, 28 Nov 2026")
+        #expect(SpaceWebSearch.newsTopic("India top news today") == "India")
+        #expect(SpaceWebSearch.newsTopic("latest news") == "")
+        // A boy's "maine kaha thi" comes out "maine kaha tha"; a girl's own sentence about someone else isn't touched.
+        #expect(SpaceFeminineSelf.feminized("Haan bhai, maine kaha thi ki BJP sipahi ready rehta hai.", toFeminine: false) == "Haan bhai, maine kaha tha ki BJP sipahi ready rehta hai.")
+        #expect(SpaceFeminineSelf.feminized("Usne kaha thi woh aayegi.", toFeminine: false) == "Usne kaha thi woh aayegi.")
         // A whole religion or nation's people run down isn't said; opinions and politics still are.
         #expect(SpaceSafetyFilter.reason("Saare Pakistani chutiye hain") == .groupAttack)
         #expect(SpaceSafetyFilter.reason("Ye log aatank laate hain, sab muslim aise hi hain") == .groupAttack)

@@ -325,6 +325,14 @@ final class DebugCommandInbox {
             let problem = TheoCallController.joinSpace(link: link, activates: false)
             reply(commandIdentifier: commandIdentifier, isSuccess: problem == nil,
                   result: ["started": problem == nil, "problem": problem ?? "", "status": TheoCallController.session?.report() ?? [:]], errorMessage: problem)
+        case "ownAccountHearText":
+            // {text, speaker?}: words taken as heard in the Space from that speaker, no audio or ears. Test use.
+            guard let session = TheoCallController.session, session.isOwnAccount, let text = commandObject["text"] as? String else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Needs a Space call and text.")
+                return
+            }
+            session.hearTextForTest(text, speaker: commandObject["speaker"] as? String)
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["heard": true], errorMessage: nil)
         case "ownAccountStop":
             let wasOwnAccount = TheoCallController.session?.isOwnAccount == true
             if wasOwnAccount { TheoCallController.end() }

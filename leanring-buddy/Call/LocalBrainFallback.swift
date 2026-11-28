@@ -120,8 +120,21 @@ enum SpaceSearchClient {
     /// headline index and anything else to Wikipedia, read from the top articles' leads.
     static func search(_ query: String) async -> [SpaceWebSearch.Result] {
         if let results = try? await duckDuckGo(query), !results.isEmpty { return results }
-        if SpaceWebSearch.isNewsQuery(query), let news = try? await gdelt(query), !news.isEmpty { return news }
+        if SpaceWebSearch.isNewsQuery(query) {
+            if let news = try? await googleNews(query), !news.isEmpty { return news }
+            if let news = try? await gdelt(query), !news.isEmpty { return news }
+        }
         return (try? await wikipedia(query)) ?? []
+    }
+
+    /// Google News' RSS: the topic's latest headlines in India, or the top headlines when the query names no topic.
+    private static func googleNews(_ query: String) async throws -> [SpaceWebSearch.Result] {
+        let topic = SpaceWebSearch.newsTopic(query)
+        var components = URLComponents(string: topic.isEmpty || topic.lowercased() == "india" ? "https://news.google.com/rss" : "https://news.google.com/rss/search")!
+        components.queryItems = (topic.isEmpty || topic.lowercased() == "india" ? [] : [URLQueryItem(name: "q", value: topic)])
+            + [URLQueryItem(name: "hl", value: "en-IN"), URLQueryItem(name: "gl", value: "IN"), URLQueryItem(name: "ceid", value: "IN:en")]
+        guard let url = components.url else { return [] }
+        return SpaceWebSearch.googleNewsResults(xml: String(decoding: try await fetch(url), as: UTF8.self))
     }
 
     private static func gdelt(_ query: String) async throws -> [SpaceWebSearch.Result] {
