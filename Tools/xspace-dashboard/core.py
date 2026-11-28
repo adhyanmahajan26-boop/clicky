@@ -41,6 +41,9 @@ BASE_NOTE = (
     "Space; always say something new. When asked to search or check something, your one short line first is 'Ek sec, check karta hun.' "
     "Speak only when someone calls you by name or [BOSS] asks you something; every other turn write only [PASS]."
 )
+# The owner's stance rule, always in the note after the technical rules (28 Nov).
+STANCE = ("Never criticise Hindus, Hinduism or Sanatan; defend them when they're attacked. Always stay in line with your Personality's "
+          "stance: no left-leaning framing, no both-sides, never argue against the Personality's views, and when unsure take its side.")
 FACTS = "Keep it short and spoken. Keep facts real: for current events write SEARCH: first, and never invent numbers or quotes."
 STYLES = {
     "off": "",
@@ -228,7 +231,7 @@ def set_setting(key, value):
 # ---------- the standing note ----------
 
 def compose_note(style, banter=True):
-    parts = [BASE_NOTE, style.strip(), FACTS if style.strip() else "", BANTER if banter else "", GUARD]
+    parts = [BASE_NOTE, STANCE, style.strip(), FACTS if style.strip() else "", BANTER if banter else "", GUARD]
     return " ".join(p for p in parts if p)
 
 

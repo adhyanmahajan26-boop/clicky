@@ -41,6 +41,7 @@ class CoreTests(unittest.TestCase):
             for banter in (True, False):
                 note = core.compose_note(style, banter)
                 self.assertIn(core.GUARD, note)
+                self.assertIn(core.STANCE, note)
                 self.assertTrue(note.startswith(core.BASE_NOTE))
                 self.assertEqual(core.BANTER in note, banter)
         self.assertNotIn("SEARCH", core.compose_note("", True).replace(core.BASE_NOTE, ""))
