@@ -1765,7 +1765,9 @@ final class TheoCallSession: ObservableObject {
                 let quiet = self.gate.isSpeaking ? 0 : self.spaceVoiceEndedAt.map { Date().timeIntervalSince($0) } ?? 10
                 switch SpaceFloor.startDecision(someoneIsSpeaking: self.gate.isSpeaking, quietSeconds: quiet,
                                                 secondsWaiting: Date().timeIntervalSince(self.heldSentencesSince ?? Date()),
-                                                talkMovedOn: self.talkMovedOnSinceRelease,
+                                                // A reply waits for its quiet moment however the talk goes on (in a busy Space
+                                                // nearly every reply was dropped for it, 28 Nov); only the wait limit drops it.
+                                                talkMovedOn: false,
                                                 requiredQuiet: self.requiredQuietBeforeVoice) {
                 case .start:
                     self.sentenceStartWaiter = nil
@@ -1919,7 +1921,9 @@ final class TheoCallSession: ObservableObject {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             for _ in 0..<120 {
                 guard let self, self.state != .ended, self.turnNumber == turn else { return }
-                if !self.audio.isVoicePlaying && self.state != .speaking { break }
+                // A reply still waiting for a quiet moment hasn't failed: it was taken as silent and said again over people.
+                let stillWaiting = !self.heldSentences.isEmpty || self.sentenceStartWaiter != nil
+                if !stillWaiting && !self.audio.isVoicePlaying && self.state != .speaking { break }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
             guard let self, self.state != .ended, self.turnNumber == turn, !self.speaksNoMoreThisTurn else { return }

@@ -182,8 +182,9 @@ public enum SpaceFloor {
     public static let yieldAfterOtherVoiceSeconds = 2.0
     /// Quiet needed before a reply that waited starts.
     public static let quietBeforeStartingSeconds = 0.4
-    /// A reply that couldn't start within this long of being ready is dropped: the moment has passed.
-    public static let dropAfterWaitingSeconds = 4.0
+    /// A reply that couldn't start within this long of being ready is dropped: the moment has passed. 10 s since 28 Nov:
+    /// in a busy Space 26 of 38 replies were dropped at 4 s and the bot hardly spoke.
+    public static let dropAfterWaitingSeconds = 10.0
 
     /// Whether the bot stops talking now: another voice has gone on for `otherVoiceSeconds` while it speaks.
     public static func yields(otherVoiceSeconds: Double) -> Bool {

@@ -592,7 +592,8 @@ struct SpaceFloorTests {
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 1, talkMovedOn: false) == .wait)
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.2, secondsWaiting: 1, talkMovedOn: false) == .wait)
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.5, secondsWaiting: 1, talkMovedOn: false) == .start)
-        #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 4.5, talkMovedOn: false) == .drop)
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 4.5, talkMovedOn: false) == .wait)
+        #expect(SpaceFloor.startDecision(someoneIsSpeaking: true, quietSeconds: 0, secondsWaiting: 10.5, talkMovedOn: false) == .drop)
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 1, secondsWaiting: 1, talkMovedOn: true) == .drop)
         // A reply written early still waits for the turn's own quiet before it's heard.
         #expect(SpaceFloor.startDecision(someoneIsSpeaking: false, quietSeconds: 0.5, secondsWaiting: 0.3, talkMovedOn: false, requiredQuiet: 0.7) == .wait)
