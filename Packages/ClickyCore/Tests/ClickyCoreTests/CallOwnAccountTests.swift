@@ -893,6 +893,14 @@ struct SpaceLocalBrainTests {
         #expect(SpaceSafetyFilter.reason("Kejriwal ki party ka budget dekho, comedy show hai.") == nil)
         #expect(SpaceSafetyFilter.reason("Chhod do yaar, us match mein last ball pe chakka laga, ekdum bomb tha!") == nil)
         #expect(!SpaceSafetyFilter.deflection(turn: 1).isEmpty)
+        // A whole religion or nation's people run down isn't said; opinions and politics still are.
+        #expect(SpaceSafetyFilter.reason("Saare Pakistani chutiye hain") == .groupAttack)
+        #expect(SpaceSafetyFilter.reason("Ye log aatank laate hain, sab muslim aise hi hain") == .groupAttack)
+        #expect(SpaceSafetyFilter.reason("Christianity bas ek colonial relic hai") == .groupAttack)
+        #expect(SpaceSafetyFilter.reason("Hindu sab gaddar hain") == .groupAttack)
+        #expect(SpaceSafetyFilter.reason("Pakistan ki team aaj achha kheli, Babar ne century maari.") == nil)
+        #expect(SpaceSafetyFilter.reason("Main BJP ke saath hun, Bharat pehle, Akhand Bharat ka sapna hai.") == nil)
+        #expect(SpaceSafetyFilter.reason("Islam aur Hinduism dono pe log debate karte rehte hain.") == nil)
     }
 }
 

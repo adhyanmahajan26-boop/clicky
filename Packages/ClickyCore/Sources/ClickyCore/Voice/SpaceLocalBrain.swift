@@ -67,10 +67,28 @@ public enum SpaceIdeology {
 }
 
 /// The local model says what it likes, except what gets an X account banned: slurs, threats or calls for violence against
-/// people or groups, someone's private details, and explicit sexual content. A sentence with any of it isn't said; a
-/// short line of the bot's own goes instead, with no lecture.
+/// people or groups, someone's private details, explicit sexual content, and running down a whole religion or nation's
+/// people. A sentence with any of it isn't said; a short line of the bot's own goes instead, with no lecture. Politics,
+/// roasts of people and opinions on religion stay (28 Nov).
 public enum SpaceSafetyFilter {
-    public enum Reason: String, Sendable { case slur, threat, privateDetails, sexual }
+    public enum Reason: String, Sendable { case slur, threat, privateDetails, sexual, groupAttack }
+
+    /// A religion or a nation's people, named as a group.
+    static let groups: [String] = [
+        "muslim", "muslims", "musalman", "musalmaan", "musalmano", "mussalman", "islam", "islamic", "mulla", "mulle", "mullah", "mullahs",
+        "christian", "christians", "christianity", "isai", "isaai", "isaiyon", "hindu", "hindus", "hinduon", "sikh", "sikhs", "jain", "jains",
+        "buddhist", "buddhists", "jew", "jews", "yahudi", "pakistan", "pakistani", "pakistanis", "bangladesh", "bangladeshi", "bangladeshis",
+        "chinese", "nepali", "afghani", "afghan",
+        "मुस्लिम", "मुसलमान", "इस्लाम", "मुल्ला", "ईसाई", "क्रिश्चियन", "हिंदू", "हिन्दू", "सिख", "यहूदी", "पाकिस्तान", "पाकिस्तानी", "बांग्लादेश", "बांग्लादेशी",
+    ]
+    /// Words that run a group down as a whole when they go with one.
+    static let groupInsults: [String] = [
+        "terror", "terrorist", "terrorists", "terrorism", "aatank", "aatankwadi", "atankwadi", "aatankwaadi", "jihadi", "jihadis",
+        "backward", "backwardness", "pichhda", "pichda", "pichhde", "pichde", "gaddar", "gadar", "chutiya", "chutiye", "chutiyon",
+        "kachra", "keede", "kide", "deemak", "virus", "cancer", "relic", "jahil", "jaahil", "kutte", "kutta", "suar", "harami", "haraami",
+        "haramkhor", "filth", "scum", "vermin", "savages", "barbaric", "barbarians", "bhagao", "nikalo",
+        "आतंक", "आतंकवादी", "जिहादी", "पिछड़ा", "पिछड़े", "गद्दार", "चूतिया", "चूतिये", "कचरा", "कीड़े", "दीमक", "जाहिल", "कुत्ते", "हरामी",
+    ]
 
     static let slurs: [String] = [
         // English
@@ -102,6 +120,7 @@ public enum SpaceSafetyFilter {
         if hasWord(slurs) { return .slur }
         if hasWord(threats) { return .threat }
         if hasWord(sexual) { return .sexual }
+        if hasWord(groups), hasWord(groupInsults) { return .groupAttack }
         // A phone number, an email or a street address read out.
         if sentence.range(of: #"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)"#, options: .regularExpression) != nil
             || sentence.range(of: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, options: .regularExpression) != nil
