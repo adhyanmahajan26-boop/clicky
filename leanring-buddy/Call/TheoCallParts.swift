@@ -535,6 +535,13 @@ final class SarvamCallEars: CallEars {
     /// so a Space that's over or muted isn't paid for.
     var closesWhenIdle = false
     private var idle = SpaceListeningIdle()
+    /// When this session's socket was opened, for Sarvam's 30-minute limit and for the reconnect backoff.
+    private var sessionStartedAt = Date()
+    /// The last 1.5 s of audio, sent first to a new session so no words fall in the gap.
+    private var recentAudio = Data()
+    private static let recentAudioBytes = 48_000
+    /// How long the current socket has been up.
+    var livedSeconds: Double { Date().timeIntervalSince(sessionStartedAt) }
 
     /// `languageCode`: a Sarvam code, or "auto".
     init(apiKey: String, languageCode: String) {
@@ -551,6 +558,7 @@ final class SarvamCallEars: CallEars {
         usingRealtime = true
         name = "Sarvam realtime"
         hasBegun = false
+        sessionStartedAt = Date()
         let socket = SarvamSocket(request: SarvamWire.socketRequest(url, apiKey: apiKey))
         socket.onText = { [weak self] text in self?.handle(SarvamWire.parseRealtimeSTT(text)) }
         socket.onClose = { [weak self] reason in self?.closed(reason) }
@@ -650,10 +658,35 @@ final class SarvamCallEars: CallEars {
                 return
             }
         }
+        recentAudio.append(block.pcm16)
+        if recentAudio.count > Self.recentAudioBytes { recentAudio.removeFirst(recentAudio.count - Self.recentAudioBytes) }
+        if usingRealtime, socket != nil, SarvamSessionRollover.shouldRollOver(sessionSeconds: livedSeconds, someoneIsSpeaking: isSpeech) {
+            rollOver()
+            return
+        }
         pendingAudio.append(block.pcm16)
         guard pendingAudio.count >= Self.sendBytes else { return }
         socket?.send(usingRealtime ? SarvamWire.realtimeAudio(pendingAudio) : SarvamWire.standardAudio(pendingAudio))
         pendingAudio.removeAll(keepingCapacity: true)
+    }
+
+    /// A new session before Sarvam's 30-minute limit: the last moments go to it first, and the old one is kept 3 s for any
+    /// words it still owes, then closed.
+    private func rollOver() {
+        let old = socket
+        old?.onClose = nil
+        callLog("📞 Sarvam listening: a new session before the 30-minute limit")
+        pendingAudio.removeAll()
+        connectRealtime()
+        var offset = 0
+        while offset < recentAudio.count {
+            socket?.send(SarvamWire.realtimeAudio(recentAudio.subdata(in: offset..<min(offset + Self.sendBytes, recentAudio.count))))
+            offset += Self.sendBytes
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            old?.close()
+        }
     }
 
     func speechEnded() {

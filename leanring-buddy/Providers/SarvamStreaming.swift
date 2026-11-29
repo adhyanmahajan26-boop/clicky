@@ -171,7 +171,7 @@ final class SarvamSocket {
                     @unknown default: break
                     }
                 } catch {
-                    self?.closedByPeer(error.localizedDescription)
+                    self?.closedByPeer(error.localizedDescription + (self?.serverDetail() ?? ""))
                     return
                 }
             }
@@ -203,6 +203,16 @@ final class SarvamSocket {
         receiveLoop?.cancel()
         pingLoop?.cancel()
         task.cancel(with: .normalClosure, reason: nil)
+    }
+
+    /// What the server said when it refused or closed the socket (HTTP status of the upgrade, close code and reason), which
+    /// URLSession's own error ("Socket is not connected") hides.
+    private func serverDetail() -> String {
+        var parts: [String] = []
+        if let status = (task.response as? HTTPURLResponse)?.statusCode { parts.append("HTTP \(status)") }
+        if task.closeCode != .invalid { parts.append("close \(task.closeCode.rawValue)") }
+        if let reason = task.closeReason, let text = String(data: reason, encoding: .utf8), !text.isEmpty { parts.append(String(text.prefix(160))) }
+        return parts.isEmpty ? "" : " [" + parts.joined(separator: ", ") + "]"
     }
 
     private func closedByPeer(_ reason: String?) {

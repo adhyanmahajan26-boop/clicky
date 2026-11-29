@@ -1088,3 +1088,19 @@ struct SpaceListeningIdleTests {
     }
 }
 
+struct SarvamListeningBackoffTests {
+    @Test func itWaitsLongerEachTimeAndStartsOverAfterAStableMinute() {
+        var backoff = SarvamListeningBackoff()
+        #expect([0.4, 0.4, 0.4, 0.4, 0.4, 0.4].map { backoff.waitAfterFailure(livedSeconds: $0) } == [1, 2, 5, 15, 60, 60])
+        #expect(backoff.waitAfterFailure(livedSeconds: 75) == 1)
+        #expect(backoff.waitAfterFailure(livedSeconds: 3) == 2)
+    }
+
+    @Test func aSessionRollsOverBeforeSarvamsLimitInAQuietMoment() {
+        #expect(!SarvamSessionRollover.shouldRollOver(sessionSeconds: 1700, someoneIsSpeaking: false))
+        #expect(SarvamSessionRollover.shouldRollOver(sessionSeconds: 1745, someoneIsSpeaking: false))
+        #expect(!SarvamSessionRollover.shouldRollOver(sessionSeconds: 1745, someoneIsSpeaking: true))
+        #expect(SarvamSessionRollover.shouldRollOver(sessionSeconds: 1786, someoneIsSpeaking: true))
+    }
+}
+

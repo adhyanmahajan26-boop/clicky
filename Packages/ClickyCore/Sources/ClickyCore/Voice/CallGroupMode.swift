@@ -205,3 +205,32 @@ public enum CallEarsReconnect {
         earlierReconnects.filter { now.timeIntervalSince($0) < windowSeconds }.count < mostReconnects
     }
 }
+
+/// Backing off when Sarvam's listening socket keeps failing (29 Nov: refused about 0.4 s after opening, reconnected at once
+/// some 300 times an hour, each a new session): waits of 1, 2, 5, 15 and then 60 s between tries, back to the start once a
+/// socket has stayed up for a minute.
+public struct SarvamListeningBackoff: Sendable {
+    public static let waits: [Double] = [1, 2, 5, 15, 60]
+    public static let stableSeconds = 60.0
+    public private(set) var failuresInARow = 0
+
+    public init() {}
+
+    /// The wait before the next try, after a socket that had been up `livedSeconds` failed.
+    public mutating func waitAfterFailure(livedSeconds: Double) -> Double {
+        if livedSeconds >= Self.stableSeconds { failuresInARow = 0 }
+        failuresInARow += 1
+        return Self.waits[min(failuresInARow - 1, Self.waits.count - 1)]
+    }
+}
+
+/// Sarvam ends a listening session at 1800 s. A new one is opened a little before that, in a quiet moment when there is one,
+/// and the old one is kept a few seconds for its last words, so there's no gap in hearing.
+public enum SarvamSessionRollover {
+    public static let quietRolloverSeconds = 1740.0
+    public static let latestRolloverSeconds = 1785.0
+
+    public static func shouldRollOver(sessionSeconds: Double, someoneIsSpeaking: Bool) -> Bool {
+        sessionSeconds >= latestRolloverSeconds || (sessionSeconds >= quietRolloverSeconds && !someoneIsSpeaking)
+    }
+}

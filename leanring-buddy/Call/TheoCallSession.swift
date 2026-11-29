@@ -688,30 +688,33 @@ final class TheoCallSession: ObservableObject {
             problem = message
             return
         }
-        // Sarvam's socket closed mid-call: reconnect it rather than hand the call to Apple, which hears a busy Space poorly.
-        let now = Date()
-        if let key = ProviderKeychain.get("sarvam"), CallEarsReconnect.reconnects(earlierReconnects: sarvamReconnects, now: now) {
-            sarvamReconnects.append(now)
-            callLog("📞 Call: Sarvam's listening stopped (\(message)), reconnecting")
-            use(ears: SarvamCallEars(apiKey: key, languageCode: language.sarvamListening))
-            return
+        // Sarvam's socket closed mid-call: tried again after a wait that grows while it keeps failing (1, 2, 5, 15, 60 s,
+        // ClickyCore `SarvamListeningBackoff`); for waits over 2 s Apple listens meanwhile. Reconnecting at once made some
+        // 300 new sessions an hour when Sarvam kept refusing (29 Nov).
+        guard ProviderKeychain.get("sarvam") != nil else { use(ears: appleEars()); return }
+        let lived = (ears as? SarvamCallEars)?.livedSeconds ?? 0
+        let wait = sarvamBackoff.waitAfterFailure(livedSeconds: lived)
+        callLog("📞 Call: Sarvam's listening stopped (\(message)) after \(Int(lived)) s, trying again in \(Int(wait)) s")
+        if wait > 2 {
+            problem = "Sarvam's listening stopped (\(message)), using Apple on this Mac for \(Int(wait)) s."
+            use(ears: appleEars())
+        } else {
+            ears?.stop()
         }
-        callLog("📞 Call: Sarvam's listening keeps stopping (\(message)), using Apple for now")
-        problem = "Sarvam's listening keeps stopping (\(message)), using Apple on this Mac for now."
-        use(ears: appleEars())
-        // Sarvam is tried again in a while, so one bad minute doesn't leave the rest of the call on Apple.
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(CallEarsReconnect.backToSarvamAfterSeconds * 1_000_000_000))
-            guard let self, self.state != .ended, self.ears is AppleCallEars, let key = ProviderKeychain.get("sarvam") else { return }
+        sarvamRetry?.cancel()
+        sarvamRetry = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard let self, !Task.isCancelled, self.state != .ended,
+                  let key = ProviderKeychain.get("sarvam") else { return }
             callLog("📞 Call: trying Sarvam's listening again")
-            self.sarvamReconnects = []
             self.problem = nil
             self.use(ears: SarvamCallEars(apiKey: key, languageCode: self.language.sarvamListening))
         }
     }
 
-    /// When Sarvam's listening was reconnected on this call (`CallEarsReconnect`).
-    private var sarvamReconnects: [Date] = []
+    private var sarvamBackoff = SarvamListeningBackoff()
+    private var sarvamRetry: Task<Void, Never>?
+
     /// Group turns Vello let pass since it last spoke, so it's nudged to join in (`CallGroupMode.passesBeforeNudge`).
     private var groupPassesInARow = 0
 
