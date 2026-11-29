@@ -125,7 +125,10 @@ enum XAccountSettings {
     /// standing by), and the local model's LM Studio identifier.
     static let brainKey = "v5.xAccount.brain"
     static let localModelKey = "v5.xAccount.localModel"
-    static var brain: String { UserDefaults.standard.string(forKey: brainKey) == "local" ? "local" : "claude" }
+    /// Claude only for now (Addy, 30 Nov: "keep model claude only"): the saved choice is kept but not used, so a dashboard
+    /// switch can't put the local model on mid-Space.
+    static let claudeOnly = true
+    static var brain: String { !claudeOnly && UserDefaults.standard.string(forKey: brainKey) == "local" ? "local" : "claude" }
     static var localModel: String {
         let saved = (UserDefaults.standard.string(forKey: localModelKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return saved.isEmpty ? "xspace-qwen27b-nothink" : saved

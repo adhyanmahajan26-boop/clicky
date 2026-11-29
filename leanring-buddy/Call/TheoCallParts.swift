@@ -630,6 +630,8 @@ final class SarvamCallEars: CallEars {
     }
 
     func feed(_ block: CallAudioBlock, isSpeech: Bool) {
+        // Stopped ears (the call ended, master OFF) never open Sarvam again, whatever audio still comes in.
+        guard !isStopped else { return }
         if closesWhenIdle {
             switch idle.feed(pcm: block.pcm16, levelDecibels: Double(block.levelDecibels), now: Date().timeIntervalSince1970) {
             case .send:
@@ -673,6 +675,7 @@ final class SarvamCallEars: CallEars {
     /// A new session before Sarvam's 30-minute limit: the last moments go to it first, and the old one is kept 3 s for any
     /// words it still owes, then closed.
     private func rollOver() {
+        guard !isStopped else { return }
         let old = socket
         old?.onClose = nil
         callLog("📞 Sarvam listening: a new session before the 30-minute limit")
@@ -756,6 +759,8 @@ final class SarvamCallVoice: CallVoice {
     private var piecesDone = 0
     private var unspoken: [String] = []
     private var quietTimer: Task<Void, Never>?
+    /// Shut down with its call (or master OFF): never opens Sarvam's voice again, not for a late line nor a reconnect.
+    private var isShutDown = false
 
     init(audio: CallAudio, apiKey: String, speaker: String, languageCode: String, pace: Double) {
         self.audio = audio
@@ -766,7 +771,7 @@ final class SarvamCallVoice: CallVoice {
     }
 
     func prepare() {
-        guard socket == nil, let url = SarvamWire.ttsURL() else { return }
+        guard !isShutDown, socket == nil, let url = SarvamWire.ttsURL() else { return }
         let socket = SarvamSocket(request: SarvamWire.socketRequest(url, apiKey: apiKey))
         socket.onText = { [weak self] text in self?.handle(SarvamWire.parseTTS(text)) }
         socket.onClose = { [weak self] reason in self?.closed(reason) }
@@ -895,6 +900,7 @@ final class SarvamCallVoice: CallVoice {
     }
 
     func shutDown() {
+        isShutDown = true
         quietTimer?.cancel()
         isTurnActive = false
         socket?.close()

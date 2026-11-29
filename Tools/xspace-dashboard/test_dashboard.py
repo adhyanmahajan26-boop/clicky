@@ -78,7 +78,7 @@ class MasterTests(unittest.TestCase):
         saved = core.watchdog, core.stop_call, core.start_call
         core.watchdog = lambda on: order.append(("watchdog", on))
         core.stop_call = lambda: order.append(("stop",)) or {"ok": True}
-        core.start_call = lambda: order.append(("start",)) or {"ok": True}
+        core.start_call = lambda master_on=None: order.append(("start",)) or {"ok": True}
         try:
             self.assertEqual(core.master(False)["master"], "off")
             self.assertEqual(order, [("watchdog", False), ("stop",)])
@@ -89,6 +89,24 @@ class MasterTests(unittest.TestCase):
             self.assertEqual(core.master_state(), "on")
         finally:
             core.watchdog, core.stop_call, core.start_call = saved
+
+
+    def test_master_off_starts_nothing_that_uses_sarvam(self):
+        sent = []
+        saved = core.debug, core.watchdog_pids, core.subprocess.Popen
+        core.debug = lambda obj, timeout=8: sent.append(obj) or {"ok": True}
+        core.watchdog_pids = lambda: []
+        core.subprocess.Popen = lambda *a, **k: sent.append("watchdog started")
+        try:
+            core.MASTER_FILE.parent.mkdir(parents=True, exist_ok=True)
+            core.MASTER_FILE.write_text(json.dumps({"on": False}))
+            self.assertFalse(core.start_call()["ok"])
+            self.assertFalse(core.say("namaste")["ok"])
+            self.assertFalse(core.watchdog(True)["watchdog"])
+            self.assertEqual(sent, [])
+        finally:
+            core.debug, core.watchdog_pids, core.subprocess.Popen = saved
+            core.MASTER_FILE.write_text(json.dumps({"on": True}))
 
 
 class SpaceWatcherTests(unittest.TestCase):

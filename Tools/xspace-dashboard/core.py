@@ -324,7 +324,13 @@ def status():
 
 # ---------- bot and watchdog ----------
 
-def start_call():
+MASTER_OFF_ERROR = "Master is OFF: turn it ON first."
+
+
+def start_call(master_on=None):
+    # Master OFF means no Sarvam at all: nothing here starts the call (its ears and voice are Sarvam's) until it's ON.
+    if not (master_on if master_on is not None else master_state() == "on"):
+        return {"ok": False, "error": MASTER_OFF_ERROR}
     reply = debug({"cmd": "ownAccountStart", "browser": "com.brave.Browser", "handle": "@KPKPKP9828", "displayName": "Chotta Tirri",
                    "output": "BlackHole 2ch", "monitor": False}, timeout=15)
     if reply.get("ok"):
@@ -360,6 +366,8 @@ def watchdog(on):
             except OSError:
                 pass
         return {"watchdog": False}
+    if master_state() == "off":
+        return {"watchdog": False, "error": MASTER_OFF_ERROR}
     if watchdog_pids():
         return {"watchdog": True}
     out = TESTS_DIR / ("live-" + time.strftime("%Y%m%d-%H%M"))
@@ -373,6 +381,8 @@ def say(text):
     text = (text or "").strip()
     if not text or len(text) > 400:
         raise ValueError("1 to 400 characters")
+    if master_state() == "off":
+        return {"ok": False, "error": MASTER_OFF_ERROR}
     reply = debug({"cmd": "ownAccountSay", "text": text})
     return {"ok": bool(reply.get("ok")), "error": reply.get("error", "")}
 
@@ -425,7 +435,7 @@ def master(on):
         watchdog(False)
         stop_call()
         return {"master": "off"}
-    started = start_call()
+    started = start_call(master_on=True)
     watchdog(True)
     return {"master": "on", "ok": started.get("ok"), "error": started.get("error", "")}
 

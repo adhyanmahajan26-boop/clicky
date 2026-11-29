@@ -600,6 +600,9 @@ final class TheoCallSession: ObservableObject {
         if hasCallControls { CompanionManager.current?.actionTaskController.endCallTask() }
         if let liveActivity { ProcessInfo.processInfo.endActivity(liveActivity) }
         liveActivity = nil
+        // Nothing of Sarvam's is opened again once the call ends: the listening retry goes with it.
+        sarvamRetry?.cancel()
+        sarvamRetry = nil
         ears?.stop()
         voice?.shutDown()
         brain?.stop()
@@ -1193,6 +1196,8 @@ final class TheoCallSession: ObservableObject {
     /// listening untouched.
     func switchSpaceBrain() {
         guard isOwnAccount, state != .ended else { return }
+        // Claude only: a switch would only throw away what the bot remembers of the Space (7 resets on 30 Nov).
+        if XAccountSettings.claudeOnly, !(brain is FallbackConversation) { callLog("📞 Space: brain stays Claude"); return }
         if replyInProgress { brain?.interrupt(); replyInProgress = false }
         if let fallback = brain as? FallbackConversation { fallback.stopLocalOnly() } else if brain !== spaceClaudeBrain { brain?.stop() }
         let next = makeSpaceBrain()
@@ -1951,6 +1956,9 @@ final class TheoCallSession: ObservableObject {
                 return
             }
             callLog("📞 Space: not heard (the voice couldn't play it)")
+            // In a Space the check is only logged: told a reply hadn't gone out, the brain answered again a second later
+            // while the first answer had played (29 Nov, 7 times in 10 minutes: "answers twice").
+            if self.isOwnAccount { return }
             if let index = self.lines.firstIndex(where: { $0.id == lineID }) { self.lines[index].wasNotHeard = true }
             self.lastReplyWasNotHeard = true
         }
@@ -1961,6 +1969,8 @@ final class TheoCallSession: ObservableObject {
     private func sayTheBrainFailed(_ detail: String) {
         guard state != .ended, !CallBrainFailure.isTheCallsOwnDoing(detail) else { return }
         callLog("📞 Call: \(brainNameForWords) gave no answer: \(CallBrainFailure.shortReason(detail))")
+        // In a Space a turn Claude couldn't answer is skipped and logged: nothing is said for it, and no other brain answers.
+        if isOwnAccount { brainFailures += 1; return }
         let speaksHindi = language == .hindi || language.meansHinglish
         // In a public Space the brain's name and error mean nothing to anyone: a short sorry, the reason in the window.
         let words = isOwnAccount
