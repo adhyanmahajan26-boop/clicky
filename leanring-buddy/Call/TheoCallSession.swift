@@ -669,6 +669,7 @@ final class TheoCallSession: ObservableObject {
     }
 
     private func use(ears newEars: CallEars) {
+        (newEars as? SarvamCallEars)?.closesWhenIdle = isOwnAccount
         ears?.stop()
         ears = newEars
         earsName = newEars.name

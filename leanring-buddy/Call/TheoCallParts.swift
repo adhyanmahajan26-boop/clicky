@@ -531,6 +531,10 @@ final class SarvamCallEars: CallEars {
     private static let lateFinalSeconds = 8.0
     private var isStopped = false
     private static let sendBytes = 3200
+    /// In a Space: the socket closes after a minute of silence and opens again on sound (ClickyCore `SpaceListeningIdle`),
+    /// so a Space that's over or muted isn't paid for.
+    var closesWhenIdle = false
+    private var idle = SpaceListeningIdle()
 
     /// `languageCode`: a Sarvam code, or "auto".
     init(apiKey: String, languageCode: String) {
@@ -618,6 +622,34 @@ final class SarvamCallEars: CallEars {
     }
 
     func feed(_ block: CallAudioBlock, isSpeech: Bool) {
+        if closesWhenIdle {
+            switch idle.feed(pcm: block.pcm16, levelDecibels: Double(block.levelDecibels), now: Date().timeIntervalSince1970) {
+            case .send:
+                break
+            case .skip:
+                return
+            case .close:
+                callLog("📞 Sarvam listening paused: a minute of silence")
+                pendingAudio.removeAll()
+                let closing = socket
+                socket = nil
+                closing?.onClose = nil
+                closing?.close()
+                return
+            case .reopen(let leadIn):
+                callLog("📞 Sarvam listening opened again: sound")
+                hasBegun = false
+                usingRealtime = true
+                connectRealtime()
+                var offset = 0
+                while offset < leadIn.count {
+                    let chunk = leadIn.subdata(in: offset..<min(offset + Self.sendBytes, leadIn.count))
+                    socket?.send(SarvamWire.realtimeAudio(chunk))
+                    offset += Self.sendBytes
+                }
+                return
+            }
+        }
         pendingAudio.append(block.pcm16)
         guard pendingAudio.count >= Self.sendBytes else { return }
         socket?.send(usingRealtime ? SarvamWire.realtimeAudio(pendingAudio) : SarvamWire.standardAudio(pendingAudio))

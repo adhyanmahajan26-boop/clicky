@@ -1065,3 +1065,26 @@ struct SpaceLocalPromptTests {
         #expect(CallOwnAccount.sarvamPace == 1.1)
     }
 }
+
+struct SpaceListeningIdleTests {
+    @Test func itClosesAfterAMinuteOfSilenceAndReopensWithTheLeadIn() {
+        var idle = SpaceListeningIdle(closeAfterSeconds: 60, leadInBytes: 6)
+        let block = Data([1, 2])
+        #expect(idle.feed(pcm: block, levelDecibels: -30, now: 0) == .send)
+        #expect(idle.feed(pcm: block, levelDecibels: -100, now: 30) == .send)
+        #expect(idle.feed(pcm: block, levelDecibels: -100, now: 59) == .send)
+        #expect(idle.feed(pcm: block, levelDecibels: -100, now: 60) == .close)
+        #expect(idle.isClosed)
+        #expect(idle.feed(pcm: block, levelDecibels: -100, now: 200) == .skip)
+        // Sound again: opened at once, with the last moments (up to the lead-in size) sent first.
+        #expect(idle.feed(pcm: Data([7, 8]), levelDecibels: -40, now: 201) == .reopen(leadIn: Data([1, 2, 1, 2, 7, 8])))
+        #expect(!idle.isClosed)
+        #expect(idle.feed(pcm: block, levelDecibels: -40, now: 202) == .send)
+    }
+
+    @Test func aQuietSpaceWithRoomNoiseStaysOpen() {
+        var idle = SpaceListeningIdle()
+        for second in 0..<300 { #expect(idle.feed(pcm: Data([0]), levelDecibels: -70, now: Double(second)) == .send) }
+    }
+}
+

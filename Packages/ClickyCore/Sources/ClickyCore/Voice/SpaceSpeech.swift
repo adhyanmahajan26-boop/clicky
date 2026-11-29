@@ -360,3 +360,55 @@ public struct SpaceRecentSentences: Sendable {
         return false
     }
 }
+
+/// The paid speech-to-text socket in a Space is closed while the Space's audio stays silent, and opened again the moment
+/// sound comes back, with the last moments of audio sent first so the opening words aren't lost (29 Nov: the socket had
+/// stayed open about 19 hours with no Space playing). Sound is anything above `soundDecibels`: an empty or muted Space's
+/// tap gives digital silence (-100 dB).
+public struct SpaceListeningIdle: Sendable {
+    public enum Action: Equatable, Sendable {
+        /// Send the audio on as usual.
+        case send
+        /// Nothing to send: the socket is closed and it's still quiet.
+        case skip
+        /// Close the socket now: quiet for `closeAfterSeconds`.
+        case close
+        /// Open the socket again and send this lead-in first.
+        case reopen(leadIn: Data)
+    }
+
+    public var closeAfterSeconds: Double
+    public var leadInBytes: Int
+    public var soundDecibels: Double
+    public private(set) var isClosed = false
+    private var lastSoundAt: Double?
+    private var leadIn = Data()
+
+    /// `leadInBytes`: 1.5 s of 16 kHz 16-bit mono by default.
+    public init(closeAfterSeconds: Double = 60, leadInBytes: Int = 48_000, soundDecibels: Double = -90) {
+        self.closeAfterSeconds = closeAfterSeconds
+        self.leadInBytes = leadInBytes
+        self.soundDecibels = soundDecibels
+    }
+
+    /// What to do with one block of audio heard at `now` (seconds).
+    public mutating func feed(pcm: Data, levelDecibels: Double, now: Double) -> Action {
+        leadIn.append(pcm)
+        if leadIn.count > leadInBytes { leadIn.removeFirst(leadIn.count - leadInBytes) }
+        let hasSound = levelDecibels > soundDecibels
+        if lastSoundAt == nil { lastSoundAt = now }
+        if hasSound { lastSoundAt = now }
+        if isClosed {
+            guard hasSound else { return .skip }
+            isClosed = false
+            let lead = leadIn
+            leadIn.removeAll(keepingCapacity: true)
+            return .reopen(leadIn: lead)
+        }
+        if let lastSoundAt, now - lastSoundAt >= closeAfterSeconds {
+            isClosed = true
+            return .close
+        }
+        return .send
+    }
+}
