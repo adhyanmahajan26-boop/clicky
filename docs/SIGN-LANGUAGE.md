@@ -124,6 +124,33 @@ words are missing); sentences (no ASL sentence model: each stretch is one sign);
 on phone videos held at arm's length, not a laptop camera, so expect less on your own camera. More data helps only
 so much: see the learning curve in Tools/signs/README.md when it's measured.
 
+### On videos from the internet (29 November 2026)
+
+A small check on people and cameras that are in no training set: 67 public dictionary videos, picked at random
+(seed 20261129) from title lists written down before anything was read, none swapped afterwards. ASL: the "Signs"
+channel of ASL University / Lifeprint (one signer in every pick, so the ASL column is one new person). ISL: the
+ISLRTC dictionary channel (several signers). Read with the shipped models and thresholds (`sign-eval video`). The
+videos are under YouTube's standard licence, were used for this private measurement only and are not kept in the repo.
+
+| What | ASL | ISL |
+| --- | --- | --- |
+| 20 signs in the vocabulary | 2 right, 1 wrong, 17 "?" | 2 right, 2 wrong, 16 "?" |
+| The right sign was the best guess but under 0.95 | 6 of the 17 "?" | 4 of the 16 "?" |
+| The right sign in the whole clip's top 5 | 9 of 20 | 10 of 20 |
+| 8 signs not in the vocabulary (the right answer is "?") | 7 "?", 1 wrongly given a word | 5 "?", 3 wrongly given a word |
+| Finger-spelled words | 3 of 5 exactly right, 1 partly, 1 "?" | not tested |
+| 3 sentence or dialogue videos | all "?" (no ASL sentence model: a stretch is one sign) | mostly "?", a few confident words that weren't checked |
+
+What it showed: on new people the right sign is often the best guess but under the threshold, so the reader says
+"?" far more than the dataset numbers above suggest. In the ISL dictionary videos the signer never rests, so
+stretches run 4.8 to 12 seconds and the sentence model gives confident wrong words: every wrong answer on a sign
+outside the vocabulary came from it, where the word model alone said "?". Some ISLRTC signs look different from
+INCLUDE's for the same word (grandmother read as "quiet", son as "daughter"); likely a difference between the
+national dictionary and where INCLUDE was recorded, not checked side by side. Two signers in frame confused both ISL
+dialogues. One held one-handed ASL sign passed the finger-spelling gate (lamp read as "N-3-3"). Captions, logos, low
+frame rates (12.5 and 15 a second) and how often Vision found a hand did not explain the misses; mirrored video
+wasn't checked. Twenty videos a language is a small sample: read it as "mostly unsure on strangers", not as a rate.
+
 ### Why it doesn't carry over to other signers yet (round 7 findings)
 
 - **INCLUDE has about 26 signers, not a handful, and its official split mixes them.** Each signer signs a word about
