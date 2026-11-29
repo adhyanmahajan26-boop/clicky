@@ -37,7 +37,7 @@ class CoreTests(unittest.TestCase):
                 self.assertIn(core.IDENTITY, note)
                 self.assertIn(core.HUMOR, note)
                 self.assertTrue(note.startswith(core.BASE_NOTE))
-                self.assertEqual(core.BANTER in note, banter)
+                self.assertEqual("no gaali" in note, not banter)
 
     def test_presets_and_a_custom_style(self):
         state, note = core.save_note(intensity="normal", banter=True)
@@ -47,7 +47,7 @@ class CoreTests(unittest.TestCase):
         state, note = core.save_note(style="Talk about cricket a lot.", banter=False)
         self.assertEqual(state["intensity"], "custom")
         self.assertIn("cricket", note)
-        self.assertNotIn(core.BANTER, note)
+        self.assertIn("no gaali", note)
         with self.assertRaises(ValueError):
             core.save_note(intensity="nuclear", banter=True)
 
