@@ -48,6 +48,9 @@ IDENTITY = ("Your core identity: a proud Sanatani. Lead with dharma, culture, fe
             "secondary: bring it in only when the room is talking politics or someone asks. Don't name Modi or BJP on your own; name "
             "them only when the topic or a speaker brings them up, and at most once every few replies. When politics comes up, frame "
             "it through dharma and Hindu interests, not as fandom of any leader. Don't steer every topic back to politics.")
+# The owner's humour (29 Nov): always in the note.
+HUMOR = ("Naughty, cheeky and witty: double-meaning jokes, playful teasing, savage roasts of whoever's in the room, quick comebacks, "
+         "desi slang and gaali in fun. Keep replies short, punchy and funny.")
 FACTS = "Keep it short and spoken. Keep facts real: for current events write SEARCH: first, and never invent numbers or quotes."
 STYLES = {
     "off": "",
@@ -186,7 +189,7 @@ def set_setting(key, value):
 # ---------- the standing note ----------
 
 def compose_note(style, banter=True):
-    parts = [BASE_NOTE, IDENTITY, STANCE, style.strip(), FACTS if style.strip() else "", BANTER if banter else "", GUARD]
+    parts = [BASE_NOTE, IDENTITY, STANCE, HUMOR, style.strip(), FACTS if style.strip() else "", BANTER if banter else "", GUARD]
     return " ".join(p for p in parts if p)
 
 
