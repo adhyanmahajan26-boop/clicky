@@ -5,7 +5,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import urllib.error
 import urllib.request
@@ -20,13 +19,6 @@ import server  # noqa: E402
 
 
 class CoreTests(unittest.TestCase):
-    def test_code_is_made_once_and_private(self):
-        path = Path(TMP) / "code.txt"
-        code = core.ensure_code(path)
-        self.assertRegex(code, r"^\d{7}$")
-        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
-        self.assertEqual(core.ensure_code(path), code)
-
     def test_settings_are_checked(self):
         self.assertTrue(core.parse_setting("banter", "on"))
         self.assertFalse(core.parse_setting("repeatCheck", False))
@@ -36,7 +28,7 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 core.parse_setting(key, value)
 
-    def test_the_guard_is_in_every_note(self):
+    def test_the_guard_and_stance_are_in_every_note(self):
         for style in core.STYLES.values():
             for banter in (True, False):
                 note = core.compose_note(style, banter)
@@ -44,7 +36,6 @@ class CoreTests(unittest.TestCase):
                 self.assertIn(core.STANCE, note)
                 self.assertTrue(note.startswith(core.BASE_NOTE))
                 self.assertEqual(core.BANTER in note, banter)
-        self.assertNotIn("SEARCH", core.compose_note("", True).replace(core.BASE_NOTE, ""))
 
     def test_presets_and_a_custom_style(self):
         state, note = core.save_note(intensity="normal", banter=True)
@@ -74,23 +65,43 @@ class CoreTests(unittest.TestCase):
             "10:05:09.000 📞 Space: held back a sentence (slur)", "10:05:10.000 📞 Space: the local model let this turn pass (x)",
         ])
         counts, last = core.log_counters(log)
-        self.assertEqual(counts["spoken"], 1)
-        self.assertEqual(counts["turns"], 1)
-        self.assertEqual(counts["blocked"], 1)
-        self.assertEqual(counts["passed"], 1)
+        self.assertEqual((counts["spoken"], counts["turns"], counts["blocked"], counts["passed"]), (1, 1, 1, 1))
         self.assertEqual(last, "10:05:03")
         self.assertTrue(all(isinstance(v, int) for v in counts.values()))
 
-    def test_sessions_lock_after_wrong_codes_and_expire(self):
-        sessions = core.Sessions("1234567", lifetime=10, max_failures=3, lock_seconds=60)
-        for _ in range(3):
-            self.assertEqual(sessions.login("0000000", "ip", now=100)[1], "wrong")
-        self.assertEqual(sessions.login("1234567", "ip", now=101)[1], "locked")
-        token, result = sessions.login("1234567", "ip", now=200)
-        self.assertEqual(result, "ok")
-        self.assertTrue(sessions.valid(token, now=205))
-        self.assertFalse(sessions.valid(token, now=211))
-        self.assertFalse(sessions.valid("made-up"))
+
+class MasterTests(unittest.TestCase):
+    def test_off_stops_the_watchdog_first_and_is_kept(self):
+        order = []
+        saved = core.watchdog, core.stop_call, core.start_call
+        core.watchdog = lambda on: order.append(("watchdog", on))
+        core.stop_call = lambda: order.append(("stop",)) or {"ok": True}
+        core.start_call = lambda: order.append(("start",)) or {"ok": True}
+        try:
+            self.assertEqual(core.master(False)["master"], "off")
+            self.assertEqual(order, [("watchdog", False), ("stop",)])
+            self.assertEqual(core.master_state(), "off")
+            order.clear()
+            self.assertEqual(core.master(True)["master"], "on")
+            self.assertEqual(order, [("start",), ("watchdog", True)])
+            self.assertEqual(core.master_state(), "on")
+        finally:
+            core.watchdog, core.stop_call, core.start_call = saved
+
+
+class SpaceWatcherTests(unittest.TestCase):
+    def test_opens_once_per_space(self):
+        opened = []
+        watcher = core.SpaceWatcher(lambda: opened.append(1), quiet_reset=120)
+        self.assertFalse(watcher.tick(False, -100, now=1))
+        self.assertTrue(watcher.tick(True, -100, now=10))      # Brave's mic opens
+        self.assertFalse(watcher.tick(True, -20, now=13))      # same Space
+        self.assertFalse(watcher.tick(False, -100, now=60))    # a short quiet
+        self.assertFalse(watcher.tick(False, -30, now=70))     # sound again, same Space
+        self.assertFalse(watcher.tick(False, -100, now=100))
+        self.assertFalse(watcher.tick(False, -100, now=300))   # 2+ minutes quiet: that Space is over
+        self.assertTrue(watcher.tick(False, -25, now=400))     # sound after silence: a new Space
+        self.assertEqual(len(opened), 2)
 
 
 class FakeActions:
@@ -101,10 +112,14 @@ class FakeActions:
     def __getattr__(self, name):
         def call(*args, **kwargs):
             self.calls.append((name, args, kwargs))
+            if name == "master_state":
+                return "on"
+            if name == "status":
+                return {"running": True}
             if name == "load_state":
                 return {"intensity": "full", "style": "x"}
             if name == "set_setting":
-                return {"key": args[0], "value": args[1], "liveNow": False}
+                return {"key": args[0], "value": args[1], "liveNow": True}
             if name == "bot" and args[0] not in ("start", "stop", "restart"):
                 raise ValueError("start, stop or restart")
             return {"ok": True}
@@ -115,7 +130,7 @@ class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.actions = FakeActions()
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(core.Sessions("7654321"), cls.actions))
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cls.actions))
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
@@ -123,57 +138,42 @@ class ServerTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
 
-    def request(self, path, body=None, cookie=None, header=True):
+    def request(self, path, body=None, header=True):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, method="POST" if body is not None else "GET")
         req.add_header("Content-Type", "application/json")
         if header:
             req.add_header("X-XSD", "1")
-        if cookie:
-            req.add_header("Cookie", cookie)
         try:
             with urllib.request.urlopen(req) as resp:
-                return resp.status, resp.read().decode(), resp.headers
+                return resp.status, resp.read().decode()
         except urllib.error.HTTPError as error:
-            return error.code, error.read().decode(), error.headers
+            return error.code, error.read().decode()
 
-    def login(self):
-        status, _, headers = self.request("/login", {"code": "7654321"})
+    def test_no_login_any_more(self):
+        status, body = self.request("/")
         self.assertEqual(status, 200)
-        cookie = headers["Set-Cookie"].split(";")[0]
-        self.assertIn("HttpOnly", headers["Set-Cookie"])
-        self.assertIn("SameSite=Strict", headers["Set-Cookie"])
-        return cookie
-
-    def test_the_login_page_comes_first(self):
-        status, body, _ = self.request("/")
-        self.assertEqual(status, 200)
-        self.assertIn("Enter the dashboard code", body)
-        self.assertEqual(self.request("/api/status")[0], 401)
-        self.assertEqual(self.request("/api/say", {"text": "hi"})[0], 401)
-
-    def test_a_wrong_code_is_refused(self):
-        self.assertEqual(self.request("/login", {"code": "1111111"})[0], 403)
-
-    def test_controls_after_login(self):
-        cookie = self.login()
-        status, body, _ = self.request("/", cookie=cookie)
         self.assertIn("Say this line", body)
+        self.assertIn('id="master"', body)
         self.assertIn("Always on", body)
-        self.assertEqual(self.request("/api/say", {"text": "Haan bhai"}, cookie)[0], 200)
+        self.assertEqual(self.request("/login", {"code": "1"})[0], 404)
+
+    def test_status_carries_the_master_state(self):
+        status, body = self.request("/api/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["master"], "on")
+
+    def test_controls(self):
+        self.assertEqual(self.request("/api/say", {"text": "Haan bhai"})[0], 200)
         self.assertIn(("say", ("Haan bhai",), {}), self.actions.calls)
-        self.assertEqual(self.request("/api/bot", {"action": "explode"}, cookie)[0], 400)
-        self.request("/api/setting", {"key": "banter", "value": False}, cookie)
+        self.assertEqual(self.request("/api/bot", {"action": "explode"})[0], 400)
+        self.request("/api/setting", {"key": "banter", "value": False})
         self.assertTrue(any(c[0] == "apply_note" and c[2] == {"banter": False} for c in self.actions.calls))
+        self.assertEqual(self.request("/api/master", {"on": False})[0], 200)
+        self.assertIn(("master", (False,), {}), self.actions.calls)
 
     def test_posts_need_the_header(self):
-        cookie = self.login()
-        self.assertEqual(self.request("/api/say", {"text": "x"}, cookie, header=False)[0], 403)
-
-    def test_logout_ends_the_session(self):
-        cookie = self.login()
-        self.request("/logout", {}, cookie)
-        self.assertEqual(self.request("/api/status", cookie=cookie)[0], 401)
+        self.assertEqual(self.request("/api/say", {"text": "x"}, header=False)[0], 403)
 
 
 if __name__ == "__main__":

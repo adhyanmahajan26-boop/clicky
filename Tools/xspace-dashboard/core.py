@@ -1,14 +1,13 @@
 """Chotta Tirri dashboard: everything that isn't HTTP. It talks to the running Vello app only through the app's own
 debug inbox (ownAccount* commands) and control inbox (uiSet), reads the app's preferences and log for status counters,
 and edits the owner's Personality file and the Space's standing note. No transcript text is read or returned."""
-import hmac
 import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import time
+import threading
 import uuid
 from pathlib import Path
 
@@ -19,7 +18,6 @@ PROFILE_HOME = PROFILE_ROOT / "home"
 DOMAIN = f"com.personal.clicky.test-{PROFILE}"
 APP_SUPPORT = HOME / "Library/Application Support/VelloXSpace"
 DASH_DIR = APP_SUPPORT / "dashboard"
-CODE_FILE = APP_SUPPORT / "dashboard-code.txt"
 IDEOLOGY_FILE = APP_SUPPORT / "ideology.md"
 IDEOLOGY_BACKUPS = APP_SUPPORT / "ideology-backups"
 STATE_FILE = DASH_DIR / "state.json"
@@ -85,58 +83,6 @@ LOG_MARKERS = {
     "searches": "searching the web",
     "clips": "playing its clip",
 }
-
-
-# ---------- passcode and sessions ----------
-
-def ensure_code(path=None):
-    """The passcode, made once (7 random digits) and kept in a file only the owner can read."""
-    path = Path(path or CODE_FILE)
-    if path.exists():
-        code = path.read_text().strip()
-        if re.fullmatch(r"\d{6,8}", code):
-            os.chmod(path, 0o600)
-            return code
-    path.parent.mkdir(parents=True, exist_ok=True)
-    code = "".join(secrets.choice("0123456789") for _ in range(7))
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(code + "\n")
-    os.chmod(path, 0o600)
-    return code
-
-
-class Sessions:
-    """Logged-in browsers (a random token in a cookie) and a lock after repeated wrong codes."""
-    def __init__(self, code, lifetime=12 * 3600, max_failures=5, lock_seconds=60):
-        self.code, self.lifetime, self.max_failures, self.lock_seconds = code, lifetime, max_failures, lock_seconds
-        self.tokens, self.failures = {}, {}
-
-    def login(self, code, client, now=None):
-        now = now or time.time()
-        count, since = self.failures.get(client, (0, now))
-        if count >= self.max_failures and now - since < self.lock_seconds:
-            return None, "locked"
-        if not hmac.compare_digest(str(code).strip(), self.code):
-            self.failures[client] = (count + 1 if now - since < self.lock_seconds else 1, since if now - since < self.lock_seconds else now)
-            return None, "wrong"
-        self.failures.pop(client, None)
-        token = secrets.token_urlsafe(32)
-        self.tokens[token] = now + self.lifetime
-        return token, "ok"
-
-    def valid(self, token, now=None):
-        now = now or time.time()
-        expiry = self.tokens.get(token or "")
-        if expiry is None:
-            return False
-        if expiry < now:
-            self.tokens.pop(token, None)
-            return False
-        return True
-
-    def logout(self, token):
-        self.tokens.pop(token or "", None)
 
 
 # ---------- the app's inboxes ----------
@@ -445,3 +391,70 @@ def play_clip():
     """The Mercury Baba clip, through the clip's own path in the app (cooldown, wait for quiet, into the voice's mic)."""
     reply = debug({"cmd": "ownAccountClip", "words": "mercury baba"})
     return {"ok": bool(reply.get("ok")), "taken": bool((reply.get("result") or {}).get("taken")), "error": reply.get("error", "")}
+
+
+# ---------- the master switch ----------
+
+MASTER_FILE = DASH_DIR / "master.json"
+
+
+def master_state():
+    try:
+        return "off" if json.loads(MASTER_FILE.read_text()).get("on") is False else "on"
+    except (OSError, ValueError):
+        return "on"
+
+
+def master(on):
+    """OFF: the watchdog goes first (so nothing starts him again), then the call ends: he stops speaking at once and the
+    app closes its Sarvam ears and voice. The choice is kept. ON: the call and the watchdog come back."""
+    DASH_DIR.mkdir(parents=True, exist_ok=True)
+    MASTER_FILE.write_text(json.dumps({"on": bool(on), "at": time.time()}))
+    if not on:
+        watchdog(False)
+        stop_call()
+        return {"master": "off"}
+    started = start_call()
+    watchdog(True)
+    return {"master": "on", "ok": started.get("ok"), "error": started.get("error", "")}
+
+
+# ---------- opening the dashboard when a Space starts ----------
+
+class SpaceWatcher:
+    """Opens the dashboard once per Space in Safari (never the bot's Brave): when Brave's mic opens or
+    its sound comes back after a quiet stretch. A new Space counts after 2 minutes with no mic and no sound."""
+    def __init__(self, opener, quiet_reset=120):
+        self.opener, self.quiet_reset = opener, quiet_reset
+        self.in_space, self.quiet_since = False, None
+
+    def tick(self, mic_open, heard_db, now=None):
+        now = now or time.time()
+        live = bool(mic_open) or (heard_db is not None and heard_db > -60)
+        if live:
+            self.quiet_since = None
+            if not self.in_space:
+                self.in_space = True
+                self.opener()
+                return True
+        else:
+            if self.quiet_since is None:
+                self.quiet_since = now
+            elif now - self.quiet_since > self.quiet_reset:
+                self.in_space = False
+        return False
+
+
+def start_space_watcher(url, every=3):
+    watcher = SpaceWatcher(lambda: subprocess.run(["open", "-a", "Safari", url], capture_output=True))
+    def loop():
+        while True:
+            try:
+                reply = debug({"cmd": "ownAccountStatus"}, timeout=3)
+                heard = ((reply.get("result") or {}).get("ownAccount") or {}).get("loudestHeardDecibels")
+                watcher.tick(brave_mic_open(), heard)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(every)
+    threading.Thread(target=loop, daemon=True).start()
+    return watcher

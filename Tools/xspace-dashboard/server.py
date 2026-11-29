@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Chotta Tirri dashboard: a small web server on the Mac's local network (port 8787), behind a passcode, for the owner
-to run the X Space bot from his phone or the Mac. Only the local network: no tunnels or port forwarding.
-Run: python3 server.py [--port 8787] [--host 0.0.0.0]. The passcode is in ~/Library/Application Support/VelloXSpace/dashboard-code.txt."""
+"""Chotta Tirri dashboard: a small web server on the Mac's local network (port 8787) for the owner to run the X Space bot
+from his phone or the Mac. No passcode (the owner's choice, 29 Nov): anyone on the same Wi-Fi can open it. Only the local
+network: no tunnels or port forwarding. Run: python3 server.py [--port 8787] [--host 0.0.0.0]."""
 import argparse
 import json
 import sys
-from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -13,12 +12,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 import core  # noqa: E402
 
 PAGE = (Path(__file__).parent / "index.html").read_text()
-LOGIN = (Path(__file__).parent / "login.html").read_text()
-COOKIE = "xsd"
 MAX_BODY = 256 * 1024
 
 
-def make_handler(sessions, actions=None):
+def make_handler(actions=None):
     actions = actions or core
 
     class Handler(BaseHTTPRequestHandler):
@@ -27,13 +24,6 @@ def make_handler(sessions, actions=None):
         # Nothing about requests is logged: the Personality and note texts go through here.
         def log_message(self, *args):
             pass
-
-        def _token(self):
-            jar = cookies.SimpleCookie(self.headers.get("Cookie", ""))
-            return jar[COOKIE].value if COOKIE in jar else None
-
-        def _authed(self):
-            return sessions.valid(self._token())
 
         def _send(self, code, body, kind="application/json", extra=None):
             data = body if isinstance(body, bytes) else (json.dumps(body) if kind == "application/json" else body).encode()
@@ -58,14 +48,14 @@ def make_handler(sessions, actions=None):
         def do_GET(self):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
-                return self._send(200, PAGE if self._authed() else LOGIN, "text/html")
+                return self._send(200, PAGE, "text/html")
             if not path.startswith("/api/"):
                 return self._send(404, {"error": "not found"})
-            if not self._authed():
-                return self._send(401, {"error": "log in"})
             try:
                 if path == "/api/status":
-                    return self._send(200, actions.status())
+                    result = actions.status()
+                    result["master"] = actions.master_state()
+                    return self._send(200, result)
                 if path == "/api/settings":
                     return self._send(200, {"settings": actions.read_settings(), "liveNow": sorted(core.LIVE_NOW)})
                 if path == "/api/personality":
@@ -82,25 +72,16 @@ def make_handler(sessions, actions=None):
 
         def do_POST(self):
             path = self.path.split("?")[0]
-            client = self.client_address[0]
             try:
                 body = self._body()
             except (ValueError, json.JSONDecodeError):
                 return self._send(400, {"error": "bad request"})
-            if path == "/login":
-                token, result = sessions.login(body.get("code", ""), client)
-                if not token:
-                    return self._send(429 if result == "locked" else 403, {"error": "Too many tries, wait a minute" if result == "locked" else "Wrong code"})
-                return self._send(200, {"ok": True}, extra={"Set-Cookie": f"{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200"})
-            if path == "/logout":
-                sessions.logout(self._token())
-                return self._send(200, {"ok": True}, extra={"Set-Cookie": f"{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
-            if not self._authed():
-                return self._send(401, {"error": "log in"})
             # A page on another site can't add this header to a request here.
             if self.headers.get("X-XSD") != "1":
                 return self._send(403, {"error": "missing header"})
             try:
+                if path == "/api/master":
+                    return self._send(200, actions.master(bool(body.get("on"))))
                 if path == "/api/bot":
                     return self._send(200, actions.bot(body.get("action")))
                 if path == "/api/watchdog":
@@ -136,8 +117,8 @@ def main():
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8787)
     args = parser.parse_args()
-    sessions = core.Sessions(core.ensure_code())
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(sessions))
+    core.start_space_watcher(f"http://localhost:{args.port}/")
+    server = ThreadingHTTPServer((args.host, args.port), make_handler())
     print(f"Chotta Tirri dashboard on port {args.port}", flush=True)
     server.serve_forever()
 

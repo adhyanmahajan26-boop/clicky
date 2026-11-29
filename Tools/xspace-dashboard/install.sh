@@ -21,4 +21,4 @@ cat > "$PLIST" <<PL
 PL
 launchctl bootout "gui/$(id -u)/com.vellionix.xspace-dashboard" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "Dashboard: http://$(scutil --get LocalHostName).local:8787  code file: $HOME/Library/Application Support/VelloXSpace/dashboard-code.txt"
+echo "Dashboard: http://$(scutil --get LocalHostName).local:8787"

@@ -16,7 +16,8 @@ label{display:block;margin:10px 0 6px;color:var(--dim);font-size:14px}.pill{font
 input[type=range]{width:100%}#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#232836;border:1px solid var(--line);padding:10px 16px;border-radius:12px;display:none;max-width:90vw}
 .always{color:var(--ok);font-weight:600}small{color:var(--dim)}
 </style></head><body>
-<h1>Chotta Tirri <button id="logout" style="min-height:0;padding:8px 12px">Log out</button></h1>
+<h1>Chotta Tirri</h1>
+<button id="master" style="width:100%;font-size:24px;min-height:84px;margin-bottom:12px">…</button>
 
 <div class="card"><h2>Status</h2>
 <div class="grid">
@@ -70,10 +71,11 @@ input[type=range]{width:100%}#toast{position:fixed;left:50%;bottom:18px;transfor
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3500)}
 async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-XSD':'1'},body:JSON.stringify(body)});
-if(r.status==401){location.reload();throw new Error('log in')}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.statusText);return j}
+const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.statusText);return j}
 async function run(fn,ok){try{const j=await fn();toast(j&&j.error?j.error:(ok||'Done'))}catch(e){toast(e.message)}refresh()}
 let settings={};
 async function refresh(){try{const s=await api('/api/status');
+const m=s.master||'on';$('#master').dataset.state=m;$('#master').textContent=m=='on'?'ON — tap to turn OFF':'OFF — tap to turn ON';$('#master').className=m=='on'?'on':'bad';
 $('#s-run').textContent=!s.appUp?'App down':(s.running?'Running':'Stopped');$('#s-brain').textContent=s.brain=='local'?'Ornith':(s.brain||'—');
 $('#s-hear').textContent=s.hearingDb==null?'—':(s.hearingDb<=-99?'silent':Math.round(s.hearingDb)+' dB');$('#s-mic').textContent=s.braveMic==null?'—':(s.braveMic?'open':'closed');
 $('#s-last').textContent=s.lastReply||'—';$('#s-wd').textContent=s.watchdog?'On':'Off';$('#wd').textContent=s.watchdog?'On':'Off';$('#wd').className=s.watchdog?'on':'';
@@ -101,6 +103,6 @@ $('#styleBtn').onclick=()=>run(()=>api('/api/note',{style:$('#style').value}),'S
 $('#clipsBtn').onclick=()=>{let p;try{p=JSON.parse($('#clips').value)}catch(e){return toast('Not valid JSON')}run(()=>api('/api/clips',{phrases:p}),'Phrases saved').then(loadClips)};
 $('#persBtn').onclick=()=>{if(!confirm('Save the Personality? A backup is kept.'))return;run(()=>api('/api/personality',{text:$('#pers').value}),'Saved, backup kept')};
 $('#persLoad').onclick=loadPers;
-$('#logout').onclick=async()=>{await fetch('/logout',{method:'POST'});location.reload()};
+$('#master').onclick=()=>{const on=$('#master').dataset.state!='on';if(!on&&!confirm('Turn him OFF? He stops talking and listening, and the watchdog pauses.'))return;run(()=>api('/api/master',{on}),on?'ON':'OFF')};
 refresh();loadSettings();loadNote();loadClips();loadPers();setInterval(refresh,3000);
 </script></body></html>
