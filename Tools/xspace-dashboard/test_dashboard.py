@@ -15,6 +15,7 @@ TMP = tempfile.mkdtemp()
 os.environ["XSD_HOME"] = TMP
 sys.path.insert(0, str(Path(__file__).parent))
 import core  # noqa: E402
+import dj  # noqa: E402
 import server  # noqa: E402
 
 
@@ -106,6 +107,50 @@ class SpaceWatcherTests(unittest.TestCase):
         self.assertEqual(len(opened), 2)
 
 
+class DJTests(unittest.TestCase):
+    def test_keys_are_private_and_checked(self):
+        dj.save_keys("abc123def456")
+        self.assertEqual(oct(dj.KEYS_FILE.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(dj.client_id(), "abc123def456")
+        for bad in ("", "has space", "x" * 101, "semi;colon"):
+            with self.assertRaises(ValueError):
+                dj.save_keys(bad)
+
+    def test_pkce_login_round_trip(self):
+        import base64, hashlib, urllib.parse
+        dj.save_keys("abc123def456")
+        url = dj.login_url(now=1000)
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        self.assertEqual(query["redirect_uri"], ["http://127.0.0.1:8787/spotify/callback"])
+        self.assertEqual(query["code_challenge_method"], ["S256"])
+        state = query["state"][0]
+        verifier = dj._pending[state][0]
+        self.assertEqual(query["code_challenge"][0], base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode())
+        sent = {}
+        def post(form):
+            sent.update(urllib.parse.parse_qs(form.decode()))
+            return {"access_token": "a", "refresh_token": "r", "expires_in": 3600}
+        dj.finish_login("thecode", state, post=post)
+        self.assertEqual(sent["code_verifier"], [verifier])
+        self.assertNotIn("client_secret", sent)
+        self.assertTrue(dj.connected())
+        self.assertEqual(oct(dj.TOKENS_FILE.stat().st_mode & 0o777), "0o600")
+        with self.assertRaises(ValueError):
+            dj.finish_login("thecode", state, post=post)  # a state is used once
+        dj.disconnect()
+        self.assertFalse(dj.connected())
+
+    def test_settings_and_tracks_are_checked(self):
+        self.assertEqual(dj.parse_settings({"enabled": 1, "maxQueue": "10", "permission": "hosts"}), {"enabled": True, "maxQueue": 10, "permission": "hosts"})
+        for bad in ({"permission": "everyone"}, {"source": "youtube"}, {"rm": 1}):
+            with self.assertRaises(ValueError):
+                dj.parse_settings(bad)
+        with self.assertRaises(ValueError):
+            dj.track("play", "https://evil.example/x.mp3")
+        with self.assertRaises(ValueError):
+            dj.command("explode")
+
+
 class FakeActions:
     """Records what the server asks for, instead of the app."""
     def __init__(self):
@@ -132,7 +177,8 @@ class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.actions = FakeActions()
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cls.actions))
+        cls.deejay = FakeActions()
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cls.actions, cls.deejay))
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
@@ -173,6 +219,16 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(any(c[0] == "apply_note" and c[2] == {"banter": False} for c in self.actions.calls))
         self.assertEqual(self.request("/api/master", {"on": False})[0], 200)
         self.assertIn(("master", (False,), {}), self.actions.calls)
+
+    def test_dj_routes(self):
+        self.assertEqual(self.request("/api/dj/command", {"action": "pause"})[0], 200)
+        self.assertIn(("command", ("pause", None), {}), self.deejay.calls)
+        self.assertEqual(self.request("/api/dj/connect", {})[0], 200)
+        self.assertIn(("open_login", (), {}), self.deejay.calls)
+        status, body = self.request("/spotify/callback?code=c&state=s")
+        self.assertEqual(status, 200)
+        self.assertIn(("finish_login", ("c", "s"), {}), self.deejay.calls)
+        self.assertIn("DJ mode", self.request("/")[1])
 
     def test_posts_need_the_header(self):
         self.assertEqual(self.request("/api/say", {"text": "x"}, header=False)[0], 403)

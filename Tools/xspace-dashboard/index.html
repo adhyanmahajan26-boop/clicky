@@ -56,6 +56,25 @@ input[type=range]{width:100%}#toast{position:fixed;left:50%;bottom:18px;transfor
 <label>Yield when talked over <span id="yield-v"></span></label><input type="range" id="yieldSeconds" min="0.8" max="5" step="0.1">
 <div class="toggle"><div>Narrow guard: identity slurs, attacks on a whole religion or nation, real threats, private details</div><span class="always">Always on</span></div></div>
 
+<div class="card"><h2>DJ mode</h2>
+<div class="toggle"><div>DJ mode<br><small>Off by default. Music goes into the Space through his mic, muted on the Mac's speakers.</small></div><button id="dj-on">…</button></div>
+<div class="stat" style="display:flex;gap:10px;align-items:center;margin:8px 0"><img id="dj-art" style="width:56px;height:56px;border-radius:8px;object-fit:cover;background:#232836" alt=""><div><b id="dj-title">—</b><br><span id="dj-artist"></span></div></div>
+<div class="row"><button data-dj="previous">⏮</button><button data-dj="pause">⏸</button><button data-dj="resume">▶</button><button data-dj="next">⏭</button></div>
+<label>Spotify volume <span id="dj-vol-v"></span></label><input type="range" id="dj-vol" min="0" max="100" step="5">
+<label>Music under his voice <span id="dj-duck-v"></span></label><input type="range" id="dj-duck" min="0" max="1" step="0.05">
+<div class="toggle"><div>Talk over music<br><small>Off: while music plays he answers only when named (lyrics aren't a turn).</small></div><button id="dj-talk">…</button></div>
+<label>Who can ask for music</label><div class="row"><button data-perm="anyone">Anyone</button><button data-perm="hosts">Hosts</button><button data-perm="owner">Only Addy</button></div>
+<label>Request cooldown per person <span id="dj-cool-v"></span></label><input type="range" id="dj-cool" min="0" max="300" step="15">
+<label>Max queue <span id="dj-max-v"></span></label><input type="range" id="dj-max" min="1" max="50" step="1">
+<label>Search</label><div class="row"><input type="text" id="dj-q" placeholder="song or artist"><button class="acc" id="dj-search" style="flex:0 0 90px">Search</button></div>
+<div id="dj-results"></div>
+<label>Queue</label><div id="dj-queue"><small>Empty</small></div>
+<label>Spotify</label><div><small id="dj-conn">…</small></div>
+<div class="row" style="margin-top:8px"><input type="text" id="dj-cid" placeholder="Client ID"><button id="dj-savecid" style="flex:0 0 90px">Save</button></div>
+<div class="row" style="margin-top:8px"><button class="acc" id="dj-connect">Connect Spotify</button><button id="dj-disconnect">Disconnect</button></div>
+<small>Connect opens Spotify's sign-in in Safari on the Studio.</small>
+<div><small id="dj-problem" style="color:var(--bad)"></small></div></div>
+
 <div class="card"><h2>Mercury Baba phrases</h2>
 <textarea id="clips" style="min-height:150px;font-family:ui-monospace,Menlo,monospace;font-size:13px"></textarea>
 <div class="row" style="margin-top:8px"><button class="acc" id="clipsBtn">Save phrases</button></div>
@@ -104,5 +123,34 @@ $('#clipsBtn').onclick=()=>{let p;try{p=JSON.parse($('#clips').value)}catch(e){r
 $('#persBtn').onclick=()=>{if(!confirm('Save the Personality? A backup is kept.'))return;run(()=>api('/api/personality',{text:$('#pers').value}),'Saved, backup kept')};
 $('#persLoad').onclick=loadPers;
 $('#master').onclick=()=>{const on=$('#master').dataset.state!='on';if(!on&&!confirm('Turn him OFF? He stops talking and listening, and the watchdog pauses.'))return;run(()=>api('/api/master',{on}),on?'ON':'OFF')};
+let dj={};
+const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function djRefresh(){try{dj=await api('/api/dj/status');const st=dj.settings||{},np=dj.nowPlaying||{};
+$('#dj-on').textContent=dj.enabled?'On':'Off';$('#dj-on').className=dj.enabled?'on':'';
+$('#dj-title').textContent=np.title||'Nothing playing';$('#dj-artist').textContent=np.artist||'';$('#dj-art').src=np.artworkURL||'';
+$('#dj-talk').textContent=st.talkOverMusic?'On':'Off';$('#dj-talk').className=st.talkOverMusic?'on':'';
+$$('[data-perm]').forEach(b=>b.className=b.dataset.perm==st.permission?'on':'');
+if(document.activeElement.type!='range'){$('#dj-vol').value=dj.volume??70;$('#dj-duck').value=st.duckLevel??0.2;$('#dj-cool').value=st.cooldownSeconds??60;$('#dj-max').value=st.maxQueue??20}
+djRanges();
+$('#dj-queue').innerHTML=(dj.queue||[]).length?(dj.queue||[]).map((t,i)=>`<div class="toggle"><div>${esc(t.title)}<br><small>${esc(t.artist)}${t.requestedBy?' · '+esc(t.requestedBy):''}</small></div><div><button data-up="${i}" style="min-height:40px">↑</button> <button data-rm="${i}" style="min-height:40px">✕</button></div></div>`).join(''):'<small>Empty</small>';
+$$('[data-rm]').forEach(b=>b.onclick=()=>run(()=>api('/api/dj/queue',{op:'remove',index:+b.dataset.rm}),'Removed').then(djRefresh));
+$$('[data-up]').forEach(b=>b.onclick=()=>{const i=+b.dataset.up;if(i>0)run(()=>api('/api/dj/queue',{op:'move',from:i,to:i-1}),'Moved').then(djRefresh)});
+$('#dj-conn').textContent=(dj.spotifyConnected?'Connected (Premium API)':'Not connected (AppleScript only)')+(dj.spotifyRunning?' · Spotify app open':' · Spotify app closed')+(dj.clientIdSaved?'':' · no Client ID yet');
+$('#dj-problem').textContent=dj.problem||dj.error||''}catch(e){}}
+function djRanges(){$('#dj-vol-v').textContent=$('#dj-vol').value+'%';$('#dj-duck-v').textContent=Math.round($('#dj-duck').value*100)+'%';$('#dj-cool-v').textContent=$('#dj-cool').value+' s';$('#dj-max-v').textContent=$('#dj-max').value}
+function djSet(set){return run(()=>api('/api/dj/settings',{set}),'Saved').then(djRefresh)}
+$('#dj-on').onclick=()=>djSet({enabled:!dj.enabled});
+$('#dj-talk').onclick=()=>djSet({talkOverMusic:!(dj.settings||{}).talkOverMusic});
+$$('[data-perm]').forEach(b=>b.onclick=()=>djSet({permission:b.dataset.perm}));
+$$('[data-dj]').forEach(b=>b.onclick=()=>run(()=>api('/api/dj/command',{action:b.dataset.dj}),'Sent').then(djRefresh));
+for(const [id,key,num] of [['dj-vol','volume',v=>parseInt(v)],['dj-duck','duckLevel',v=>+v],['dj-cool','cooldownSeconds',v=>+v],['dj-max','maxQueue',v=>parseInt(v)]]){$('#'+id).oninput=djRanges;$('#'+id).onchange=()=>djSet({[key]:num($('#'+id).value)})}
+$('#dj-search').onclick=async()=>{const q=$('#dj-q').value.trim();if(!q)return;try{const r=await api('/api/dj/search',{query:q});
+$('#dj-results').innerHTML=(r.tracks||[]).map((t,i)=>`<div class="toggle"><div>${esc(t.title)}<br><small>${esc(t.artist)}</small></div><div><button data-play="${i}" style="min-height:40px">Play</button> <button data-q="${i}" style="min-height:40px">Queue</button></div></div>`).join('')||`<small>${esc(r.problem||r.error||'Nothing found')}</small>`;
+$$('[data-play]').forEach(b=>b.onclick=()=>{const t=r.tracks[+b.dataset.play];run(()=>api('/api/dj/track',{mode:'play',uri:t.uri,title:t.title,artist:t.artist,artworkURL:t.artworkURL}),'Playing').then(djRefresh)});
+$$('[data-q]').forEach(b=>b.onclick=()=>{const t=r.tracks[+b.dataset.q];run(()=>api('/api/dj/track',{mode:'queue',uri:t.uri,title:t.title,artist:t.artist,artworkURL:t.artworkURL}),'Queued').then(djRefresh)})}catch(e){toast(e.message)}};
+$('#dj-savecid').onclick=()=>{const c=$('#dj-cid').value.trim();if(!c)return;run(()=>api('/api/dj/keys',{clientId:c}),'Client ID saved').then(()=>{$('#dj-cid').value='';djRefresh()})};
+$('#dj-connect').onclick=()=>run(()=>api('/api/dj/connect',{}),'Spotify sign-in opened in Safari on the Studio');
+$('#dj-disconnect').onclick=()=>{if(confirm('Disconnect Spotify?'))run(()=>api('/api/dj/disconnect',{}),'Disconnected').then(djRefresh)};
+djRefresh();setInterval(djRefresh,4000);
 refresh();loadSettings();loadNote();loadClips();loadPers();setInterval(refresh,3000);
 </script></body></html>

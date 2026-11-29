@@ -519,6 +519,8 @@ final class TheoCallSession: ObservableObject {
                 Task { await watcher.lookOnce() }
             }
             callLog("📞 Space: joined as \(ownAccount.handle.isEmpty ? "Vello's own account" : ownAccount.handle), hearing \(ownAccount.browser?.name ?? "no browser")")
+            // DJ mode's music follows the Space call (off unless the owner turned DJ mode on).
+            DJController.shared.spaceCallChanged(isOn: true, outputUID: XAccountSettings.outputDeviceUID)
         }
         // Theo's voice reaches the mic with no echo cancelling: it takes a much louder voice to count as a cut-in. The
         // bot's browser never hears Vello's voice, so a Space on its own account needs no margin.
@@ -592,6 +594,7 @@ final class TheoCallSession: ObservableObject {
     }
 
     func end() {
+        if isOwnAccount { DJController.shared.spaceCallChanged(isOn: false, outputUID: nil) }
         guard state != .ended else { return }
         state = .ended
         heldTurnTask?.cancel()
@@ -709,6 +712,21 @@ final class TheoCallSession: ObservableObject {
             callLog("📞 Call: trying Sarvam's listening again")
             self.problem = nil
             self.use(ears: SarvamCallEars(apiKey: key, languageCode: self.language.sarvamListening))
+        }
+    }
+
+    /// DJ mode: who asked last, for the permission check on the brain's [DJ:…] tag.
+    private var lastDJSpeaker: String?
+
+    /// A DJ command from the Space: checked against who may ask (`DJSettings.permission`), done, and his short line said.
+    private func runDJ(_ command: DJCommand, speaker: String?, saysLine: Bool) {
+        let hosts = ownAccount?.bossNames ?? []
+        let ownerNames = [BotPrompts.ownerName].filter { !OwnerName.isUnset($0) } + hosts
+        let allowed = DJSettings.permission.allows(speaker: speaker, hosts: hosts, ownerNames: ownerNames)
+        Task { @MainActor [weak self] in
+            let line = await DJController.shared.handle(command, requestedBy: speaker ?? "", allowed: allowed, fromVoice: true)
+            guard let self, self.state != .ended, saysLine, let line else { return }
+            self.sayWithoutThinking(line)
         }
     }
 
@@ -1161,6 +1179,7 @@ final class TheoCallSession: ObservableObject {
         parts.append("Never ask whether people can hear you (\"sun raha hai?\", \"awaaz aa rahi hai?\") and never check in with the Space unprompted. Call people only by a real name you were given; never by a short label or initials.")
         let modelStyle = SpaceModelStyle.lines(forModel: XAccountSettings.localModel)
         if !modelStyle.isEmpty { parts.append(modelStyle) }
+        if DJSettings.enabled { parts.append(DJBrainTag.rule) }
         return parts.joined(separator: "\n\n")
     }
     private var localPromptSignature = ""
@@ -1435,6 +1454,19 @@ final class TheoCallSession: ObservableObject {
         if isOwnAccount {
             var heard = groupLines ?? [CallGroupMode.HeardLine(isOwner: false, text: words)]
             let isAddressed = isAddressedInTheGroup(words)
+            // DJ mode: a song's lyrics coming back from the Space aren't a turn, and a plain ask for music is done at once
+            // without the brain (ClickyCore `DJLyricGuard`, `DJIntentParser`).
+            if DJController.shared.isEnabled {
+                lastDJSpeaker = heard.last(where: { $0.speaker != nil })?.speaker
+                if DJLyricGuard.ignores(musicPlaying: DJController.shared.isMusicPlaying, isAddressed: isAddressed, talkOverMusic: DJSettings.talkOverMusic) {
+                    callLog("📞 DJ: words while the music plays, not a turn")
+                    return
+                }
+                if isAddressed, let command = DJIntentParser.parse(words, botNames: [botName]) {
+                    runDJ(command, speaker: lastDJSpeaker, saysLine: true)
+                    return
+                }
+            }
             // Quiet for a minute at most: a stop that wasn't meant for it doesn't keep it quiet for the rest of the Space.
             if isSilenced, let silencedAt, Date().timeIntervalSince(silencedAt) > SpaceStopWords.silenceLastsSeconds {
                 isSilenced = false
@@ -1464,6 +1496,7 @@ final class TheoCallSession: ObservableObject {
             var lean = ""
             let usesLocal = brain is FallbackConversation
             if let spaceNote, !spaceNote.isEmpty { message += "\n" + CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName) }
+            if DJSettings.enabled, !usesLocal { message += "\n(" + DJBrainTag.rule + ")" }
             if let stance = XAccountSettings.stance.instruction(target: XAccountSettings.stanceTarget) { message += "\n" + stance }
             if let tone = XAccountSettings.tone.instruction(custom: XAccountSettings.toneCustom) { message += "\n" + tone }
             let selfGenderRule = spaceSelfGender.instruction
@@ -1710,6 +1743,11 @@ final class TheoCallSession: ObservableObject {
     /// over someone. The first sentence of a reply waits for real quiet, and is dropped with the rest of the reply when
     /// the talk moves on or it's waited more than 4 s (`SpaceFloor`).
     private func sayInTheSpace(_ sentence: String) {
+        // DJ mode: the brain's [DJ:…] line is for the app, never said (ClickyCore `DJBrainTag`).
+        if DJBrainTag.isTag(sentence) {
+            if let command = DJBrainTag.parse(sentence) { runDJ(command, speaker: lastDJSpeaker, saysLine: false) }
+            return
+        }
         // The local model's search line is for the app, never said (ClickyCore `SpaceWebSearch`).
         if let query = SpaceWebSearch.query(in: sentence) {
             if brain is FallbackConversation, XAccountSettings.webSearch { pendingSearchQuery = query }
@@ -2033,6 +2071,7 @@ final class TheoCallSession: ObservableObject {
     }
 
     private func voiceStartedSounding() {
+        if isOwnAccount { DJController.shared.botSpeaking(true) }
         turnHasSounded = true
         groupPassesInARow = 0
         restartsOfThisAnswer = 0
@@ -2060,6 +2099,7 @@ final class TheoCallSession: ObservableObject {
     }
 
     private func voiceFinished() {
+        if isOwnAccount { DJController.shared.botSpeaking(false) }
         voiceLastStoppedAt = Date()
         if state == .speaking || state == .thinking { state = .listening }
     }

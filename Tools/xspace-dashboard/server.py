@@ -10,13 +10,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import core  # noqa: E402
+import dj  # noqa: E402
 
 PAGE = (Path(__file__).parent / "index.html").read_text()
 MAX_BODY = 256 * 1024
 
 
-def make_handler(actions=None):
+def make_handler(actions=None, deejay=None):
     actions = actions or core
+    deejay = deejay or dj
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "XSpaceDashboard/1"
@@ -49,6 +51,18 @@ def make_handler(actions=None):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
                 return self._send(200, PAGE, "text/html")
+            if path == "/spotify/callback":
+                # Spotify sends the owner back here after he signs in on this Mac (PKCE).
+                from urllib.parse import parse_qs, urlparse
+                query = parse_qs(urlparse(self.path).query)
+                try:
+                    if query.get("error"):
+                        raise ValueError(query["error"][0])
+                    deejay.finish_login(query.get("code", [""])[0], query.get("state", [""])[0])
+                    message = "Spotify connected. You can close this tab."
+                except Exception as error:  # noqa: BLE001
+                    message = "Spotify didn't connect: " + str(error)
+                return self._send(200, f"<!doctype html><meta name=viewport content='width=device-width'><body style='font:18px system-ui;background:#0f1115;color:#eee;padding:24px'>{message}</body>", "text/html")
             if not path.startswith("/api/"):
                 return self._send(404, {"error": "not found"})
             try:
@@ -66,6 +80,8 @@ def make_handler(actions=None):
                                             "guard": core.GUARD})
                 if path == "/api/clips":
                     return self._send(200, actions.clips())
+                if path == "/api/dj/status":
+                    return self._send(200, deejay.status())
             except Exception as error:  # noqa: BLE001
                 return self._send(500, {"error": str(error)})
             return self._send(404, {"error": "not found"})
@@ -80,6 +96,22 @@ def make_handler(actions=None):
             if self.headers.get("X-XSD") != "1":
                 return self._send(403, {"error": "missing header"})
             try:
+                if path == "/api/dj/command":
+                    return self._send(200, deejay.command(body.get("action"), body.get("query")))
+                if path == "/api/dj/track":
+                    return self._send(200, deejay.track(body.get("mode"), body.get("uri", ""), body.get("title", ""), body.get("artist", ""), body.get("artworkURL", "")))
+                if path == "/api/dj/search":
+                    return self._send(200, deejay.search(body.get("query", "")))
+                if path == "/api/dj/queue":
+                    return self._send(200, deejay.queue_edit(body.get("op"), body.get("index"), body.get("from"), body.get("to")))
+                if path == "/api/dj/settings":
+                    return self._send(200, deejay.settings(body.get("set") or {}))
+                if path == "/api/dj/keys":
+                    return self._send(200, deejay.save_keys(body.get("clientId", ""), body.get("clientSecret", "")))
+                if path == "/api/dj/connect":
+                    return self._send(200, deejay.open_login())
+                if path == "/api/dj/disconnect":
+                    return self._send(200, deejay.disconnect())
                 if path == "/api/master":
                     return self._send(200, actions.master(bool(body.get("on"))))
                 if path == "/api/bot":

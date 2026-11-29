@@ -325,6 +325,64 @@ final class DebugCommandInbox {
             let problem = TheoCallController.joinSpace(link: link, activates: false)
             reply(commandIdentifier: commandIdentifier, isSuccess: problem == nil,
                   result: ["started": problem == nil, "problem": problem ?? "", "status": TheoCallController.session?.report() ?? [:]], errorMessage: problem)
+        case "djStatus":
+            // DJ mode's state for the dashboard: on/off, now playing, the queue, settings, Spotify's connection.
+            DJController.shared.refreshState()
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: DJController.shared.report(), errorMessage: nil)
+        case "djCommand":
+            // {action, query?}: play/queue (by words or a spotify:track URI), pause, resume, next, previous, volumeUp, volumeDown, stop.
+            guard let action = commandObject["action"] as? String, let command = DJCommand(action: action, query: commandObject["query"] as? String) else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Unknown DJ action.")
+                return
+            }
+            Task { @MainActor in
+                _ = await DJController.shared.handle(command, requestedBy: "", allowed: true, fromVoice: false)
+                reply(commandIdentifier: commandIdentifier, isSuccess: true, result: DJController.shared.report(), errorMessage: nil)
+            }
+        case "djPlayTrack", "djQueueTrack":
+            // {uri, title, artist}: a search result from the dashboard, played now or queued.
+            guard let uri = commandObject["uri"] as? String, !uri.isEmpty else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Needs uri.")
+                return
+            }
+            let track = DJTrack(uri: uri, title: commandObject["title"] as? String ?? uri, artist: commandObject["artist"] as? String ?? "",
+                                artworkURL: commandObject["artworkURL"] as? String ?? "")
+            if commandName == "djPlayTrack" { DJController.shared.play(track) } else { _ = DJController.shared.queueFromDashboard(track) }
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: DJController.shared.report(), errorMessage: nil)
+        case "djSearch":
+            // {query}: tracks for the dashboard (Spotify's search, or the music folder).
+            let query = commandObject["query"] as? String ?? ""
+            Task { @MainActor in
+                let tracks = await DJController.shared.search(query)
+                reply(commandIdentifier: commandIdentifier, isSuccess: true,
+                      result: ["tracks": tracks.map { ["uri": $0.uri, "title": $0.title, "artist": $0.artist, "artworkURL": $0.artworkURL] },
+                               "problem": DJController.shared.lastProblem ?? ""], errorMessage: nil)
+            }
+        case "djQueueEdit":
+            // {op: "remove"|"move"|"clear", index?, from?, to?}
+            switch commandObject["op"] as? String {
+            case "remove": DJController.shared.removeFromQueue(at: commandObject["index"] as? Int ?? -1)
+            case "move": DJController.shared.moveInQueue(from: commandObject["from"] as? Int ?? -1, to: commandObject["to"] as? Int ?? -1)
+            case "clear": DJController.shared.clearQueue()
+            default: break
+            }
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: DJController.shared.report(), errorMessage: nil)
+        case "djSettings":
+            // {set: {enabled?, permission?, cooldownSeconds?, maxQueue?, duckLevel?, talkOverMusic?, source?, folder?, volume?}}
+            let set = commandObject["set"] as? [String: Any] ?? [:]
+            let defaults = UserDefaults.standard
+            let wasEnabled = DJSettings.enabled
+            if let value = set["enabled"] as? Bool { defaults.set(value, forKey: DJSettings.enabledKey) }
+            if let value = set["permission"] as? String, DJPermission(rawValue: value) != nil { defaults.set(value, forKey: DJSettings.permissionKey) }
+            if let value = set["cooldownSeconds"] as? Double { defaults.set(min(max(value, 0), 600), forKey: DJSettings.cooldownKey) }
+            if let value = set["maxQueue"] as? Int { defaults.set(min(max(value, 1), 100), forKey: DJSettings.maxQueueKey) }
+            if let value = set["duckLevel"] as? Double { defaults.set(min(max(value, 0), 1), forKey: DJSettings.duckLevelKey) }
+            if let value = set["talkOverMusic"] as? Bool { defaults.set(value, forKey: DJSettings.talkOverMusicKey) }
+            if let value = set["source"] as? String, DJMusicOutput.Source(rawValue: value) != nil { defaults.set(value, forKey: DJSettings.sourceKey) }
+            if let value = set["folder"] as? String { defaults.set(value, forKey: DJSettings.folderKey) }
+            if let value = set["volume"] as? Int { DJController.shared.setVolume(value) }
+            DJController.shared.settingsChanged(enabledChanged: wasEnabled != DJSettings.enabled || set["source"] != nil)
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: DJController.shared.report(), errorMessage: nil)
         case "ownAccountHearText":
             // {text, speaker?}: words taken as heard in the Space from that speaker, no audio or ears. Test use.
             guard let session = TheoCallController.session, session.isOwnAccount, let text = commandObject["text"] as? String else {
