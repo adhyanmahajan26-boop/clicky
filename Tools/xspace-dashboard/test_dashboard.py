@@ -34,6 +34,7 @@ class CoreTests(unittest.TestCase):
                 note = core.compose_note(style, banter)
                 self.assertIn(core.GUARD, note)
                 self.assertIn(core.STANCE, note)
+                self.assertIn(core.IDENTITY, note)
                 self.assertTrue(note.startswith(core.BASE_NOTE))
                 self.assertEqual(core.BANTER in note, banter)
 
