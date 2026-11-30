@@ -652,10 +652,38 @@ final class TheoCallSession: ObservableObject {
                 ? picked : SarvamClient.speaker(picked, in: voiceLanguage.setting)
             let pace = isOwnAccount ? XAccountSettings.voicePace : SarvamVoiceConfig.pace
             let sarvam = SarvamCallVoice(audio: audio, apiKey: key, speaker: speaker, languageCode: voiceLanguage.code, pace: pace)
+            spaceBaseVoice = (speaker, voiceLanguage.code, pace)
             use(voice: sarvam)
+            if isOwnAccount { applyPersonaVoice() }
         } else {
             use(voice: AppleCallVoice(audio: audio, voiceIdentifier: CallVoiceChoice.voiceID(saved: bot?.callVoice, engine: .apple)))
         }
+    }
+
+    /// The Space's own voice before any persona's (speaker, language, pace): what the default persona goes back to.
+    private var spaceBaseVoice: (speaker: String, language: String, pace: Double)?
+
+    /// The persona that's on speaks in its voice: a cloned one, a stock speaker, or the Space's own. A cloned voice that
+    /// can't work falls back to the persona's speaker (Sunny when it names none) inside the voice itself.
+    func applyPersonaVoice() {
+        guard isOwnAccount, state != .ended, let sarvam = voice as? SarvamCallVoice, let base = spaceBaseVoice else { return }
+        let persona = SpacePersonaStore.active
+        guard let personal = persona.voice else {
+            sarvam.setVoice(speaker: base.speaker, cloneVoiceID: nil, languageCode: base.language, pace: base.pace)
+            return
+        }
+        let speaker = personal.speaker ?? (personal.cloneID != nil ? CallOwnAccount.defaultSarvamSpeaker : base.speaker)
+        sarvam.setVoice(speaker: speaker, cloneVoiceID: personal.cloneID, languageCode: personal.language ?? base.language,
+                        pace: personal.pace ?? base.pace)
+    }
+
+    /// A persona switch (a phrase said in the Space, or the dashboard): its style from the next turn, its voice from the
+    /// next line.
+    func switchPersona(to id: String, why: String) {
+        guard isOwnAccount, id != SpacePersonaStore.activeID else { return }
+        SpacePersonaStore.setActive(id)
+        callLog("📞 Space: persona \(SpacePersonaStore.active.name) (\(why))")
+        applyPersonaVoice()
     }
 
     private func use(voice newVoice: CallVoice) {
@@ -1556,6 +1584,13 @@ final class TheoCallSession: ObservableObject {
                                                  bossNames: ownAccount?.bossNames ?? [], owner: BotPrompts.ownerName)
             // Morse code read out ("dash dot dash dot"): decoded here, so the brain doesn't guess (ClickyCore `SpokenMorse`).
             for line in heard { if let morse = SpokenMorse.note(line.text) { message += "\n" + morse } }
+            // The boss saying a persona's phrase ("go to alternate dimension", "come back") switches how it talks and sounds.
+            let personaBosses = ownAccount?.bossNames ?? []
+            for line in heard where personaBosses.isEmpty || SpaceBoss.isBoss(line.speaker, bossNames: personaBosses) {
+                if let next = SpacePersonaSwitch.decide(heard: line.text, personas: SpacePersonaStore.all(), activeID: SpacePersonaStore.activeID) {
+                    switchPersona(to: next, why: "said in the Space")
+                }
+            }
             // The local model has the note and the ideology in its fixed system prompt, so its cache is reused turn after
             // turn (`localSpacePrompt`); Claude gets them with each turn as before.
             var lean = ""
@@ -1582,6 +1617,7 @@ final class TheoCallSession: ObservableObject {
             if let tone = XAccountSettings.tone.instruction(custom: XAccountSettings.toneCustom) { message += "\n" + tone }
             let selfGenderRule = spaceSelfGender.instruction
             if !selfGenderRule.isEmpty { message += "\n(" + selfGenderRule + ")" }
+            if let personaLine = SpacePersonaStore.active.brainLine() { message += "\n" + personaLine }
             if lastReplyWasNotHeard {
                 // Told plainly that a reply wasn't heard, the bot started asking the Space whether it could hear it: it's only
                 // told not to count it as said.

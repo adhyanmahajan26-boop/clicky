@@ -90,6 +90,23 @@ class MasterTests(unittest.TestCase):
             core.watchdog, core.stop_call, core.start_call = saved
 
 
+    def test_personas_come_from_the_app_and_a_pick_is_sent_to_it(self):
+        sent = []
+        saved = core.debug
+        core.debug = lambda obj, timeout=8: sent.append(obj) or {"ok": True, "result": {
+            "active": "alt-dimension", "personas": [{"id": "default", "name": "Default"}, {"id": "alt-dimension", "name": "Alt dimension"}]}}
+        try:
+            listed = core.personas()
+            self.assertEqual(listed["active"], "alt-dimension")
+            self.assertEqual([p["id"] for p in listed["personas"]], ["default", "alt-dimension"])
+            self.assertTrue(core.set_persona("default")["ok"])
+            self.assertEqual(sent[-1], {"cmd": "personaSet", "id": "default"})
+            with self.assertRaises(ValueError):
+                core.set_persona("")
+        finally:
+            core.debug = saved
+
+
 class SpaceWatcherTests(unittest.TestCase):
     def test_opens_once_per_space(self):
         opened = []

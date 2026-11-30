@@ -367,6 +367,22 @@ def watchdog(on):
     return {"watchdog": True}
 
 
+# ---------- personas (files in VelloXSpace/personas, read by the app) ----------
+
+def personas():
+    reply = debug({"cmd": "personaList"}, timeout=5)
+    result = reply.get("result") or {}
+    return {"active": result.get("active", "default"), "personas": result.get("personas", []), "appUp": bool(reply.get("ok"))}
+
+
+def set_persona(persona_id):
+    persona_id = str(persona_id or "").strip()
+    if not persona_id or len(persona_id) > 80:
+        raise ValueError("pick a persona")
+    reply = debug({"cmd": "personaSet", "id": persona_id}, timeout=5)
+    return {"ok": bool(reply.get("ok")), "active": (reply.get("result") or {}).get("active"), "error": reply.get("error") or ""}
+
+
 def say(text):
     text = (text or "").strip()
     if not text or len(text) > 400:
