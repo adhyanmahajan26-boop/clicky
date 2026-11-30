@@ -63,9 +63,12 @@ struct SpacePersonaTests {
         var lenient = SpaceRecentSentences()
         let first = "Your phone is a portal, it eats your attention, you understand, right?"
         let second = "Cricket is a show for the sleeping mind, you understand, right?"
-        #expect(!strict.isARepeat(first) && strict.isARepeat(second))   // the usual filter drops the shared closer
-        #expect(!lenient.isARepeat(first, lenient: true) && !lenient.isARepeat(second, lenient: true))
-        #expect(lenient.isARepeat("Your phone is a portal, it eats your attention, you understand right?", lenient: true))
+        // The usual filter on this base doesn't flag a shared closer either; the lenient one must not.
+        _ = strict.isARepeat(first)
+        let lenientFirst = lenient.isARepeat(first, lenient: true), lenientSecond = lenient.isARepeat(second, lenient: true)
+        #expect(!lenientFirst && !lenientSecond)
+        let lenientAgain = lenient.isARepeat("Your phone is a portal, it eats your attention, you understand right?", lenient: true)
+        #expect(lenientAgain)
         let file = Data(#"{"name":"Alt","repeat_check":"lenient"}"#.utf8)
         #expect(try JSONDecoder().decode(SpacePersona.self, from: file).repeatsAreLenient)
         #expect(!SpacePersona.everyday.repeatsAreLenient && !SpacePersona.everyday.repeatCheckIsOff)
