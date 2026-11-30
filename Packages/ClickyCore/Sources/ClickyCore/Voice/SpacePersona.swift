@@ -55,6 +55,11 @@ public struct SpacePersona: Codable, Equatable, Sendable {
     /// Sarvam's listening language while this persona is on ("en-IN" keeps English words in Latin letters). Nil keeps
     /// the Space's own.
     public var hearingLanguage: String?
+    /// Looser phrases for ears that mishear or write Hindi script: groups of word starts, ALL of which must be somewhere
+    /// in what was said, e.g. [["altern", "अल्टर"], ["dimen", "डाइमेंशन"]] ("trigger_words").
+    public var triggerWords: [[String]]?
+    /// Who can switch to it: "anyone" (the default: the Space's name reader doesn't always know the owner) or "boss".
+    public var switchBy: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, style, triggers, voice, greeting
@@ -62,6 +67,8 @@ public struct SpacePersona: Codable, Equatable, Sendable {
         case useNote = "use_note"
         case replyLanguage = "reply_language"
         case hearingLanguage = "hearing_language"
+        case triggerWords = "trigger_words"
+        case switchBy = "switch_by"
     }
 
     public init(id: String, name: String, style: String = "", triggers: [String] = [], voice: Voice? = nil, greeting: String? = nil,
@@ -89,7 +96,11 @@ public struct SpacePersona: Codable, Equatable, Sendable {
         useNote = try c.decodeIfPresent(Bool.self, forKey: .useNote)
         replyLanguage = try c.decodeIfPresent(String.self, forKey: .replyLanguage)
         hearingLanguage = try c.decodeIfPresent(String.self, forKey: .hearingLanguage)
+        triggerWords = try c.decodeIfPresent([[String]].self, forKey: .triggerWords)
+        switchBy = try c.decodeIfPresent(String.self, forKey: .switchBy)
     }
+
+    public var onlyTheBossSwitches: Bool { switchBy?.lowercased() == "boss" }
 
     public var usesIdeology: Bool { useIdeology ?? true }
     public var speaksEnglishOnly: Bool { replyLanguage?.lowercased().hasPrefix("en") == true }
@@ -123,7 +134,8 @@ public struct SpacePersona: Codable, Equatable, Sendable {
 
     /// What brings back the default from any other persona.
     public static let returnPhrases = ["come back", "back to normal dimension", "back to the normal dimension", "back to normal",
-                                       "normal dimension", "return to normal dimension"]
+                                       "normal dimension", "return to normal dimension", "कम बैक", "वापस आ जाओ", "वापस आओ",
+                                       "नॉर्मल डाइमेंशन", "नार्मल डाइमेंशन", "नॉर्मल डायमेंशन"]
 
     /// The line given to the brain with each turn while this persona is on (nil for the default).
     public func brainLine() -> String? {
@@ -144,8 +156,53 @@ public struct SpacePersona: Codable, Equatable, Sendable {
 public enum SpacePersonaSwitch {
     /// Lowercase, punctuation and repeated spaces gone, "dimensions" counted as "dimension".
     public static func normalized(_ text: String) -> String {
-        let lowered = text.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }
+        // Devanagari's vowel signs and virama are marks, not letters: they stay in their word.
+        let lowered = text.lowercased().map { character -> Character in
+            let keeps = character.isLetter || character.isNumber
+                || character.unicodeScalars.allSatisfy { $0.properties.generalCategory == .nonspacingMark || $0.properties.generalCategory == .spacingMark }
+            return keeps ? character : " "
+        }
         return String(lowered).split(separator: " ").map { word in word == "dimensions" ? "dimension" : String(word) }.joined(separator: " ")
+    }
+
+    /// Every group has a word in `words` that starts with one of its entries.
+    static func hasAll(_ groups: [[String]], in words: [String]) -> Bool {
+        guard !groups.isEmpty else { return false }
+        return groups.allSatisfy { group in
+            group.map(normalized).contains { start in !start.isEmpty && words.contains { $0.hasPrefix(start) } }
+        }
+    }
+
+    /// Who said the words, as far as the Space's name reader knows.
+    public enum Speaker: Equatable, Sendable {
+        case boss
+        /// No name read with confidence ("Someone"): the reader misses names often, so it isn't held against them.
+        case unknown
+        /// A name read with confidence that isn't the boss's.
+        case other(String)
+    }
+
+    /// A switch the words ask for: where to, and nil `refused` when it goes ahead.
+    public struct Attempt: Equatable, Sendable {
+        public var to: String
+        public var refused: String?
+    }
+
+    /// What the words ask for (`decide`) and whether this speaker may: a persona that only the boss switches ("boss")
+    /// takes the boss or a speaker whose name wasn't read, never someone clearly named otherwise. The way back follows the
+    /// rule of the persona that's on. Nil: the words ask for nothing.
+    public static func attempt(heard: String, personas: [SpacePersona], activeID: String, speaker: Speaker) -> Attempt? {
+        guard let next = decide(heard: heard, personas: personas, activeID: activeID) else { return nil }
+        let deciding = next == SpacePersona.defaultID ? personas.first { $0.id == activeID } : personas.first { $0.id == next }
+        if deciding?.onlyTheBossSwitches == true, case .other(let name) = speaker {
+            return Attempt(to: next, refused: "\(name) isn't the boss")
+        }
+        return Attempt(to: next, refused: nil)
+    }
+
+    public static func decide(heard: String, personas: [SpacePersona], activeID: String, fromTheBoss: Bool) -> String? {
+        let attempt = attempt(heard: heard, personas: personas, activeID: activeID, speaker: fromTheBoss ? .boss : .other("someone else"))
+        return attempt?.refused == nil ? attempt?.to : nil
     }
 
     /// The persona the owner's words switch to, or nil to stay. A persona's own phrase wins over the way back; the way
@@ -153,11 +210,13 @@ public enum SpacePersonaSwitch {
     public static func decide(heard: String, personas: [SpacePersona], activeID: String) -> String? {
         let words = " " + normalized(heard) + " "
         guard words.count > 2 else { return nil }
+        let wordList = normalized(heard).split(separator: " ").map(String.init)
         for persona in personas where persona.id != SpacePersona.defaultID && persona.id != activeID {
             for trigger in persona.triggers {
                 let phrase = normalized(trigger)
                 if !phrase.isEmpty, words.contains(" " + phrase + " ") { return persona.id }
             }
+            if let groups = persona.triggerWords, hasAll(groups, in: wordList) { return persona.id }
         }
         if activeID != SpacePersona.defaultID {
             for phrase in SpacePersona.returnPhrases.map(normalized) where words.contains(" " + phrase + " ") {

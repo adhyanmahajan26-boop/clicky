@@ -16,6 +16,48 @@ struct SpacePersonaTests {
         #expect(SpacePersonaSwitch.decide(heard: "what dimension are we in", personas: all, activeID: "default") == nil)
     }
 
+    @Test func misheardAndHindiScriptPhrasesStillSwitch() throws {
+        var fuzzy = alt
+        fuzzy.triggers = []
+        fuzzy.triggerWords = [["altern", "alter net", "अल्टर", "ऑल्टर", "आल्टर"], ["dimen", "demen", "डाइमें", "डायमें", "डाईमें"]]
+        let all = [SpacePersona.everyday, fuzzy]
+        for said in ["go to alternate dimensions", "go to alternative dimention", "गो टू अल्टरनेट डाइमेंशन", "चलो ऑल्टरनेट डायमेंशन में",
+                     "bhai alternate wali dimension", "Alternate. Dimension!"] {
+            #expect(SpacePersonaSwitch.decide(heard: said, personas: all, activeID: "default") == "alt-dimension", "\(said)")
+        }
+        for said in ["alternate plan", "a new dimension of cricket", "डाइमेंशन", ""] {
+            #expect(SpacePersonaSwitch.decide(heard: said, personas: all, activeID: "default") == nil, "\(said)")
+        }
+        #expect(SpacePersonaSwitch.decide(heard: "कम बैक", personas: all, activeID: "alt-dimension") == "default")
+        #expect(SpacePersonaSwitch.normalized("डाइमेंशन") == "डाइमेंशन")
+    }
+
+    @Test func anyoneSwitchesUnlessThePersonaSaysBoss() throws {
+        let file = Data(#"{"id":"alt-dimension","name":"Alt","triggers":["alternate dimension"],"switch_by":"boss"}"#.utf8)
+        let bossOnly = try JSONDecoder().decode(SpacePersona.self, from: file)
+        let all = [SpacePersona.everyday, bossOnly]
+        #expect(SpacePersonaSwitch.decide(heard: "alternate dimension", personas: all, activeID: "default", fromTheBoss: false) == nil)
+        #expect(SpacePersonaSwitch.decide(heard: "alternate dimension", personas: all, activeID: "default", fromTheBoss: true) == "alt-dimension")
+        #expect(SpacePersonaSwitch.decide(heard: "come back", personas: all, activeID: "alt-dimension", fromTheBoss: false) == nil)
+        #expect(SpacePersonaSwitch.decide(heard: "alternate dimension", personas: [SpacePersona.everyday, alt], activeID: "default",
+                                          fromTheBoss: false) == "alt-dimension")
+    }
+
+    @Test func aBossOnlyPersonaTakesTheBossOrAnUnreadNameButNotSomeoneElse() throws {
+        let file = Data(#"{"id":"alt-dimension","name":"Alt","triggers":["alternate dimension"],"switch_by":"boss"}"#.utf8)
+        let all = [SpacePersona.everyday, try JSONDecoder().decode(SpacePersona.self, from: file)]
+        let said = "go to alternate dimension"
+        #expect(SpacePersonaSwitch.attempt(heard: said, personas: all, activeID: "default", speaker: .boss) == .init(to: "alt-dimension", refused: nil))
+        #expect(SpacePersonaSwitch.attempt(heard: said, personas: all, activeID: "default", speaker: .unknown) == .init(to: "alt-dimension", refused: nil))
+        #expect(SpacePersonaSwitch.attempt(heard: said, personas: all, activeID: "default", speaker: .other("SouLDia"))?.refused == "SouLDia isn't the boss")
+        #expect(SpacePersonaSwitch.attempt(heard: "come back", personas: all, activeID: "alt-dimension", speaker: .other("Sam Gar"))?.refused != nil)
+        #expect(SpacePersonaSwitch.attempt(heard: "nice weather", personas: all, activeID: "default", speaker: .boss) == nil)
+        // The boss's Space name is matched loosely, as the bot's settings save it.
+        let bosses = SpaceBoss.names(saved: "token-tirri, human tirri")
+        for read in ["Human Tirri", "human-tirri", "humantirri", "HUMAN TIRRI"] { #expect(SpaceBoss.isBoss(read, bossNames: bosses), "\(read)") }
+        #expect(!SpaceBoss.isBoss("Sam Gar", bossNames: bosses))
+    }
+
     @Test func comingBackOnlyCountsFromAnotherPersona() {
         #expect(SpacePersonaSwitch.decide(heard: "okay come back now", personas: all, activeID: "alt-dimension") == "default")
         #expect(SpacePersonaSwitch.decide(heard: "back to normal dimension please", personas: all, activeID: "alt-dimension") == "default")

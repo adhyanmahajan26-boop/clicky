@@ -670,6 +670,8 @@ final class TheoCallSession: ObservableObject {
         }
     }
 
+    /// The last thing heard, for a persona phrase the ears split in two.
+    private var recentHeardForPersona: [String] = []
     /// The persona that's on, as of the last switch (the files are read again on each switch).
     private var currentPersona = SpacePersona.everyday
     /// The language Sarvam's ears were opened with, and the one the persona that's on wants.
@@ -1624,11 +1626,25 @@ final class TheoCallSession: ObservableObject {
                                                  bossNames: ownAccount?.bossNames ?? [], owner: BotPrompts.ownerName)
             // Morse code read out ("dash dot dash dot"): decoded here, so the brain doesn't guess (ClickyCore `SpokenMorse`).
             for line in heard { if let morse = SpokenMorse.note(line.text) { message += "\n" + morse } }
-            // The boss saying a persona's phrase ("go to alternate dimension", "come back") switches how it talks and sounds.
+            // A persona's phrase ("go to alternate dimension", "come back") switches how it talks and sounds. It's matched
+            // over the last two things heard, since the ears can split it; a persona file may keep the switch to the boss.
             let personaBosses = ownAccount?.bossNames ?? []
-            for line in heard where personaBosses.isEmpty || SpaceBoss.isBoss(line.speaker, bossNames: personaBosses) {
-                if let next = SpacePersonaSwitch.decide(heard: line.text, personas: SpacePersonaStore.all(), activeID: SpacePersonaStore.activeID) {
-                    switchPersona(to: next, why: "said in the Space")
+            for line in heard {
+                // The name reader often has no name ("Someone"): that isn't held against a switch; a clear other name is.
+                let named = line.speaker.flatMap { $0.isEmpty || $0 == "Someone" ? nil : $0 }
+                let speaker: SpacePersonaSwitch.Speaker = SpaceBoss.isBoss(named, bossNames: personaBosses) ? .boss
+                    : (named.map { .other($0) } ?? .unknown)
+                let together = (recentHeardForPersona + [line.text]).joined(separator: " ")
+                recentHeardForPersona = Array((recentHeardForPersona + [line.text]).suffix(1))
+                guard let attempt = SpacePersonaSwitch.attempt(heard: together, personas: SpacePersonaStore.all(),
+                                                               activeID: SpacePersonaStore.activeID, speaker: speaker) else { continue }
+                recentHeardForPersona = []
+                let who = named ?? "an unread name"
+                if let refused = attempt.refused {
+                    callLog("📞 Space: persona switch to \(attempt.to) asked by \(who), refused (\(refused))")
+                } else {
+                    callLog("📞 Space: persona switch to \(attempt.to) asked by \(who), allowed (\(speaker == .boss ? "the boss" : speaker == .unknown ? "name not read" : "anyone may"))")
+                    switchPersona(to: attempt.to, why: "said by \(who)")
                 }
             }
             // The local model has the note and the ideology in its fixed system prompt, so its cache is reused turn after
