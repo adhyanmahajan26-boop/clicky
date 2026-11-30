@@ -819,6 +819,7 @@ final class SarvamCallVoice: CallVoice {
         callLog("📞 Sarvam voice: ⚠️ the cloned voice failed (\(message)), this reply in \(speaker)")
         cloneFirstSoundWait?.cancel()
         cloneVoiceID = nil
+        resetClonedLines()
         let pieces = unspoken
         socket?.onClose = nil
         socket?.close()
@@ -851,6 +852,7 @@ final class SarvamCallVoice: CallVoice {
             piecesDone = 0
             unspoken = []
             cloneBytesThisTurn = 0
+            resetClonedLines()
             if cloneVoiceID != nil {
                 // No sound from the cloned voice in a few seconds: this reply goes to the stock speaker.
                 cloneFirstSoundWait?.cancel()
@@ -869,8 +871,62 @@ final class SarvamCallVoice: CallVoice {
             VoiceTestCache.charsSentToSarvam += text.count
             callLog("📞 Sarvam voice (test cache): \(text.count) chars sent to Sarvam")
         }
+        if cloneVoiceID != nil {
+            cloneWaiting.append(text)
+            sendNextClonedLine()
+            return
+        }
         socket?.send(SarvamWire.ttsText(text))
         socket?.send(SarvamWire.ttsFlush)
+    }
+
+    /// The cloned voice cuts a line short when the next one arrives while it's still being spoken: a reply of four lines
+    /// came back as about one second of sound in a Space (1 Dec), while the same words sent as one line came back whole.
+    /// So it gets one line at a time: what's waiting goes as one line once the last one's audio has stopped coming.
+    private var cloneWaiting: [String] = []
+    private var clonePiecesInFlight = 0
+    private var cloneLastAudioAt: Date?
+    private var cloneSentAt: Date?
+    private var cloneLineWatch: Task<Void, Never>?
+    static let cloneLineDoneQuietSeconds = 1.2
+    static let cloneLineNoAudioSeconds = 5.0
+
+    private func sendNextClonedLine() {
+        guard clonePiecesInFlight == 0, !cloneWaiting.isEmpty, cloneVoiceID != nil else { return }
+        let line = cloneWaiting.joined(separator: " ")
+        clonePiecesInFlight = cloneWaiting.count
+        cloneWaiting = []
+        cloneSentAt = Date()
+        cloneLastAudioAt = nil
+        socket?.send(SarvamWire.ttsText(line))
+        socket?.send(SarvamWire.ttsFlush)
+        cloneLineWatch?.cancel()
+        cloneLineWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard let self, !Task.isCancelled, self.clonePiecesInFlight > 0 else { return }
+                let now = Date()
+                let done = self.cloneLastAudioAt.map { now.timeIntervalSince($0) >= Self.cloneLineDoneQuietSeconds }
+                    ?? (now.timeIntervalSince(self.cloneSentAt ?? now) >= Self.cloneLineNoAudioSeconds)
+                guard done else { continue }
+                self.piecesDone += self.clonePiecesInFlight
+                self.clonePiecesInFlight = 0
+                if self.cloneWaiting.isEmpty {
+                    self.checkFinished()
+                } else {
+                    self.sendNextClonedLine()
+                }
+                return
+            }
+        }
+    }
+
+    private func resetClonedLines() {
+        cloneLineWatch?.cancel()
+        cloneLineWatch = nil
+        cloneWaiting = []
+        clonePiecesInFlight = 0
+        cloneLastAudioAt = nil
     }
 
     /// TEST ONLY (`VoiceTestCache`): a line said before is played from the cache, after the cache's first-audio delay;
@@ -910,7 +966,10 @@ final class SarvamCallVoice: CallVoice {
         case .audio(let data, let contentType):
             guard isTurnActive else { return }
             let buffers = decoder.decode(data, contentType: contentType)
-            if cloneVoiceID != nil { cloneBytesThisTurn += data.count }
+            if cloneVoiceID != nil {
+                cloneBytesThisTurn += data.count
+                cloneLastAudioAt = Date()
+            }
             guard !buffers.isEmpty else {
                 if cloneVoiceID != nil, !data.isEmpty { callLog("📞 Sarvam voice: ⚠️ the cloned voice sent \(data.count) bytes of \(contentType) that didn't decode") }
                 return
@@ -958,15 +1017,22 @@ final class SarvamCallVoice: CallVoice {
     /// and the audio that came after was thrown away, so the reply never played.
     static let quietAfterAudioSeconds = 1.5
     static let quietBeforeFirstAudioSeconds = 4.0
+    static let quietWhileClonedLinesComeSeconds = 6.0
 
     private func armQuietTimer() {
         quietTimer?.cancel()
-        let wait = gotAudio || VoiceTestCache.usesTheOldFirstAudioWait ? Self.quietAfterAudioSeconds : Self.quietBeforeFirstAudioSeconds
+        var wait = gotAudio || VoiceTestCache.usesTheOldFirstAudioWait ? Self.quietAfterAudioSeconds : Self.quietBeforeFirstAudioSeconds
+        // The cloned voice sends a line's audio in bursts with pauses of more than 1.5 s, and closing the turn in one
+        // threw the rest away: Alt dimension said one word of a four-line reply in a Space (1 Dec). Lines it hasn't
+        // finished yet are waited for.
+        if cloneVoiceID != nil, gotAudio, piecesDone < piecesSent { wait = Self.quietWhileClonedLinesComeSeconds }
         quietTimer = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             guard !Task.isCancelled, let self, self.turnEnded, !self.audio.isVoicePlaying else { return }
             if !self.gotAudio {
                 callLog("📞 Sarvam voice: no audio came in \(Int(wait)) s, the turn closed with nothing said (\(self.piecesSent) pieces asked, \(self.piecesDone) done)")
+            } else if self.piecesDone < self.piecesSent {
+                callLog("📞 Sarvam voice: ⚠️ closed the turn \(Int(wait)) s after the last audio with \(self.piecesDone) of \(self.piecesSent) lines finished")
             }
             self.finishTurn()
         }
@@ -1016,6 +1082,7 @@ final class SarvamCallVoice: CallVoice {
         isTurnActive = false
         quietTimer?.cancel()
         unspoken = []
+        resetClonedLines()
         audio.stopVoice()
         // No cancel in this protocol: drop the socket so its chunks stop, and have the next one ready.
         socket?.close()
@@ -1025,6 +1092,7 @@ final class SarvamCallVoice: CallVoice {
 
     func shutDown() {
         isShutDown = true
+        resetClonedLines()
         quietTimer?.cancel()
         isTurnActive = false
         socket?.close()
