@@ -642,14 +642,29 @@ final class TheoCallSession: ObservableObject {
         }
     }
 
+    /// The persona that's on, as of the last switch (the files are read again on each switch).
+    private var currentPersona = SpacePersona.everyday
+    /// The language Sarvam's ears were opened with, and the one the persona that's on wants.
+    private var earsLanguage = ""
+    private var spaceHearingLanguage: String {
+        isOwnAccount ? (currentPersona.hearingLanguage ?? language.sarvamListening) : language.sarvamListening
+    }
+
     /// The Space's own voice before any persona's (speaker, language, pace): what the default persona goes back to.
     private var spaceBaseVoice: (speaker: String, language: String, pace: Double)?
 
     /// The persona that's on speaks in its voice: a cloned one, a stock speaker, or the Space's own. A cloned voice that
     /// can't work falls back to the persona's speaker (Sunny when it names none) inside the voice itself.
     func applyPersonaVoice() {
-        guard isOwnAccount, state != .ended, let sarvam = voice as? SarvamCallVoice, let base = spaceBaseVoice else { return }
+        guard isOwnAccount, state != .ended else { return }
         let persona = SpacePersonaStore.active
+        currentPersona = persona
+        // Its listening language (an English persona hears English in Latin letters); the Space's own otherwise.
+        if let key = ProviderKeychain.get("sarvam"), ears is SarvamCallEars, spaceHearingLanguage != earsLanguage {
+            callLog("📞 Space: listening in \(spaceHearingLanguage) for \(persona.name)")
+            use(ears: SarvamCallEars(apiKey: key, languageCode: spaceHearingLanguage))
+        }
+        guard let sarvam = voice as? SarvamCallVoice, let base = spaceBaseVoice else { return }
         guard let personal = persona.voice else {
             sarvam.setVoice(speaker: base.speaker, cloneVoiceID: nil, languageCode: base.language, pace: base.pace)
             return
@@ -687,7 +702,7 @@ final class TheoCallSession: ObservableObject {
 
     private func startEars() {
         if let key = ProviderKeychain.get("sarvam") {
-            use(ears: SarvamCallEars(apiKey: key, languageCode: language.sarvamListening))
+            use(ears: SarvamCallEars(apiKey: key, languageCode: spaceHearingLanguage))
         } else {
             use(ears: appleEars())
         }
@@ -701,6 +716,7 @@ final class TheoCallSession: ObservableObject {
 
     private func use(ears newEars: CallEars) {
         (newEars as? SarvamCallEars)?.closesWhenIdle = isOwnAccount
+        earsLanguage = newEars is SarvamCallEars ? spaceHearingLanguage : ""
         ears?.stop()
         ears = newEars
         earsName = newEars.name
@@ -739,7 +755,7 @@ final class TheoCallSession: ObservableObject {
                   let key = ProviderKeychain.get("sarvam") else { return }
             callLog("📞 Call: trying Sarvam's listening again")
             self.problem = nil
-            self.use(ears: SarvamCallEars(apiKey: key, languageCode: self.language.sarvamListening))
+            self.use(ears: SarvamCallEars(apiKey: key, languageCode: self.spaceHearingLanguage))
         }
     }
 
@@ -1503,12 +1519,17 @@ final class TheoCallSession: ObservableObject {
             // turn (`localSpacePrompt`); Claude gets them with each turn as before.
             var lean = ""
             let usesLocal = brain is FallbackConversation
-            if let spaceNote, !spaceNote.isEmpty { message += "\n" + CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName) }
-            if let stance = XAccountSettings.stance.instruction(target: XAccountSettings.stanceTarget) { message += "\n" + stance }
-            if let tone = XAccountSettings.tone.instruction(custom: XAccountSettings.toneCustom) { message += "\n" + tone }
+            // The persona that's on decides what goes with the turn: the default keeps the standing note, stance, tone and
+            // ideology exactly as before; another may leave them out for its own style (ClickyCore `SpacePersona.turnLines`).
+            let persona = currentPersona
+            let standingNote = spaceNote.flatMap { $0.isEmpty ? nil : CallOwnAccount.standingNote($0, owner: BotPrompts.ownerName) }
+            for line in persona.turnLines(standingNote: standingNote,
+                                          stance: XAccountSettings.stance.instruction(target: XAccountSettings.stanceTarget),
+                                          tone: XAccountSettings.tone.instruction(custom: XAccountSettings.toneCustom)) {
+                message += "\n" + line
+            }
             let selfGenderRule = spaceSelfGender.instruction
             if !selfGenderRule.isEmpty { message += "\n(" + selfGenderRule + ")" }
-            if let personaLine = SpacePersonaStore.active.brainLine() { message += "\n" + personaLine }
             if lastReplyWasNotHeard {
                 // Told plainly that a reply wasn't heard, the bot started asking the Space whether it could hear it: it's only
                 // told not to count it as said.
@@ -1522,7 +1543,9 @@ final class TheoCallSession: ObservableObject {
                     lean = lean.replacingOccurrences(of: "\n" + CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName), with: "")
                 }
             }
-            if let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) { message += "\n" + ideology }
+            if persona.usesIdeology, let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) {
+                message += "\n" + ideology
+            }
             if usesLocal, localSpacePrompt != localPromptSignature { switchSpaceBrain() }
             if let fallback = brain as? FallbackConversation, !lean.isEmpty {
                 fallback.claudeText = message
@@ -1795,7 +1818,10 @@ final class TheoCallSession: ObservableObject {
         var text = SpeakableText.speakable(SpaceVoiceText.sanitized(ownForms))
         // Sarvam's Hindi voice reads Roman Hindi like English ("main" as "mey"): its Hindi words go in Devanagari, for the
         // voice only (ClickyCore `HinglishVoiceText`).
-        if voice is SarvamCallVoice, XAccountSettings.devanagariForTheVoice { text = HinglishVoiceText.spoken(text, script: XAccountSettings.voiceScript) }
+        // A persona that speaks only English (Alt dimension) sends its words to the voice as written: no Hindi-script step.
+        if voice is SarvamCallVoice, XAccountSettings.devanagariForTheVoice, !(isOwnAccount && currentPersona.speaksEnglishOnly) {
+            text = HinglishVoiceText.spoken(text, script: XAccountSettings.voiceScript)
+        }
         spokenLately.append(text)
         if spokenLately.count > 6 { spokenLately.removeFirst(spokenLately.count - 6) }
         guard text.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return }

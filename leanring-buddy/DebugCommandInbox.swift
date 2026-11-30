@@ -389,6 +389,55 @@ final class DebugCommandInbox {
                  "voice": persona.voice.map { $0.cloneID != nil ? "cloned voice" : ($0.speaker ?? $0.engine) } ?? "the Space's own"]
             }
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["active": SpacePersonaStore.activeID, "personas": personas], errorMessage: nil)
+        case "personaDryRun":
+            // {id, questions[]}: a persona's replies as text only, built like a Space turn (the Space bot's prompt, the
+            // standing note, the persona's lines, the ideology when the persona keeps it) in a fresh Claude conversation.
+            // No Space, no voice, no Sarvam. Test use.
+            guard let id = commandObject["id"] as? String, let persona = SpacePersonaStore.all().first(where: { $0.id == id }),
+                  let questions = commandObject["questions"] as? [String], (1...6).contains(questions.count) else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Needs a persona id and 1-6 questions.")
+                return
+            }
+            Task { @MainActor in
+                let setup = XAccountSettings.setup()
+                let bot = BotsStore.shared.ensureXSpaceBot()
+                let prompt = CallPrompt.ownAccount(bot: bot, handle: setup.handle, usesSarvamVoice: true, language: .auto)
+                let brain = ConversationBrains.make(model: ClickyModels.sonnet, systemPrompt: prompt, promptFileName: "persona-dry-run-prompt.txt",
+                                                    effort: "low")
+                do { try brain.start() } catch {
+                    reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "\(error)")
+                    return
+                }
+                let noteFile = SpacePersonaStore.folder.deletingLastPathComponent().appendingPathComponent("dashboard/note.txt")
+                let note = (try? String(contentsOf: noteFile, encoding: .utf8)).flatMap { $0.isEmpty ? nil : CallOwnAccount.standingNote($0, owner: BotPrompts.ownerName) }
+                var replies: [[String: Any]] = []
+                for question in questions {
+                    var message = CallOwnAccount.message(lines: [CallGroupMode.HeardLine(isOwner: false, text: question, speaker: "Someone")],
+                                                         handle: setup.handle, botName: bot.name, isAddressed: true, passesInARow: 0,
+                                                         onStage: [], bossNames: setup.bossNames, owner: BotPrompts.ownerName)
+                    for line in persona.turnLines(standingNote: note, stance: XAccountSettings.stance.instruction(target: XAccountSettings.stanceTarget),
+                                                  tone: XAccountSettings.tone.instruction(custom: XAccountSettings.toneCustom)) {
+                        message += "\n" + line
+                    }
+                    if persona.usesIdeology, let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) {
+                        message += "\n" + ideology
+                    }
+                    let started = Date()
+                    let answer: String = await withCheckedContinuation { continuation in
+                        brain.send(message, images: [], onDelta: { _ in }, onDone: { result in
+                            switch result {
+                            case .success(let text): continuation.resume(returning: text)
+                            case .failure(let error): continuation.resume(returning: "(error: \(error.localizedDescription))")
+                            }
+                        })
+                    }
+                    replies.append(["question": question, "reply": answer, "seconds": Date().timeIntervalSince(started)])
+                }
+                brain.stop()
+                reply(commandIdentifier: commandIdentifier, isSuccess: true,
+                      result: ["persona": persona.id, "usedIdeology": persona.usesIdeology, "usedNote": persona.usesNote,
+                               "englishOnly": persona.speaksEnglishOnly, "replies": replies], errorMessage: nil)
+            }
         case "personaSet":
             // {id}: switches the persona, in a Space on now from its next turn and line.
             guard let id = commandObject["id"] as? String, SpacePersonaStore.all().contains(where: { $0.id == id }) else {

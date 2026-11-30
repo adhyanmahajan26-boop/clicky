@@ -35,6 +35,29 @@ struct SpacePersonaTests {
         #expect(loaded[1].voice?.cloneID == "svc-1")
     }
 
+    @Test func theDefaultKeepsTheNoteAndIdeologyAndAPersonaCanLeaveThemOut() throws {
+        let everyday = SpacePersona.everyday.turnLines(standingNote: "NOTE", stance: "STANCE", tone: "TONE")
+        #expect(everyday == ["NOTE", "STANCE", "TONE"])
+        #expect(SpacePersona.everyday.usesIdeology)
+
+        let file = Data(#"{"id":"alt-dimension","name":"Alt dimension","style":"Calm.","triggers":["alt dimension"],"use_ideology":false,"use_note":false}"#.utf8)
+        let loaded = SpacePersonaSwitch.load(files: [("alt-dimension.json", file)])[1]
+        #expect(!loaded.usesIdeology)
+        let lines = loaded.turnLines(standingNote: "NOTE", stance: "STANCE", tone: "TONE")
+        #expect(!lines.contains("NOTE") && !lines.contains("STANCE") && !lines.contains("TONE"))
+        #expect(lines.first == SpacePersona.alwaysRules)
+        #expect(lines.last?.contains("Calm.") == true)
+        #expect(!loaded.speaksEnglishOnly && !lines.contains(SpacePersona.englishOnlyRule))
+        let english = Data(#"{"id":"e","name":"E","style":"Calm.","reply_language":"english","hearing_language":"en-IN"}"#.utf8)
+        let englishPersona = try JSONDecoder().decode(SpacePersona.self, from: english)
+        #expect(englishPersona.speaksEnglishOnly && englishPersona.hearingLanguage == "en-IN")
+        #expect(englishPersona.turnLines(standingNote: nil, stance: nil, tone: nil).last == SpacePersona.englishOnlyRule)
+        #expect(!SpacePersona.everyday.speaksEnglishOnly && SpacePersona.everyday.hearingLanguage == nil)
+        // A persona that says nothing keeps both, like the default.
+        #expect(alt.usesIdeology && alt.usesNote)
+        #expect(alt.turnLines(standingNote: "NOTE", stance: nil, tone: "").prefix(1) == ["NOTE"])
+    }
+
     @Test func theBrainHearsTheStyleOnlyOutsideTheDefault() {
         #expect(SpacePersona.everyday.brainLine() == nil)
         #expect(alt.brainLine()?.contains("Calm, slow, mystic.") == true)
