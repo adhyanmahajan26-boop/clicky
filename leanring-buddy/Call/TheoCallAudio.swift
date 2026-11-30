@@ -88,6 +88,16 @@ final class CallMicConverter: @unchecked Sendable {
     }
 }
 
+/// Whether the bot's browser's audio reaches the hearing, read from the tap's own thread.
+final class HearingSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = true
+    var isOn: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return on }
+        set { lock.lock(); on = newValue; lock.unlock() }
+    }
+}
+
 /// Pieces of a voice's audio, as they arrive, into samples for the speaker. Handles whole WAV headers, raw 16-bit samples
 /// and MP3 frames split anywhere.
 final class CallAudioDecoder {
@@ -273,6 +283,115 @@ final class CallAudio {
 
     func resetLoudness() { loudestDecibelsSinceReset = -100 }
 
+    /// In a Space on its own account: the bot's own voice coming back through the Space (`SpaceEchoDetector`). What it
+    /// played, by when it plays, and the Space's loudness as heard, on one clock.
+    private var echo = SpaceEchoDetector()
+    /// When what's queued now ends, on `clock`.
+    private var playheadEnd = 0.0
+    private static var clock: Double { ProcessInfo.processInfo.systemUptime }
+    /// Whether the Space's audio just now is the bot's own voice coming back.
+    var isOwnEchoNow: Bool { ownAccount != nil && echo.isEcho(at: Self.clock) }
+
+    /// TEST ONLY (`ownAccountEchoTest`): the Space's audio is replaced by the bot's own voice, `delay` later and `down`
+    /// dB quieter, as a phone in the Space playing it back would, plus room noise. Nothing else reaches the hearing.
+    private var echoTest: (delay: Double, down: Double)?
+    private var echoTestFuture: [Float] = []
+    private var echoTestEmitted = 0.0
+    private var echoTestStarted = 0.0
+    private var echoTestTimer: Timer?
+    private let tapSwitch = HearingSwitch()
+
+    func echoTestForTest(delaySeconds: Double?, downDecibels: Double) {
+        echoTestTimer?.invalidate()
+        echoTestTimer = nil
+        echoTestFuture = []
+        guard let delaySeconds else {
+            echoTest = nil
+            tapSwitch.isOn = true
+            return
+        }
+        echoTest = (delaySeconds, downDecibels)
+        tapSwitch.isOn = false
+        echoTestStarted = Self.clock
+        echoTestEmitted = 0
+        echoTestTimer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.emitEchoTest() }
+        }
+    }
+
+    private static let echoTestRate = Double(CallAudioBlock.sampleRate)
+
+    /// TEST ONLY (`ownAccountEchoTest` with `talk`): someone else talking in the Space from now, for `seconds`: noise
+    /// shaped into syllables, about as loud as a voice in a Space.
+    func echoTestTalk(seconds: Double) {
+        guard echoTest != nil else { return }
+        let count = Int(seconds * Self.echoTestRate)
+        if echoTestFuture.count < count { echoTestFuture += Array(repeating: 0, count: count - echoTestFuture.count) }
+        var index = 0
+        while index < count {
+            let syllable = Int(Double.random(in: 0.12...0.25) * Self.echoTestRate)
+            let gap = Int(Double.random(in: 0.03...0.08) * Self.echoTestRate)
+            let loud = Float(pow(10, Double.random(in: -26 ... -16) / 20)) * 1.7
+            for offset in 0..<syllable where index + offset < count {
+                let shape = sin(Float.pi * Float(offset) / Float(syllable))
+                echoTestFuture[index + offset] += Float.random(in: -1...1) * loud * shape
+            }
+            index += syllable + gap
+        }
+    }
+
+    private func emitEchoTest() {
+        let due = Self.clock - echoTestStarted
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.echoTestRate, channels: 1, interleaved: false)!
+        let blockFrames = Int(Self.echoTestRate * CallAudioBlock.seconds)
+        while echoTestEmitted + CallAudioBlock.seconds <= due {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(blockFrames)), let out = buffer.floatChannelData?[0] else { return }
+            for index in 0..<blockFrames {
+                let echoed: Float = index < echoTestFuture.count ? echoTestFuture[index] : 0
+                out[index] = max(-1, min(1, echoed + Float.random(in: -0.0005...0.0005)))
+            }
+            buffer.frameLength = AVAudioFrameCount(blockFrames)
+            echoTestFuture.removeFirst(min(blockFrames, echoTestFuture.count))
+            echoTestEmitted += CallAudioBlock.seconds
+            converter.append(buffer)
+        }
+    }
+
+    /// The bot's voice as the echo test will hear it come back: at `start + delay`, quieter, at the hearing's rate.
+    private func echoTestSchedule(_ buffer: AVAudioPCMBuffer, start: Double) {
+        guard let echoTest, let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        let gain = Float(pow(10, -echoTest.down / 20))
+        let step = buffer.format.sampleRate / Self.echoTestRate
+        let count = Int(Double(buffer.frameLength) / step)
+        let offset = max(0, Int(((start + echoTest.delay) - (echoTestStarted + echoTestEmitted)) * Self.echoTestRate))
+        if echoTestFuture.count < offset + count { echoTestFuture += Array(repeating: 0, count: offset + count - echoTestFuture.count) }
+        for index in 0..<count {
+            let position = Double(index) * step
+            let low = Int(position), high = min(low + 1, Int(buffer.frameLength) - 1), fraction = Float(position - Double(low))
+            echoTestFuture[offset + index] += (samples[low] * (1 - fraction) + samples[high] * fraction) * gain
+        }
+    }
+
+    /// The bot's voice handed to the player: its loudness per 50 ms, by when it will play.
+    private func notePlayed(_ buffer: AVAudioPCMBuffer) {
+        guard ownAccount != nil, let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        let now = Self.clock
+        let start = max(now, playheadEnd)
+        let slotFrames = max(1, Int(buffer.format.sampleRate * SpaceEchoDetector.slotSeconds))
+        var levels: [Double] = []
+        var index = 0
+        while index < Int(buffer.frameLength) {
+            let end = min(index + slotFrames, Int(buffer.frameLength))
+            var sum: Float = 0
+            for frame in index..<end { sum += samples[frame] * samples[frame] }
+            levels.append(20 * log10(Double(max(sqrt(sum / Float(end - index)), 0.000_01))))
+            index = end
+        }
+        echo.played(levels: levels, startingAt: start)
+        echoTestSchedule(buffer, start: start)
+        playheadEnd = start + Double(buffer.frameLength) / buffer.format.sampleRate
+    }
+
     /// Test only (`ownAccountTee`): every buffer of the voice handed to the player, also written to this file, to hear and
     /// measure exactly what the voice produced without touching a live device.
     private var teeFile: AVAudioFile?
@@ -304,7 +423,13 @@ final class CallAudio {
             channel = SharedEnginePlayerChannel()
         }
         converter.onBlock = { [weak self] block in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.onBlock?(block) } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.ownAccount != nil { self.echo.heard(level: block.levelDecibels, at: Self.clock) }
+                    self.onBlock?(block)
+                }
+            }
         }
     }
 
@@ -379,7 +504,8 @@ final class CallAudio {
         switch BotBrowserHearing.method {
         case .processTap:
             let tap = BotBrowserAudioTap(browserBundleID: browser.bundleID, browserAppPath: setup.browserAppURL?.path)
-            tap.onSamples = { buffer in converter.append(buffer) }
+            let tapSwitch = self.tapSwitch
+            tap.onSamples = { buffer in if tapSwitch.isOn { converter.append(buffer) } }
             tap.onProblem = { [weak self] message in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.reportOwnAccountProblem(message) } }
             }
@@ -387,7 +513,8 @@ final class CallAudio {
             browserTap = tap
         case .screenCapture:
             let screenAudio = BotBrowserScreenAudio(browserBundleID: browser.bundleID, browserAppPath: setup.browserAppURL?.path)
-            screenAudio.onSamples = { buffer in converter.append(buffer) }
+            let tapSwitch = self.tapSwitch
+            screenAudio.onSamples = { buffer in if tapSwitch.isOn { converter.append(buffer) } }
             screenAudio.onProblem = { [weak self] message in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.reportOwnAccountProblem(message) } }
             }
@@ -416,6 +543,8 @@ final class CallAudio {
 
     func close() {
         stopVoice()
+        echoTestTimer?.invalidate()
+        echoTestTimer = nil
         browserTap?.stop()
         browserTap = nil
         browserScreenAudio?.stop()
@@ -469,6 +598,7 @@ final class CallAudio {
             }
         }
         if accepted {
+            notePlayed(buffer)
             loudestDecibelsSinceReset = max(loudestDecibelsSinceReset, Self.decibels(of: buffer))
         } else {
             scheduled -= 1
@@ -518,12 +648,21 @@ final class CallAudio {
             scheduled -= 1
             return nil
         }
+        notePlayed(mono)
         loudestDecibelsSinceReset = max(loudestDecibelsSinceReset, Self.decibels(of: mono))
         return Double(mono.frameLength) / file.processingFormat.sampleRate
     }
 
     /// Silence, now. What was queued is dropped.
     func stopVoice() {
+        let now = Self.clock
+        echo.stopped(at: now)
+        if let echoTest {
+            // What already played still comes back; what was queued never plays.
+            let keep = max(0, Int(((now + echoTest.delay) - (echoTestStarted + echoTestEmitted)) * Self.echoTestRate))
+            if echoTestFuture.count > keep { echoTestFuture.removeLast(echoTestFuture.count - keep) }
+        }
+        playheadEnd = now
         generation += 1
         scheduled = 0
         segmentOpen = false

@@ -206,9 +206,10 @@ public enum SpaceFloor {
     /// a reply that was started early, on the words so far, still waits for it.
     public static func startDecision(someoneIsSpeaking: Bool, quietSeconds: Double, secondsWaiting: Double, talkMovedOn: Bool,
                                      requiredQuiet: Double = quietBeforeStartingSeconds, neverDrops: Bool = false,
-                                     minimumQuiet: Double = quietBeforeStartingSeconds) -> StartDecision {
-        // `neverDrops`: a reply waits for its gap however long it takes (the owner's rule since 28 Nov).
-        if !neverDrops, talkMovedOn || secondsWaiting > dropAfterWaitingSeconds { return .drop }
+                                     minimumQuiet: Double = quietBeforeStartingSeconds,
+                                     dropAfterSeconds: Double = dropAfterWaitingSeconds) -> StartDecision {
+        // `neverDrops`: a reply waits for its gap however long it takes (the owner's rule from 28 Nov to 1 Dec).
+        if !neverDrops, talkMovedOn || secondsWaiting > dropAfterSeconds { return .drop }
         // `minimumQuiet`: the shortest gap the bot starts in (the owner's gap wait from the dashboard, when set).
         if someoneIsSpeaking || quietSeconds < max(minimumQuiet, requiredQuiet) { return .wait }
         return .start
@@ -410,5 +411,32 @@ public struct SpaceListeningIdle: Sendable {
             return .close
         }
         return .send
+    }
+}
+
+/// A reply held for a gap when the next turn is let go (1 Dec). Before, the next turn always wiped it, silently: the reply
+/// needed about 1.5 s of real quiet and the next turn went after about 1 s, so in a busy Space many replies never played.
+/// Now it's kept and said first, unless it's stale or the same person simply carried on talking (then the new turn, with
+/// all their words, is the one to answer).
+public enum SpaceHeldReply {
+    /// A held reply older than this is dropped: the talk has moved on (it used to wait up to 31 s, or start at any breath).
+    public static let expireAfterSeconds = 7.0
+    /// Talk that starts again this soon after a turn was let go, by someone not known to be another person, is the same
+    /// person carrying on.
+    public static let carriesOnWithinSeconds = 4.0
+
+    public enum OnNewTurn: Equatable, Sendable {
+        case keep
+        case sameSpeakerCarriedOn
+        case expired
+    }
+
+    public static func onNewTurn(heldForSeconds: Double, previousSpeaker: String?, newSpeaker: String?,
+                                 secondsFromReleaseToNewTalk: Double) -> OnNewTurn {
+        if heldForSeconds >= expireAfterSeconds { return .expired }
+        if let previousSpeaker, let newSpeaker {
+            return SpaceSpeakerName.plain(previousSpeaker) == SpaceSpeakerName.plain(newSpeaker) ? .sameSpeakerCarriedOn : .keep
+        }
+        return secondsFromReleaseToNewTalk < carriesOnWithinSeconds ? .sameSpeakerCarriedOn : .keep
     }
 }

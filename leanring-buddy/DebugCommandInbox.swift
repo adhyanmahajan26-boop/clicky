@@ -382,6 +382,24 @@ final class DebugCommandInbox {
             let path = commandObject["path"] as? String ?? ""
             session.teeVoiceForTest(to: path.isEmpty ? nil : URL(fileURLWithPath: path))
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["tee": path], errorMessage: nil)
+        case "ownAccountEchoTest":
+            // TEST ONLY {delay (s, omit to stop), down (dB, default 12)}: the Space's audio becomes the bot's own voice coming
+            // back that much later and quieter, plus room noise, as a phone in the Space playing it would. fixOff: the echo
+            // counts as someone talking, as before 1 Dec.
+            guard TheoProfile.isTest, let session = TheoCallController.session, session.isOwnAccount else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Test profile and a Space only.")
+                return
+            }
+            if let talk = commandObject["talk"] as? Double {
+                // {talk: seconds}: someone else talking in the Space from now (the echo test must be on).
+                session.echoTestTalkForTest(seconds: min(max(talk, 0), 60))
+                reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["talk": talk], errorMessage: nil)
+                return
+            }
+            let delay = commandObject["delay"] as? Double
+            session.echoTestForTest(delaySeconds: delay.map { min(max($0, 0), 1.5) }, downDecibels: commandObject["down"] as? Double ?? 12,
+                                     fixOff: commandObject["fixOff"] as? Bool ?? false)
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["delay": delay ?? -1], errorMessage: nil)
         case "ownAccountSay":
             // TEST ONLY {text}: said in the Space through the reply's own path (sentences, clean-up, the floor rules).
             guard TheoProfile.isTest, let session = TheoCallController.session, session.isOwnAccount, let text = commandObject["text"] as? String else {

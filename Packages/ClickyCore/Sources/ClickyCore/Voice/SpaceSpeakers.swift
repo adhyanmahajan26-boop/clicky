@@ -434,6 +434,12 @@ public enum SpaceSpeakerName {
         if !plainHandle.isEmpty, plainName == plainHandle || plainName.hasPrefix(plainHandle) { return true }
         let plainBot = plain(botName)
         if !plainBot.isEmpty, plainName == plainBot { return true }
+        // A misread of its own name on the Space's screen ("Chotta Tiri" for "Chotta Tirri", 30 Nov: the bot then answered
+        // its own words 20 times): one letter off in a name of 6 or more, two in one of 10 or more.
+        if plainBot.count >= 6, abs(plainName.count - plainBot.count) <= 2 {
+            let allowed = plainBot.count >= 10 ? 2 : 1
+            if editDistance(plainName, plainBot) <= allowed { return true }
+        }
         let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
         return !plainBot.isEmpty && words.contains(plainBot)
     }

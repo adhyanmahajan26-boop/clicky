@@ -306,6 +306,14 @@ final class TheoCallSession: ObservableObject {
     /// The Space's prompt and its Claude brain, kept so the brain can be switched to the local model and back mid-Space
     /// (`switchSpaceBrain`).
     private var spacePrompt = ""
+    /// The personality as put in Claude's system prompt when the Space started; a changed one goes with the next turn.
+    private var ideologyInSystemPrompt: String?
+    /// The standing note and personality as last sent to this brain with a turn, and how many turns since. Sent again when
+    /// either changes, when the brain is a new one, and every `contextResendTurns` turns, so it stays in effect.
+    private var contextSentSignature = ""
+    private var contextSentToBrain: ObjectIdentifier?
+    private var turnsSinceContextSent = 0
+    private static let contextResendTurns = 30
     private var spaceClaudeBrain: ConversationBrain?
 
     /// A standing instruction for this Space from the owner (debug inbox `ownAccountNote`), added to every turn.
@@ -332,6 +340,14 @@ final class TheoCallSession: ObservableObject {
     /// Sentences ready while someone was talking: they start at real quiet, or are dropped (`SpaceFloor`).
     private var heldSentences: [String] = []
     private var heldSentencesSince: Date?
+    /// In a Space: the last turn's reply, still waiting for a gap when the next turn was let go, kept to be said first
+    /// (`SpaceHeldReply`), and since when it has waited.
+    private var carriedSentences: [String] = []
+    private var carriedSince: Date?
+    /// What became of a held reply when the turn just let go was taken; read by `ask`.
+    private var heldReplyVerdict: SpaceHeldReply.OnNewTurn?
+    /// Who said the turn let go last, as read off the Space's screen.
+    private var lastTurnSpeaker: String?
     private var sentenceStartWaiter: Task<Void, Never>?
     private var hasStartedSpeakingThisTurn = false
     private var endOfTurnWaits = false
@@ -544,8 +560,13 @@ final class TheoCallSession: ObservableObject {
         // The call starts with as much of the chat as its brain has room for. A public Space gets none of it.
         // A Space may search the web when the owner turned it on and the brain is Claude Code's (`XAccountSettings.webSearch`).
         let searchesTheWeb = isOwnAccount && XAccountSettings.webSearch && BrainModel(setting: brainSetting).isClaude
+        // On its own account the owner's personality goes in Claude's fixed system prompt once (1 Dec), where it holds for
+        // every turn and is cached, instead of riding along with each turn's message and piling up in the history (about
+        // 10 KB a turn with the note, the main reason replies got slower from 28 Nov).
+        let ideologyAtStart = isOwnAccount ? SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) : nil
+        ideologyInSystemPrompt = ideologyAtStart
         let prompt = ownAccount.map { CallPrompt.ownAccount(bot: bot, handle: $0.handle, usesSarvamVoice: voice is SarvamCallVoice, language: language,
-                                                            canSearchTheWeb: searchesTheWeb) }
+                                                            canSearchTheWeb: searchesTheWeb) + (ideologyAtStart.map { "\n\n" + $0 } ?? "") }
             ?? CallPrompt.system(store: store, bot: bot, isVellosOwnBot: isVellosOwnBot, usesSarvamVoice: voice is SarvamCallVoice, language: language,
                                  carriedOverCharacters: CallPrompt.carriedOverCharacters(brainSetting: brainSetting))
         let claudeBrain = ConversationBrains.make(model: brainSetting, systemPrompt: prompt,
@@ -784,7 +805,11 @@ final class TheoCallSession: ObservableObject {
         ears?.feed(block, isSpeech: isOwnerSpeaking)
         // Who's talking is looked for on the Space's screen only while someone is.
         speakerWatcher?.setSpeechGoingOn(gate.isSpeaking)
-        if isOwnAccount { applyTheFloorRules() }
+        if isOwnAccount {
+            let isEcho = gate.isSpeaking && !echoFixOffForTest && audio.isOwnEchoNow
+            noteEcho(isEcho)
+            applyTheFloorRules(isEcho: isEcho)
+        }
         if ownerStartedTalking { speechStarted() }
         if event == .speechEnded {
             let wasTheOwner = stretchIsNear
@@ -800,21 +825,65 @@ final class TheoCallSession: ObservableObject {
 
     /// In a Space, per 50 ms of the browser's audio: another voice that has gone on for more than 2 s while the bot talks
     /// stops it at once and drops the rest of the reply; shorter sounds (a laugh, a "haan") don't (`SpaceFloor`).
-    private func applyTheFloorRules() {
+    /// The bot's own voice coming back through the Space (`SpaceEchoDetector`) holds the count still: it isn't someone
+    /// talking over it. Before 1 Dec it counted, and stopped the bot about 2 s into most replies with nobody talking.
+    private func applyTheFloorRules(isEcho: Bool) {
         if !gate.isSpeaking, spaceVoiceEndedAt == nil || talkOverSeconds > 0 { spaceVoiceEndedAt = Date() }
         if gate.isSpeaking { spaceVoiceEndedAt = nil }
         let botIsTalking = audio.isVoicePlaying || state == .speaking
-        talkOverSeconds = botIsTalking && gate.isSpeaking ? talkOverSeconds + CallAudioBlock.seconds : 0
+        talkOverSeconds = SpaceEchoDetector.talkOverSeconds(after: talkOverSeconds, botIsTalking: botIsTalking,
+                                                            someoneIsSpeaking: gate.isSpeaking, isEcho: isEcho)
         if botIsTalking, SpaceFloor.yields(otherVoiceSeconds: talkOverSeconds, after: isOwnAccount ? XAccountSettings.yieldSeconds : SpaceFloor.yieldAfterOtherVoiceSeconds) {
             callLog("📞 Space: someone kept talking over it for 2 s, stopping")
+            talkOverStops += 1
             talkOverSeconds = 0
             stopSpeakingThisTurn()
         }
     }
 
+    /// Seconds of the Space's audio taken for the bot's own voice coming back, in all, and in the stretch of speech going
+    /// on (or the last one), with that stretch's length: words the ears give from a stretch that was mostly its own echo
+    /// are its own words.
+    private(set) var echoSecondsInAll = 0.0
+    private var talkOverStops = 0
+    private var echoRunSeconds = 0.0
+    private var stretchEchoSeconds = 0.0
+    private var stretchSeconds = 0.0
+    private var lastStretchEchoShare = 0.0
+    private var lastStretchEndedAt: Date?
+    private var echoWordsDropped = 0
+
+    private func noteEcho(_ isEcho: Bool) {
+        if gate.isSpeaking {
+            stretchSeconds += CallAudioBlock.seconds
+            if isEcho { stretchEchoSeconds += CallAudioBlock.seconds }
+        } else if stretchSeconds > 0 {
+            lastStretchEchoShare = stretchEchoSeconds / stretchSeconds
+            lastStretchEndedAt = Date()
+            stretchSeconds = 0
+            stretchEchoSeconds = 0
+        }
+        if isEcho {
+            echoRunSeconds += CallAudioBlock.seconds
+            echoSecondsInAll += CallAudioBlock.seconds
+        } else if echoRunSeconds > 0 {
+            if echoRunSeconds >= 0.3 { callLog("📞 Space: its own voice came back through the Space for \(String(format: "%.1f", echoRunSeconds)) s, not counted as someone talking") }
+            echoRunSeconds = 0
+        }
+    }
+
+    /// Words the ears just gave came from a stretch of the Space's audio that was mostly the bot's own voice coming back.
+    private var wordsAreFromItsOwnEcho: Bool {
+        if stretchSeconds >= 0.3 { return stretchEchoSeconds / stretchSeconds >= 0.6 }
+        guard let lastStretchEndedAt, Date().timeIntervalSince(lastStretchEndedAt) < 3 else { return false }
+        return lastStretchEchoShare >= 0.6
+    }
+
     /// Stops the voice at once and says nothing more of this reply.
     private func stopSpeakingThisTurn() {
         heldSentences = []
+        carriedSentences = []
+        carriedSince = nil
         sentenceStartWaiter?.cancel()
         sentenceStartWaiter = nil
         speaksNoMoreThisTurn = true
@@ -997,6 +1066,15 @@ final class TheoCallSession: ObservableObject {
             echoesDropped.append(words)
             callLog("📞 Call: dropped Vello's own voice coming back (\(words.split(separator: " ").count) words)")
             if echoesDropped.count > 20 { echoesDropped.removeFirst(echoesDropped.count - 20) }
+            if let liveIndex = lines.lastIndex(where: { $0.who == .addy && $0.isLive }), lines[liveIndex].id != heldTurnLineID {
+                lines.remove(at: liveIndex)
+            }
+            return
+        }
+        if isOwnAccount, !words.isEmpty, wordsAreFromItsOwnEcho || heardSpeakerIsTheBot() {
+            // The bot's own voice came back through the Space and the ears wrote it down: answering it, it talked to itself.
+            echoWordsDropped += 1
+            callLog("📞 Space: dropped its own words coming back (\(words.split(separator: " ").count) words, \(wordsAreFromItsOwnEcho ? "its voice's echo" : "its own name speaking"))")
             if let liveIndex = lines.lastIndex(where: { $0.who == .addy && $0.isLive }), lines[liveIndex].id != heldTurnLineID {
                 lines.remove(at: liveIndex)
             }
@@ -1211,6 +1289,14 @@ final class TheoCallSession: ObservableObject {
     /// TEST ONLY (`ownAccountClip`): plays the clip as if its phrase was just heard, through the same path.
     func clipForTest(words: String) -> Bool { isOwnAccount && listenForTheClip(words) }
 
+    /// The name seen speaking on the Space's screen just now is the bot's own (a misread of it slips the watcher's own
+    /// filter). Doesn't move the start of the next words' window.
+    private func heardSpeakerIsTheBot() -> Bool {
+        guard let ownAccount, let name = speakerForTest ?? speakerWatcher?.speaker(from: wordsLastNamedAt ?? startedAt, to: Date()) else { return false }
+        return SpaceSpeakerName.isTheBot(name, handle: ownAccount.handle, botName: botName)
+            || (!ownAccount.displayName.isEmpty && SpaceSpeakerName.isTheBot(name, handle: "", botName: ownAccount.displayName))
+    }
+
     /// In a Space on Vello's own account, the name seen speaking most since the last words were named, or nil ("Someone").
     private func speakerOfWordsJustHeard() -> String? {
         let now = Date()
@@ -1335,6 +1421,17 @@ final class TheoCallSession: ObservableObject {
         let words = heldTurnWords
         let lineID = heldTurnLineID
         let groupLines = isGroupMode ? (heldGroupLines.isEmpty ? [CallGroupMode.HeardLine(isOwner: !isOwnAccount, text: words)] : heldGroupLines) : nil
+        if isOwnAccount {
+            let speaker = groupLines?.last(where: { $0.speaker != nil })?.speaker
+            heldReplyVerdict = nil
+            if !heldSentences.isEmpty, !hasStartedSpeakingThisTurn {
+                let newTalk = heldTurnStartedAt ?? Date()
+                heldReplyVerdict = SpaceHeldReply.onNewTurn(heldForSeconds: Date().timeIntervalSince(heldSentencesSince ?? Date()),
+                                                            previousSpeaker: lastTurnSpeaker, newSpeaker: speaker,
+                                                            secondsFromReleaseToNewTalk: newTalk.timeIntervalSince(lastReleasedAt ?? .distantPast))
+            }
+            lastTurnSpeaker = speaker
+        }
         heldTurnWords = ""
         heldGroupLines = []
         heldTurnStartedAt = nil
@@ -1463,7 +1560,24 @@ final class TheoCallSession: ObservableObject {
             // turn (`localSpacePrompt`); Claude gets them with each turn as before.
             var lean = ""
             let usesLocal = brain is FallbackConversation
-            if let spaceNote, !spaceNote.isEmpty { message += "\n" + CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName) }
+            // Claude alone: the note goes with a turn only when it's new to this brain or changed (and every 30 turns), and
+            // the personality only when it differs from the system prompt's. The local model's path is as before.
+            let noteText = spaceNote.flatMap { $0.isEmpty ? nil : CallOwnAccount.standingNote($0, owner: BotPrompts.ownerName) }
+            let ideologyNow = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName)
+            var sendsContext = true
+            if !usesLocal, let brain {
+                let signature = (noteText ?? "") + "\u{1}" + (ideologyNow ?? "")
+                let brainID = ObjectIdentifier(brain)
+                sendsContext = signature != contextSentSignature || brainID != contextSentToBrain || turnsSinceContextSent >= Self.contextResendTurns
+                if sendsContext {
+                    contextSentSignature = signature
+                    contextSentToBrain = brainID
+                    turnsSinceContextSent = 0
+                } else {
+                    turnsSinceContextSent += 1
+                }
+            }
+            if sendsContext, let noteText { message += "\n" + noteText }
             if let stance = XAccountSettings.stance.instruction(target: XAccountSettings.stanceTarget) { message += "\n" + stance }
             if let tone = XAccountSettings.tone.instruction(custom: XAccountSettings.toneCustom) { message += "\n" + tone }
             let selfGenderRule = spaceSelfGender.instruction
@@ -1481,7 +1595,8 @@ final class TheoCallSession: ObservableObject {
                     lean = lean.replacingOccurrences(of: "\n" + CallOwnAccount.standingNote(spaceNote, owner: BotPrompts.ownerName), with: "")
                 }
             }
-            if let ideology = SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) { message += "\n" + ideology }
+            if let ideology = ideologyNow, usesLocal || (sendsContext && ideology != ideologyInSystemPrompt) { message += "\n" + ideology }
+            if !usesLocal { callLog("📞 Space: turn message \(message.count) chars\(sendsContext ? " (with the standing note)" : "")") }
             if usesLocal, localSpacePrompt != localPromptSignature { switchSpaceBrain() }
             if let fallback = brain as? FallbackConversation, !lean.isEmpty {
                 fallback.claudeText = message
@@ -1524,6 +1639,9 @@ final class TheoCallSession: ObservableObject {
         let isAddressed = isAddressedInTheGroup(words)
         let pause = CallOwnAccount.pauseBeforeAnswering(isAddressed: isAddressed, words: words)
         requiredQuietBeforeVoice = pause
+        // On its own account the turn goes to the brain only once the speaker's pause is real (1 Dec): started early on the
+        // words so far, a speaker who was only breathing got one answer to half their turn and a second to the rest.
+        if isOwnAccount { return pause }
         return pause == CallOwnAccount.quickPauseWhenNamed ? CallOwnAccount.speculativeStartQuiet : pause
     }
 
@@ -1580,6 +1698,8 @@ final class TheoCallSession: ObservableObject {
             hasStartedSpeakingThisTurn = false
             heldSentences = []
             heldSentencesSince = nil
+            carriedSentences = []
+            carriedSince = nil
             talkMovedOnSinceRelease = false
             speak(text)
             if let rest = sentenceGatherer.finish() { sayInTheSpace(rest) }
@@ -1615,12 +1735,31 @@ final class TheoCallSession: ObservableObject {
         speaksNoMoreThisTurn = false
         stopsAfterThisSentence = false
         sentenceGatherer = SpaceSentenceGatherer()
+        // In a Space a reply still waiting for its gap is kept and said first, unless it's stale or the same person carried
+        // on (`SpaceHeldReply`). Every reply let go unsaid is logged: before 1 Dec they vanished without a line.
+        if isOwnAccount, !heldSentences.isEmpty, !hasStartedSpeakingThisTurn {
+            let age = Date().timeIntervalSince(heldSentencesSince ?? Date())
+            switch heldReplyVerdict {
+            case .keep:
+                callLog("📞 Space: kept the last reply to say first (\(heldSentences.count) sentences, waiting \(String(format: "%.1f", age)) s)")
+                carriedSentences += heldSentences
+                if carriedSince == nil { carriedSince = heldSentencesSince }
+            case .expired:
+                callLog("📞 Space: dropped a held reply, \(String(format: "%.1f", age)) s old, the talk moved on (\(heldSentences.count) sentences)")
+            case .sameSpeakerCarriedOn:
+                callLog("📞 Space: wiped a held reply, the same person carried on (\(heldSentences.count) sentences)")
+            case nil:
+                callLog("📞 Space: wiped a held reply for a new turn (\(heldSentences.count) sentences)")
+            }
+        }
+        heldReplyVerdict = nil
         heldSentences = []
         heldSentencesSince = nil
         sentenceStartWaiter?.cancel()
         sentenceStartWaiter = nil
         hasStartedSpeakingThisTurn = false
         endOfTurnWaits = false
+        if !carriedSentences.isEmpty { startSentenceWaiter() }
         talkMovedOnSinceRelease = false
         audio.resetLoudness()
         turnActedOnTheCall = false
@@ -1764,32 +1903,56 @@ final class TheoCallSession: ObservableObject {
         }
         heldSentences.append(text)
         if heldSentencesSince == nil { heldSentencesSince = Date() }
+        startSentenceWaiter()
+    }
+
+    /// In a Space, the reply's sentences (and a kept earlier reply, first) wait for a gap in the talk. Since 1 Dec a reply
+    /// that has waited `SpaceHeldReply.expireAfterSeconds` is dropped, as the talk has moved on: from 28 Nov it waited for
+    /// ever and started at whatever breath came, long after the talk it answered.
+    private func startSentenceWaiter() {
         guard sentenceStartWaiter == nil else { return }
         sentenceStartWaiter = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self, self.state != .ended else { return }
+                if let carriedSince = self.carriedSince, Date().timeIntervalSince(carriedSince) > SpaceHeldReply.expireAfterSeconds, !self.carriedSentences.isEmpty {
+                    callLog("📞 Space: dropped a kept reply, \(String(format: "%.1f", Date().timeIntervalSince(carriedSince))) s old, the talk moved on (\(self.carriedSentences.count) sentences)")
+                    self.carriedSentences = []
+                    self.carriedSince = nil
+                    if self.heldSentences.isEmpty {
+                        self.sentenceStartWaiter = nil
+                        if self.endOfTurnWaits { self.endOfTurnWaits = false; self.voice?.endOfTurn() }
+                        return
+                    }
+                }
                 let quiet = self.gate.isSpeaking ? 0 : self.spaceVoiceEndedAt.map { Date().timeIntervalSince($0) } ?? 10
+                let waitingSince = self.heldSentences.isEmpty ? self.carriedSince : self.heldSentencesSince
                 switch SpaceFloor.startDecision(someoneIsSpeaking: self.gate.isSpeaking, quietSeconds: quiet,
-                                                secondsWaiting: Date().timeIntervalSince(self.heldSentencesSince ?? Date()),
+                                                secondsWaiting: Date().timeIntervalSince(waitingSince ?? Date()),
                                                 // A reply waits for its quiet moment however the talk goes on (in a busy Space
                                                 // nearly every reply was dropped for it, 28 Nov); only the wait limit drops it.
                                                 talkMovedOn: false,
-                                                // The first real gap (0.4 s) is enough to start: waiting for a longer one
-                                                // made replies come very late in a busy Space (28 Nov).
-                                                requiredQuiet: XAccountSettings.gapSeconds, neverDrops: true,
-                                                minimumQuiet: XAccountSettings.gapSeconds) {
+                                                // The first real gap is enough to start: waiting for a longer one made replies
+                                                // come very late in a busy Space (28 Nov).
+                                                requiredQuiet: XAccountSettings.gapSeconds, neverDrops: false,
+                                                minimumQuiet: XAccountSettings.gapSeconds,
+                                                dropAfterSeconds: SpaceHeldReply.expireAfterSeconds) {
                 case .start:
                     self.sentenceStartWaiter = nil
                     self.hasStartedSpeakingThisTurn = true
-                    let sentences = self.heldSentences
+                    let sentences = self.carriedSentences + self.heldSentences
+                    self.carriedSentences = []
+                    self.carriedSince = nil
                     self.heldSentences = []
                     sentences.forEach { self.voice?.speak($0) }
                     if self.endOfTurnWaits { self.endOfTurnWaits = false; self.voice?.endOfTurn() }
                     return
                 case .drop:
                     self.sentenceStartWaiter = nil
-                    callLog("📞 Space: dropped a reply, the moment passed")
+                    let age = Date().timeIntervalSince(waitingSince ?? Date())
+                    callLog("📞 Space: dropped a reply, the moment passed (waited \(String(format: "%.1f", age)) s for a gap)")
                     self.heldSentences = []
+                    self.carriedSentences = []
+                    self.carriedSince = nil
                     self.speaksNoMoreThisTurn = true
                     if let theoLineID = self.theoLineID ?? self.lines.last(where: { $0.who == .theo })?.id,
                        let index = self.lines.firstIndex(where: { $0.id == theoLineID }) {
@@ -1882,7 +2045,7 @@ final class TheoCallSession: ObservableObject {
             if let piece = chunker.finish() { speak(piece) }
             if isOwnAccount, let rest = sentenceGatherer.finish() { sayInTheSpace(rest) }
             // A reply still waiting for quiet ends its turn when it starts (or is dropped).
-            if isOwnAccount, !heldSentences.isEmpty { endOfTurnWaits = true } else { voice?.endOfTurn() }
+            if isOwnAccount, !heldSentences.isEmpty || !carriedSentences.isEmpty { endOfTurnWaits = true } else { voice?.endOfTurn() }
             if isOwnAccount {
                 // The boss switched the stance ([STANCE: debate PEW]): kept for this Space and the next.
                 if turnHadTheBoss, let command = SpaceStance.command(in: rawAnswerOfThisTurn) {
@@ -2270,6 +2433,9 @@ final class TheoCallSession: ObservableObject {
         report["selfGender"] = spaceSelfGender.rawValue
         report["brain"] = spaceBrainReport
         report["spokenLately"] = spokenLately
+        report["echoSeconds"] = (echoSecondsInAll * 10).rounded() / 10
+        report["echoWordsDropped"] = echoWordsDropped
+        report["talkOverStops"] = talkOverStops
         let phrases = XAccountSettings.clipPhrases()
         report["clip"] = ["phrases": phrases.map { phrase -> [String: Any] in
                               let file = XAccountSettings.clipFile(named: phrase.clip)
@@ -2281,6 +2447,16 @@ final class TheoCallSession: ObservableObject {
 
     /// `ownAccountTee`: the voice's audio also written to a file. Test use.
     func teeVoiceForTest(to url: URL?) { audio.teeVoice(to: url) }
+
+    /// `ownAccountEchoTest`: the Space's audio replaced by the bot's own voice coming back, `delay` s later. Test use.
+    func echoTestForTest(delaySeconds: Double?, downDecibels: Double, fixOff: Bool) {
+        echoFixOffForTest = fixOff
+        audio.echoTestForTest(delaySeconds: delaySeconds, downDecibels: downDecibels)
+    }
+    /// `ownAccountEchoTest` with `talk`: someone else talking in the Space for that long, from now. Test use.
+    func echoTestTalkForTest(seconds: Double) { audio.echoTestTalk(seconds: seconds) }
+    /// `ownAccountEchoTest` with `fixOff`: the echo counted as before 1 Dec, for a before/after on the same build.
+    private var echoFixOffForTest = false
 
     /// `ownAccountHearText`: who spoke, instead of the speaker watcher's read of the screen. Test use.
     private var speakerForTest: String?

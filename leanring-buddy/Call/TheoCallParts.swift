@@ -838,12 +838,21 @@ final class SarvamCallVoice: CallVoice {
         }
     }
 
-    /// `final` comes per flush if at all; a stretch of quiet after the end of the turn counts too.
+    /// `final` comes per flush if at all; a stretch of quiet after the end of the turn counts too. Before any audio has
+    /// come the wait is longer (1 Dec): a cold socket or a long first sentence took more than 1.5 s, the turn was closed,
+    /// and the audio that came after was thrown away, so the reply never played.
+    static let quietAfterAudioSeconds = 1.5
+    static let quietBeforeFirstAudioSeconds = 4.0
+
     private func armQuietTimer() {
         quietTimer?.cancel()
+        let wait = gotAudio ? Self.quietAfterAudioSeconds : Self.quietBeforeFirstAudioSeconds
         quietTimer = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             guard !Task.isCancelled, let self, self.turnEnded, !self.audio.isVoicePlaying else { return }
+            if !self.gotAudio {
+                callLog("📞 Sarvam voice: no audio came in \(Int(wait)) s, the turn closed with nothing said (\(self.piecesSent) pieces asked, \(self.piecesDone) done)")
+            }
             self.finishTurn()
         }
     }
