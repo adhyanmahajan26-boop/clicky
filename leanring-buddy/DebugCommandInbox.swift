@@ -321,6 +321,8 @@ final class DebugCommandInbox {
                 defaults.set(uid, forKey: XAccountSettings.outputDeviceKey)
             }
             if let monitor = commandObject["monitor"] as? Bool { defaults.set(monitor, forKey: XAccountSettings.monitorKey) }
+            // TEST ONLY: no ears at all (no Sarvam listening), for offline tests that feed words with ownAccountHearText.
+            TheoCallSession.startsWithoutEarsForTest = TheoProfile.isTest && (commandObject["noEars"] as? Bool ?? false)
             let link = (commandObject["link"] as? String).flatMap { XAccountSettings.spaceLink(from: $0) }
             let problem = TheoCallController.joinSpace(link: link, activates: false)
             reply(commandIdentifier: commandIdentifier, isSuccess: problem == nil,
@@ -396,7 +398,8 @@ final class DebugCommandInbox {
             VoiceTestCache.usesTheOldFirstAudioWait = commandObject["oldWait"] as? Bool ?? false
             VoiceTestCache.fakesNewLines = commandObject["fake"] as? Bool ?? false
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: [
-                "path": path, "fromCache": VoiceTestCache.linesFromCache, "saved": VoiceTestCache.linesSaved], errorMessage: nil)
+                "path": path, "fromCache": VoiceTestCache.linesFromCache, "saved": VoiceTestCache.linesSaved,
+                "charsSentToSarvam": VoiceTestCache.charsSentToSarvam], errorMessage: nil)
         case "ownAccountEchoTest":
             // TEST ONLY {delay (s, omit to stop), down (dB, default 12)}: the Space's audio becomes the bot's own voice coming
             // back that much later and quieter, plus room noise, as a phone in the Space playing it would. fixOff: the echo
