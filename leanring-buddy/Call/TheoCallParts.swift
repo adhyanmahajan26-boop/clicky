@@ -789,10 +789,38 @@ final class SarvamCallVoice: CallVoice {
             piecesDone = 0
             unspoken = []
         }
+        if VoiceTestCache.folder != nil, playFromTestCache(text) { return }
         unspoken.append(text)
         piecesSent += 1
+        if VoiceTestCache.folder != nil { recordingFor.append(text) }
         socket?.send(SarvamWire.ttsText(text))
         socket?.send(SarvamWire.ttsFlush)
+    }
+
+    /// TEST ONLY (`VoiceTestCache`): a line said before is played from the cache, after the cache's first-audio delay;
+    /// with `fakesNewLines`, a new one is a voice-shaped sound of about its length instead of a call to Sarvam.
+    private var recordingFor: [String] = []
+    private var recording: [AVAudioPCMBuffer] = []
+    private func playFromTestCache(_ text: String) -> Bool {
+        guard let buffers = VoiceTestCache.buffers(for: text) ?? (VoiceTestCache.fakesNewLines ? VoiceTestCache.fake(for: text) : nil) else { return false }
+        piecesSent += 1
+        VoiceTestCache.linesFromCache += 1
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(VoiceTestCache.firstAudioDelaySeconds * 1_000_000_000))
+            guard let self, self.isTurnActive else {
+                callLog("📞 Sarvam voice (test cache): the turn had closed before the audio came, nothing played")
+                return
+            }
+            if !self.gotAudio {
+                self.gotAudio = true
+                self.onFirstAudio?()
+            }
+            for buffer in buffers { self.audio.play(buffer) }
+            self.piecesDone += 1
+            self.armQuietTimer()
+            self.checkFinished()
+        }
+        return true
     }
 
     func endOfTurn() {
@@ -812,11 +840,16 @@ final class SarvamCallVoice: CallVoice {
                 onFirstAudio?()
             }
             for buffer in buffers { audio.play(buffer) }
+            if VoiceTestCache.folder != nil, !recordingFor.isEmpty { recording += buffers }
             // Once audio is flowing, what was asked for is on its way.
             unspoken = []
             armQuietTimer()
         case .final:
             piecesDone += 1
+            if VoiceTestCache.folder != nil, !recordingFor.isEmpty {
+                VoiceTestCache.save(recording, for: recordingFor.removeFirst())
+                recording = []
+            }
             checkFinished()
         case .error(let message):
             if codec == "linear16" && message.lowercased().contains("codec") {
@@ -846,7 +879,7 @@ final class SarvamCallVoice: CallVoice {
 
     private func armQuietTimer() {
         quietTimer?.cancel()
-        let wait = gotAudio ? Self.quietAfterAudioSeconds : Self.quietBeforeFirstAudioSeconds
+        let wait = gotAudio || VoiceTestCache.usesTheOldFirstAudioWait ? Self.quietAfterAudioSeconds : Self.quietBeforeFirstAudioSeconds
         quietTimer = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             guard !Task.isCancelled, let self, self.turnEnded, !self.audio.isVoicePlaying else { return }
@@ -1035,5 +1068,60 @@ final class AppleCallVoice: CallVoice {
 
     func shutDown() {
         stopNow()
+    }
+}
+
+/// TEST ONLY (`ownAccountVoiceCache`): Sarvam's audio for test lines kept in a folder, so before/after runs and every build
+/// replay the same sound without paying for it again.
+@MainActor
+enum VoiceTestCache {
+    static var folder: URL?
+    static var firstAudioDelaySeconds = 0.3
+    /// The 1.5 s close before any audio, as before 1 Dec, for a before/after on one build.
+    static var usesTheOldFirstAudioWait = false
+    /// New lines (a brain's replies) as a voice-shaped sound instead of Sarvam.
+    static var fakesNewLines = false
+    static var linesFromCache = 0
+    static var linesSaved = 0
+
+    static func file(for text: String) -> URL? {
+        guard let folder else { return nil }
+        let name = SpaceIdeology.hash(text.trimmingCharacters(in: .whitespacesAndNewlines)).prefix(24)
+        return folder.appendingPathComponent("\(name).caf")
+    }
+
+    static func buffers(for text: String) -> [AVAudioPCMBuffer]? {
+        guard let url = file(for: text), let file = try? AVAudioFile(forReading: url),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buffer)) != nil, buffer.frameLength > 0 else { return nil }
+        return [buffer]
+    }
+
+    static func save(_ buffers: [AVAudioPCMBuffer], for text: String) {
+        guard let url = file(for: text), let first = buffers.first, !FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let out = try? AVAudioFile(forWriting: url, settings: first.format.settings, commonFormat: first.format.commonFormat,
+                                         interleaved: first.format.isInterleaved) else { return }
+        for buffer in buffers { try? out.write(from: buffer) }
+        linesSaved += 1
+    }
+
+    /// About 70 ms a letter of syllable-shaped noise at a voice's loudness.
+    static func fake(for text: String) -> [AVAudioPCMBuffer]? {
+        let rate = 24000.0
+        let frames = Int(Double(text.count) * 0.07 * rate)
+        guard frames > 0, let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)), let out = buffer.floatChannelData?[0] else { return nil }
+        var index = 0
+        while index < frames {
+            let syllable = Int(Double.random(in: 0.12...0.22) * rate), gap = Int(Double.random(in: 0.03...0.07) * rate)
+            let loud = Float(pow(10, Double.random(in: -24 ... -14) / 20)) * 1.7
+            for offset in 0..<(syllable + gap) where index + offset < frames {
+                out[index + offset] = offset < syllable ? Float.random(in: -1...1) * loud * sin(Float.pi * Float(offset) / Float(syllable)) : 0
+            }
+            index += syllable + gap
+        }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        return [buffer]
     }
 }
