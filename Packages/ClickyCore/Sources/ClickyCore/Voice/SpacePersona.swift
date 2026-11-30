@@ -44,14 +44,77 @@ public struct SpacePersona: Codable, Equatable, Sendable {
     public var voice: Voice?
     /// Said once, in the persona's voice, right after switching (optional).
     public var greeting: String?
+    /// The owner's ideology file goes to the brain with each turn ("use_ideology", default true).
+    public var useIdeology: Bool?
+    /// The dashboard's standing note, stance and tone go to the brain ("use_note", default true). Without them the
+    /// persona's own style leads, and `alwaysRules` keeps the safety lines every persona has.
+    public var useNote: Bool?
+    /// "english": every reply in plain English in Latin letters, whatever language it's spoken to in, and the text goes
+    /// to the voice as written (no Hindi-script step). Nil keeps the Space's own language rule.
+    public var replyLanguage: String?
+    /// Sarvam's listening language while this persona is on ("en-IN" keeps English words in Latin letters). Nil keeps
+    /// the Space's own.
+    public var hearingLanguage: String?
 
-    public init(id: String, name: String, style: String = "", triggers: [String] = [], voice: Voice? = nil, greeting: String? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case id, name, style, triggers, voice, greeting
+        case useIdeology = "use_ideology"
+        case useNote = "use_note"
+        case replyLanguage = "reply_language"
+        case hearingLanguage = "hearing_language"
+    }
+
+    public init(id: String, name: String, style: String = "", triggers: [String] = [], voice: Voice? = nil, greeting: String? = nil,
+                useIdeology: Bool? = nil, useNote: Bool? = nil) {
         self.id = id
         self.name = name
         self.style = style
         self.triggers = triggers
         self.voice = voice
         self.greeting = greeting
+        self.useIdeology = useIdeology
+        self.useNote = useNote
+    }
+
+    /// A hand-written file may leave out what it doesn't need (no style, no phrases).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decode(String.self, forKey: .name)
+        style = try c.decodeIfPresent(String.self, forKey: .style) ?? ""
+        triggers = try c.decodeIfPresent([String].self, forKey: .triggers) ?? []
+        voice = try c.decodeIfPresent(Voice.self, forKey: .voice)
+        greeting = try c.decodeIfPresent(String.self, forKey: .greeting)
+        useIdeology = try c.decodeIfPresent(Bool.self, forKey: .useIdeology)
+        useNote = try c.decodeIfPresent(Bool.self, forKey: .useNote)
+        replyLanguage = try c.decodeIfPresent(String.self, forKey: .replyLanguage)
+        hearingLanguage = try c.decodeIfPresent(String.self, forKey: .hearingLanguage)
+    }
+
+    public var usesIdeology: Bool { useIdeology ?? true }
+    public var speaksEnglishOnly: Bool { replyLanguage?.lowercased().hasPrefix("en") == true }
+    public static let englishOnlyRule = "(Reply only in plain English, in Latin letters: no Hindi words and no Devanagari, even when "
+        + "someone speaks Hindi or Hinglish to you.)"
+    public var usesNote: Bool { useNote ?? true }
+
+    /// What every persona keeps when it leaves the standing note out: no hate, no threats, no private details, facts real,
+    /// short and spoken.
+    public static let alwaysRules = "(Always: never a slur at anyone's religion, caste, race or nationality, never call a whole religion or "
+        + "nation terrorists or inferior, no real threats, no private details. Keep facts real and never invent numbers or quotes. "
+        + "Keep it short and spoken: two to four short sentences.)"
+
+    /// The lines that go with each turn for this persona, in order, apart from the ideology (`usesIdeology`): the standing
+    /// note, stance and tone for a persona that keeps them, else the rules every persona keeps; then the persona's style.
+    public func turnLines(standingNote: String?, stance: String?, tone: String?) -> [String] {
+        var lines: [String] = []
+        if usesNote {
+            lines += [standingNote, stance, tone].compactMap { $0 }.filter { !$0.isEmpty }
+        } else {
+            lines.append(Self.alwaysRules)
+        }
+        if let line = brainLine() { lines.append(line) }
+        if speaksEnglishOnly { lines.append(Self.englishOnlyRule) }
+        return lines
     }
 
     public static let defaultID = "default"
@@ -66,7 +129,8 @@ public struct SpacePersona: Codable, Equatable, Sendable {
     public func brainLine() -> String? {
         let text = style.trimmingCharacters(in: .whitespacesAndNewlines)
         guard id != Self.defaultID, !text.isEmpty else { return nil }
-        return "(You are in your \(name) persona right now. Talk exactly like this: \(text) Stay in it until told to come back.)"
+        return "(You are in your \(name) persona right now: it replaces your usual personality, opinions and humour until told to come "
+            + "back. Talk exactly like this: \(text) Stay in it.)"
     }
 
     /// A persona file's id: its name without the extension, lowercased, only letters, digits and dashes.
