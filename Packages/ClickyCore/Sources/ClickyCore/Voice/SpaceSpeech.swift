@@ -338,6 +338,12 @@ public struct SpaceRecentSentences: Sendable {
         return Set((0...(words.count - 3)).map { words[$0..<($0 + 3)].joined(separator: " ") })
     }
 
+    /// Shared trigrams over all the trigrams of both: a short tag inside a longer sentence scores low here.
+    public static func sameness(_ first: Set<String>, _ second: Set<String>) -> Double {
+        guard !first.isEmpty, !second.isEmpty else { return 0 }
+        return Double(first.intersection(second).count) / Double(first.union(second).count)
+    }
+
     public static func similarity(_ first: Set<String>, _ second: Set<String>) -> Double {
         guard !first.isEmpty, !second.isEmpty else { return 0 }
         return Double(first.intersection(second).count) / Double(min(first.count, second.count))
@@ -347,13 +353,19 @@ public struct SpaceRecentSentences: Sendable {
     /// Each recent sentence's last four words: a stock closer said again in other words is a repeat too.
     private var endings: [String] = []
 
-    public mutating func isARepeat(_ sentence: String) -> Bool {
+    /// How alike a sentence must be to count in the lenient mode: the same sentence again, not a pet phrase in a new one.
+    public static let mostSimilarLenient = 0.9
+
+    /// `lenient`: a persona whose style repeats its pet phrases ("you understand, right?") on purpose: only a whole
+    /// sentence said again (90% the same) counts, and a shared closer doesn't.
+    public mutating func isARepeat(_ sentence: String, lenient: Bool = false) -> Bool {
         let grams = Self.trigrams(sentence)
         guard grams.count >= 2 else { return false }
         let words = CallTurnEnd.simplifiedWords(sentence).map(CallOwnAccount.spokenForm).filter { !$0.isEmpty }
         let ending = words.count >= 6 ? words.suffix(4).joined(separator: " ") : ""
-        if recent.contains(where: { Self.similarity(grams, $0) > Self.mostSimilar }) { return true }
-        if !ending.isEmpty, endings.contains(ending) { return true }
+        let bar = lenient ? Self.mostSimilarLenient : Self.mostSimilar
+        if recent.contains(where: { lenient ? Self.sameness(grams, $0) >= bar : Self.similarity(grams, $0) > bar }) { return true }
+        if !lenient, !ending.isEmpty, endings.contains(ending) { return true }
         recent.append(grams)
         if !ending.isEmpty { endings.append(ending) }
         if recent.count > Self.limit { recent.removeFirst(recent.count - Self.limit) }

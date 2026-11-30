@@ -749,6 +749,12 @@ final class SarvamCallVoice: CallVoice {
     /// A cloned voice (a persona's): spoken over `/voices/clone/ws`, opened only when there's something to say. If it
     /// fails before any sound, the voice goes back to `speaker` for good and says the same words.
     private(set) var cloneVoiceID: String?
+    /// The persona's cloned voice, kept while one reply goes to the stock speaker: back from the next reply.
+    private var wantedCloneVoiceID: String?
+    /// This reply's audio from the cloned voice, for the log, and the wait for its first sound.
+    private var cloneBytesThisTurn = 0
+    private var cloneFirstSoundWait: Task<Void, Never>?
+    static let cloneFirstSoundSeconds: Double = 5
     private var codec = "linear16"
     private var socket: SarvamSocket?
     private var decoder = CallAudioDecoder(sampleRate: 24000)
@@ -796,6 +802,7 @@ final class SarvamCallVoice: CallVoice {
         let changed = speaker != self.speaker || cloneVoiceID != self.cloneVoiceID || languageCode != self.languageCode || pace != self.pace
         self.speaker = speaker
         self.cloneVoiceID = cloneVoiceID
+        self.wantedCloneVoiceID = cloneVoiceID
         self.languageCode = languageCode
         self.pace = pace
         guard changed, !isTurnActive else { return }
@@ -805,10 +812,12 @@ final class SarvamCallVoice: CallVoice {
         prepare()
     }
 
-    /// The cloned voice didn't work before making a sound: the stock speaker says the same words, and stays.
+    /// The cloned voice didn't work before making a sound: the stock speaker says this reply's words; the cloned voice is
+    /// tried again from the next reply.
     private func fallBackFromClone(_ message: String) -> Bool {
         guard cloneVoiceID != nil, !gotAudio, !isShutDown else { return false }
-        callLog("📞 Sarvam voice: the cloned voice failed (\(message)), using \(speaker)")
+        callLog("📞 Sarvam voice: ⚠️ the cloned voice failed (\(message)), this reply in \(speaker)")
+        cloneFirstSoundWait?.cancel()
         cloneVoiceID = nil
         let pieces = unspoken
         socket?.onClose = nil
@@ -826,6 +835,13 @@ final class SarvamCallVoice: CallVoice {
         // Sarvam refuses a piece with no letters at all ("…", an emoji, a lone number) with "Text must contain at least one
         // character from the allowed languages", and that refusal used to end its voice for the rest of the turn.
         guard text.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return }
+        if !isTurnActive, wantedCloneVoiceID != nil, cloneVoiceID == nil {
+            // Last reply went to the stock speaker: this one tries the cloned voice again.
+            cloneVoiceID = wantedCloneVoiceID
+            socket?.onClose = nil
+            socket?.close()
+            socket = nil
+        }
         open()
         if !isTurnActive {
             isTurnActive = true
@@ -834,6 +850,16 @@ final class SarvamCallVoice: CallVoice {
             piecesSent = 0
             piecesDone = 0
             unspoken = []
+            cloneBytesThisTurn = 0
+            if cloneVoiceID != nil {
+                // No sound from the cloned voice in a few seconds: this reply goes to the stock speaker.
+                cloneFirstSoundWait?.cancel()
+                cloneFirstSoundWait = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(Self.cloneFirstSoundSeconds * 1_000_000_000))
+                    guard let self, !Task.isCancelled, self.isTurnActive, !self.gotAudio else { return }
+                    _ = self.fallBackFromClone("no sound in \(Int(Self.cloneFirstSoundSeconds)) s")
+                }
+            }
         }
         unspoken.append(text)
         piecesSent += 1
@@ -852,8 +878,13 @@ final class SarvamCallVoice: CallVoice {
         case .audio(let data, let contentType):
             guard isTurnActive else { return }
             let buffers = decoder.decode(data, contentType: contentType)
-            guard !buffers.isEmpty else { return }
+            if cloneVoiceID != nil { cloneBytesThisTurn += data.count }
+            guard !buffers.isEmpty else {
+                if cloneVoiceID != nil, !data.isEmpty { callLog("📞 Sarvam voice: ⚠️ the cloned voice sent \(data.count) bytes of \(contentType) that didn't decode") }
+                return
+            }
             if !gotAudio {
+                cloneFirstSoundWait?.cancel()
                 gotAudio = true
                 onFirstAudio?()
             }
@@ -921,6 +952,10 @@ final class SarvamCallVoice: CallVoice {
         guard isTurnActive else { return }
         isTurnActive = false
         quietTimer?.cancel()
+        cloneFirstSoundWait?.cancel()
+        if cloneVoiceID != nil {
+            callLog("📞 Sarvam voice: cloned voice, \(piecesSent) line(s), \(cloneBytesThisTurn / 1000) kB of audio\(gotAudio ? "" : " ⚠️ no sound")")
+        }
         onFinished?()
     }
 

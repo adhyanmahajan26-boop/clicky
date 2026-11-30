@@ -58,6 +58,19 @@ struct SpacePersonaTests {
         #expect(!SpaceBoss.isBoss("Sam Gar", bossNames: bosses))
     }
 
+    @Test func aPetPhrasePersonaKeepsItsTagsButNotWholeRepeats() throws {
+        var strict = SpaceRecentSentences()
+        var lenient = SpaceRecentSentences()
+        let first = "Your phone is a portal, it eats your attention, you understand, right?"
+        let second = "Cricket is a show for the sleeping mind, you understand, right?"
+        #expect(!strict.isARepeat(first) && strict.isARepeat(second))   // the usual filter drops the shared closer
+        #expect(!lenient.isARepeat(first, lenient: true) && !lenient.isARepeat(second, lenient: true))
+        #expect(lenient.isARepeat("Your phone is a portal, it eats your attention, you understand right?", lenient: true))
+        let file = Data(#"{"name":"Alt","repeat_check":"lenient"}"#.utf8)
+        #expect(try JSONDecoder().decode(SpacePersona.self, from: file).repeatsAreLenient)
+        #expect(!SpacePersona.everyday.repeatsAreLenient && !SpacePersona.everyday.repeatCheckIsOff)
+    }
+
     @Test func comingBackOnlyCountsFromAnotherPersona() {
         #expect(SpacePersonaSwitch.decide(heard: "okay come back now", personas: all, activeID: "alt-dimension") == "default")
         #expect(SpacePersonaSwitch.decide(heard: "back to normal dimension please", personas: all, activeID: "alt-dimension") == "default")

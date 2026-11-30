@@ -60,6 +60,9 @@ public struct SpacePersona: Codable, Equatable, Sendable {
     public var triggerWords: [[String]]?
     /// Who can switch to it: "anyone" (the default: the Space's name reader doesn't always know the owner) or "boss".
     public var switchBy: String?
+    /// The repeat filter while it's on: "lenient" for a style built on pet phrases (only whole sentences said again are
+    /// left out), "off", or the usual ("repeat_check").
+    public var repeatCheck: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, style, triggers, voice, greeting
@@ -69,6 +72,7 @@ public struct SpacePersona: Codable, Equatable, Sendable {
         case hearingLanguage = "hearing_language"
         case triggerWords = "trigger_words"
         case switchBy = "switch_by"
+        case repeatCheck = "repeat_check"
     }
 
     public init(id: String, name: String, style: String = "", triggers: [String] = [], voice: Voice? = nil, greeting: String? = nil,
@@ -98,7 +102,11 @@ public struct SpacePersona: Codable, Equatable, Sendable {
         hearingLanguage = try c.decodeIfPresent(String.self, forKey: .hearingLanguage)
         triggerWords = try c.decodeIfPresent([[String]].self, forKey: .triggerWords)
         switchBy = try c.decodeIfPresent(String.self, forKey: .switchBy)
+        repeatCheck = try c.decodeIfPresent(String.self, forKey: .repeatCheck)
     }
+
+    public var repeatsAreLenient: Bool { repeatCheck?.lowercased() == "lenient" }
+    public var repeatCheckIsOff: Bool { repeatCheck?.lowercased() == "off" }
 
     public var onlyTheBossSwitches: Bool { switchBy?.lowercased() == "boss" }
 

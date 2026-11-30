@@ -1952,7 +1952,8 @@ final class TheoCallSession: ObservableObject {
             return
         }
         // The same thing said again in other words isn't said (ClickyCore `SpaceRecentSentences`), back since 28 Nov.
-        if XAccountSettings.repeatCheck, spaceRecentSentences.isARepeat(sentence) {
+        if XAccountSettings.repeatCheck, !currentPersona.repeatCheckIsOff,
+           spaceRecentSentences.isARepeat(sentence, lenient: currentPersona.repeatsAreLenient) {
             // Its first sentence a repeat: nothing of this reply is said, and it's asked once more for something new.
             // A repeat later in a reply is just left out.
             if !hasStartedSpeakingThisTurn, heldSentences.isEmpty, !regeneratedThisTurn, lastSpaceTurnMessage != nil {
