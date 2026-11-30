@@ -495,6 +495,21 @@ final class DebugCommandInbox {
             let path = commandObject["path"] as? String ?? ""
             session.teeVoiceForTest(to: path.isEmpty ? nil : URL(fileURLWithPath: path))
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["tee": path], errorMessage: nil)
+        case "ownAccountVoiceCache":
+            // TEST ONLY {path ("" off), firstAudioDelay (s), oldWait, fake}: Sarvam's audio for test lines kept in that folder
+            // and replayed after that delay instead of paying for it again; oldWait: the voice closes 1.5 s after the end of
+            // the turn with no audio yet, as before 1 Dec; fake: a brain's new lines are a voice-shaped sound, not Sarvam.
+            guard TheoProfile.isTest else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Test profile only.")
+                return
+            }
+            let path = commandObject["path"] as? String ?? ""
+            VoiceTestCache.folder = path.isEmpty ? nil : URL(fileURLWithPath: path)
+            VoiceTestCache.firstAudioDelaySeconds = min(max(commandObject["firstAudioDelay"] as? Double ?? 0.3, 0), 10)
+            VoiceTestCache.usesTheOldFirstAudioWait = commandObject["oldWait"] as? Bool ?? false
+            VoiceTestCache.fakesNewLines = commandObject["fake"] as? Bool ?? false
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: [
+                "path": path, "fromCache": VoiceTestCache.linesFromCache, "saved": VoiceTestCache.linesSaved], errorMessage: nil)
         case "ownAccountEchoTest":
             // TEST ONLY {delay (s, omit to stop), down (dB, default 12)}: the Space's audio becomes the bot's own voice coming
             // back that much later and quieter, plus room noise, as a phone in the Space playing it would. fixOff: the echo
