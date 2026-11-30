@@ -864,7 +864,11 @@ final class SarvamCallVoice: CallVoice {
         if VoiceTestCache.folder != nil, playFromTestCache(text) { return }
         unspoken.append(text)
         piecesSent += 1
-        if VoiceTestCache.folder != nil { recordingFor.append(text) }
+        if VoiceTestCache.folder != nil {
+            recordingFor.append(text)
+            VoiceTestCache.charsSentToSarvam += text.count
+            callLog("📞 Sarvam voice (test cache): \(text.count) chars sent to Sarvam")
+        }
         socket?.send(SarvamWire.ttsText(text))
         socket?.send(SarvamWire.ttsFlush)
     }
@@ -1168,6 +1172,8 @@ enum VoiceTestCache {
     /// New lines (a brain's replies) as a voice-shaped sound instead of Sarvam.
     static var fakesNewLines = false
     static var linesFromCache = 0
+    /// Characters of test lines that went to Sarvam since the cache was turned on.
+    static var charsSentToSarvam = 0
     static var linesSaved = 0
 
     static func file(for text: String) -> URL? {

@@ -71,11 +71,12 @@ public struct SpaceEchoDetector: Sendable {
         return best >= Self.echoCorrelation
     }
 
-    /// The talk-over count for one more 50 ms block: grows while the bot talks and someone else is speaking, holds
-    /// still while what's heard is the bot's own echo, and goes back to zero when the Space is quiet or the bot isn't talking.
+    /// The talk-over count for one more 50 ms block: grows while the bot talks and someone else is speaking, and goes
+    /// back to zero when the Space is quiet, the bot isn't talking, or what's heard is the bot's own echo. Held still on
+    /// echo, the odd block between echoes added up over a long reply and stopped it (offline test, 1 Dec).
     public static func talkOverSeconds(after previous: Double, botIsTalking: Bool, someoneIsSpeaking: Bool, isEcho: Bool) -> Double {
-        guard botIsTalking, someoneIsSpeaking else { return 0 }
-        return isEcho ? previous : previous + slotSeconds
+        guard botIsTalking, someoneIsSpeaking, !isEcho else { return 0 }
+        return previous + slotSeconds
     }
 
     static func correlation(_ a: [Double], _ b: [Double]) -> Double {

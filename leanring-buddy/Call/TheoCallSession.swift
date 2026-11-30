@@ -744,7 +744,14 @@ final class TheoCallSession: ObservableObject {
         if !replyInProgress { replacement.endOfTurn() }
     }
 
+    /// TEST ONLY (`ownAccountStart` with `noEars`): the call starts with no ears, so nothing is sent to Sarvam's listening.
+    static var startsWithoutEarsForTest = false
+
     private func startEars() {
+        if Self.startsWithoutEarsForTest {
+            callLog("📞 Call: no ears (test)")
+            return
+        }
         if let key = ProviderKeychain.get("sarvam") {
             use(ears: SarvamCallEars(apiKey: key, languageCode: spaceHearingLanguage))
         } else {
@@ -921,17 +928,26 @@ final class TheoCallSession: ObservableObject {
     private var stretchSeconds = 0.0
     private var lastStretchEchoShare = 0.0
     private var lastStretchEndedAt: Date?
+    /// The last second of the stretch, block by block: echo or not. Someone who starts talking as the bot's echo fades
+    /// shares a stretch with it; their words are kept when the stretch ends in their voice.
+    private var stretchTail: [Bool] = []
+    private var lastStretchTailEchoShare = 0.0
+    private static let stretchTailBlocks = 20
     private var echoWordsDropped = 0
 
     private func noteEcho(_ isEcho: Bool) {
         if gate.isSpeaking {
             stretchSeconds += CallAudioBlock.seconds
             if isEcho { stretchEchoSeconds += CallAudioBlock.seconds }
+            stretchTail.append(isEcho)
+            if stretchTail.count > Self.stretchTailBlocks { stretchTail.removeFirst(stretchTail.count - Self.stretchTailBlocks) }
         } else if stretchSeconds > 0 {
             lastStretchEchoShare = stretchEchoSeconds / stretchSeconds
+            lastStretchTailEchoShare = Self.share(stretchTail)
             lastStretchEndedAt = Date()
             stretchSeconds = 0
             stretchEchoSeconds = 0
+            stretchTail = []
         }
         if isEcho {
             echoRunSeconds += CallAudioBlock.seconds
@@ -944,9 +960,13 @@ final class TheoCallSession: ObservableObject {
 
     /// Words the ears just gave came from a stretch of the Space's audio that was mostly the bot's own voice coming back.
     private var wordsAreFromItsOwnEcho: Bool {
-        if stretchSeconds >= 0.3 { return stretchEchoSeconds / stretchSeconds >= 0.6 }
+        if stretchSeconds >= 0.3 { return stretchEchoSeconds / stretchSeconds >= 0.6 && Self.share(stretchTail) >= 0.8 }
         guard let lastStretchEndedAt, Date().timeIntervalSince(lastStretchEndedAt) < 3 else { return false }
-        return lastStretchEchoShare >= 0.6
+        return lastStretchEchoShare >= 0.6 && lastStretchTailEchoShare >= 0.8
+    }
+
+    private static func share(_ blocks: [Bool]) -> Double {
+        blocks.isEmpty ? 0 : Double(blocks.filter { $0 }.count) / Double(blocks.count)
     }
 
     /// Stops the voice at once and says nothing more of this reply.
@@ -1952,7 +1972,7 @@ final class TheoCallSession: ObservableObject {
             return
         }
         // The same thing said again in other words isn't said (ClickyCore `SpaceRecentSentences`), back since 28 Nov.
-        if XAccountSettings.repeatCheck, !currentPersona.repeatCheckIsOff,
+        if XAccountSettings.repeatCheck, !isSayingATestLine, !currentPersona.repeatCheckIsOff,
            spaceRecentSentences.isARepeat(sentence, lenient: currentPersona.repeatsAreLenient) {
             // Its first sentence a repeat: nothing of this reply is said, and it's asked once more for something new.
             // A repeat later in a reply is just left out.
@@ -2571,8 +2591,12 @@ final class TheoCallSession: ObservableObject {
     /// `ownAccountSay`: a line said in the Space through the same path a reply takes, with no turn for the brain. Test use.
     func sayInTheSpaceForTest(_ text: String) {
         guard isOwnAccount else { return }
+        // A test says the same lines again on purpose: the repeat check would leave them out.
+        isSayingATestLine = true
         sayWithoutThinking(text)
+        isSayingATestLine = false
     }
+    private var isSayingATestLine = false
 
     /// `ownAccountLook`: one frame of the speaker watcher now, whoever is talking.
     func lookForSpeakerNow(savingTo fileURL: URL? = nil) async -> [String: Any] {
