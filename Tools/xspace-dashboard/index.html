@@ -21,7 +21,7 @@ input[type=range]{width:100%}#toast{position:fixed;left:50%;bottom:18px;transfor
 
 <div class="card"><h2>Status</h2>
 <div class="grid">
-<div class="stat"><span>Bot</span><b id="s-run">…</b></div><div class="stat"><span>Brain</span><b id="s-brain">…</b></div>
+<div class="stat"><span>Bot</span><b id="s-run">…</b></div><div class="stat"><span>Brain</span><b id="s-brain">…</b></div><div class="stat"><span>Persona</span><b id="s-persona">…</b></div>
 <div class="stat"><span>Hearing (Brave)</span><b id="s-hear">…</b></div><div class="stat"><span>Brave mic</span><b id="s-mic">…</b></div>
 <div class="stat"><span>Last reply</span><b id="s-last">…</b></div><div class="stat"><span>Watchdog</span><b id="s-wd">…</b></div>
 </div>
@@ -39,6 +39,7 @@ input[type=range]{width:100%}#toast{position:fixed;left:50%;bottom:18px;transfor
 
 <div class="card"><h2>Brain and voice</h2>
 <div class="row"><button data-brain="local">Ornith (local)</button><button data-brain="claude">Claude</button></div>
+<label>Persona (or say "go to alternate dimension" / "come back" in the Space)</label><div class="row" id="personas"></div>
 <label>Voice pace <span id="pace-v"></span></label><input type="range" id="voicePace" min="0.8" max="1.5" step="0.05"></div>
 
 <div class="card"><h2>Style note</h2>
@@ -89,6 +90,10 @@ for(const k of['voicePace','gapSeconds','yieldSeconds']){$('#'+k).value=settings
 function showRanges(){$('#pace-v').textContent=$('#voicePace').value+'×';$('#gap-v').textContent=$('#gapSeconds').value+' s';$('#yield-v').textContent=$('#yieldSeconds').value+' s'}
 async function loadNote(){const j=await api('/api/note');$('#style').value=j.style;$('#guard').textContent=j.guard;$$('[data-int]').forEach(b=>b.className=b.dataset.int==j.intensity?'on':'')}
 async function loadClips(){const j=await api('/api/clips');$('#clips').value=JSON.stringify((j.phrases||[]).map(p=>({name:p.name,clip:p.clip,words:p.words})),null,1)}
+async function loadPersonas(){try{const j=await api('/api/personas');const cur=(j.personas||[]).find(p=>p.id==j.active);
+$('#s-persona').textContent=cur?cur.name:'Default';
+$('#personas').innerHTML=(j.personas||[]).map(p=>`<button data-persona="${p.id}" class="${p.id==j.active?'on':''}" title="${(p.triggers||[]).join(', ')}">${p.name}</button>`).join('');
+$$('[data-persona]').forEach(b=>b.onclick=()=>run(()=>api('/api/persona',{id:b.dataset.persona}),'Persona switched').then(loadPersonas))}catch(e){}}
 async function loadPers(){const j=await api('/api/personality');$('#pers').value=j.text}
 $$('[data-bot]').forEach(b=>b.onclick=()=>{const a=b.dataset.bot;if(a!='start'&&!confirm(a=='stop'?'Stop the bot? The watchdog goes off too.':'Restart the call?'))return;run(()=>api('/api/bot',{action:a}),a+' sent')});
 $('#wd').onclick=()=>{const on=$('#wd').textContent!='On';if(on&&!confirm('Turn the watchdog on? It restarts the app first.'))return;run(()=>api('/api/watchdog',{on}),on?'Watchdog on':'Watchdog off')};
@@ -104,5 +109,5 @@ $('#clipsBtn').onclick=()=>{let p;try{p=JSON.parse($('#clips').value)}catch(e){r
 $('#persBtn').onclick=()=>{if(!confirm('Save the Personality? A backup is kept.'))return;run(()=>api('/api/personality',{text:$('#pers').value}),'Saved, backup kept')};
 $('#persLoad').onclick=loadPers;
 $('#master').onclick=()=>{const on=$('#master').dataset.state!='on';if(!on&&!confirm('Turn him OFF? He stops talking and listening, and the watchdog pauses.'))return;run(()=>api('/api/master',{on}),on?'ON':'OFF')};
-refresh();loadSettings();loadNote();loadClips();loadPers();setInterval(refresh,3000);
+refresh();loadSettings();loadNote();loadClips();loadPers();loadPersonas();setInterval(refresh,3000);setInterval(loadPersonas,5000);
 </script></body></html>

@@ -746,9 +746,12 @@ final class SarvamCallVoice: CallVoice {
 
     private let audio: CallAudio
     private let apiKey: String
-    private let speaker: String
-    private let languageCode: String
-    private let pace: Double
+    private var speaker: String
+    private var languageCode: String
+    private var pace: Double
+    /// A cloned voice (a persona's): spoken over `/voices/clone/ws`, opened only when there's something to say. If it
+    /// fails before any sound, the voice goes back to `speaker` for good and says the same words.
+    private(set) var cloneVoiceID: String?
     private var codec = "linear16"
     private var socket: SarvamSocket?
     private var decoder = CallAudioDecoder(sampleRate: 24000)
@@ -770,22 +773,65 @@ final class SarvamCallVoice: CallVoice {
         self.pace = pace
     }
 
+    /// Ready ahead of the first line. A cloned voice isn't opened ahead: it opens with the first line it says.
     func prepare() {
-        guard !isShutDown, socket == nil, let url = SarvamWire.ttsURL() else { return }
+        guard cloneVoiceID == nil else { return }
+        open()
+    }
+
+    private func open() {
+        guard !isShutDown, socket == nil else { return }
+        let clone = cloneVoiceID
+        guard let url = clone == nil ? SarvamWire.ttsURL() : SarvamWire.cloneTTSURL() else { return }
         let socket = SarvamSocket(request: SarvamWire.socketRequest(url, apiKey: apiKey))
         socket.onText = { [weak self] text in self?.handle(SarvamWire.parseTTS(text)) }
         socket.onClose = { [weak self] reason in self?.closed(reason) }
         self.socket = socket
         decoder = CallAudioDecoder(sampleRate: 24000)
         socket.open(pingMessage: SarvamWire.ttsPing)
-        socket.send(SarvamWire.ttsConfig(speaker: speaker, languageCode: languageCode, pace: pace, codec: codec))
+        if let clone {
+            socket.send(SarvamWire.cloneTTSConfig(voiceID: clone, languageCode: languageCode, pace: pace, codec: codec))
+        } else {
+            socket.send(SarvamWire.ttsConfig(speaker: speaker, languageCode: languageCode, pace: pace, codec: codec))
+        }
+    }
+
+    /// A persona's voice: from its next line. A socket already open for the old voice is closed (none mid-turn).
+    func setVoice(speaker: String, cloneVoiceID: String?, languageCode: String, pace: Double) {
+        let changed = speaker != self.speaker || cloneVoiceID != self.cloneVoiceID || languageCode != self.languageCode || pace != self.pace
+        self.speaker = speaker
+        self.cloneVoiceID = cloneVoiceID
+        self.languageCode = languageCode
+        self.pace = pace
+        guard changed, !isTurnActive else { return }
+        socket?.onClose = nil
+        socket?.close()
+        socket = nil
+        prepare()
+    }
+
+    /// The cloned voice didn't work before making a sound: the stock speaker says the same words, and stays.
+    private func fallBackFromClone(_ message: String) -> Bool {
+        guard cloneVoiceID != nil, !gotAudio, !isShutDown else { return false }
+        callLog("📞 Sarvam voice: the cloned voice failed (\(message)), using \(speaker)")
+        cloneVoiceID = nil
+        let pieces = unspoken
+        socket?.onClose = nil
+        socket?.close()
+        socket = nil
+        open()
+        for piece in pieces {
+            socket?.send(SarvamWire.ttsText(piece))
+            socket?.send(SarvamWire.ttsFlush)
+        }
+        return true
     }
 
     func speak(_ text: String) {
         // Sarvam refuses a piece with no letters at all ("…", an emoji, a lone number) with "Text must contain at least one
         // character from the allowed languages", and that refusal used to end its voice for the rest of the turn.
         guard text.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return }
-        prepare()
+        open()
         if !isTurnActive {
             isTurnActive = true
             turnEnded = false
@@ -830,13 +876,14 @@ final class SarvamCallVoice: CallVoice {
                 let pieces = unspoken
                 socket?.close()
                 socket = nil
-                prepare()
+                open()
                 for piece in pieces {
                     socket?.send(SarvamWire.ttsText(piece))
                     socket?.send(SarvamWire.ttsFlush)
                 }
                 return
             }
+            if fallBackFromClone(message) { return }
             fail(message)
         case .other:
             break
@@ -875,6 +922,7 @@ final class SarvamCallVoice: CallVoice {
 
     private func closed(_ reason: String?) {
         socket = nil
+        if isTurnActive, fallBackFromClone(reason ?? "closed") { return }
         if isTurnActive { fail(reason ?? "Sarvam's voice closed.") }
     }
 

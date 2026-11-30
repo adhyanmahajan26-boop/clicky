@@ -66,6 +66,8 @@ def make_handler(actions=None):
                                             "guard": core.GUARD})
                 if path == "/api/clips":
                     return self._send(200, actions.clips())
+                if path == "/api/personas":
+                    return self._send(200, actions.personas())
             except Exception as error:  # noqa: BLE001
                 return self._send(500, {"error": str(error)})
             return self._send(404, {"error": "not found"})
@@ -101,6 +103,8 @@ def make_handler(actions=None):
                     return self._send(200, actions.apply_note(style=body.get("style"), intensity=body.get("intensity")))
                 if path == "/api/clips":
                     return self._send(200, actions.clips(body.get("phrases")))
+                if path == "/api/persona":
+                    return self._send(200, actions.set_persona(body.get("id")))
                 if path == "/api/clip/play":
                     return self._send(200, actions.play_clip())
             except ValueError as error:

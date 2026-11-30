@@ -337,6 +337,70 @@ final class DebugCommandInbox {
             let wasOwnAccount = TheoCallController.session?.isOwnAccount == true
             if wasOwnAccount { TheoCallController.end() }
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["ended": wasOwnAccount], errorMessage: nil)
+        case "sarvamCloneTest":
+            // {clip, name, language, removeNoise=true, lines[], outDir}: the owner's clone test. Makes ONE voice from the
+            // clip (or uses the one already saved), then writes each line spoken in it to outDir. Nothing is played.
+            guard let clip = commandObject["clip"] as? String, let name = commandObject["name"] as? String,
+                  let lines = commandObject["lines"] as? [String], let outDir = commandObject["outDir"] as? String,
+                  !lines.isEmpty, lines.count <= 3, lines.joined().count < 400 else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Needs clip, name, outDir and 1-3 lines under 400 characters.")
+                return
+            }
+            guard let key = ProviderKeychain.get("sarvam") else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "No Sarvam key.")
+                return
+            }
+            let language = commandObject["language"] as? String ?? "hi-IN"
+            let removeNoise = commandObject["removeNoise"] as? Bool ?? true
+            Task { @MainActor in
+                var result: [String: Any] = [:]
+                do {
+                    let voiceID: String
+                    if let saved = SarvamCloneStore.voiceID(named: name) {
+                        voiceID = saved
+                        result["voiceCreated"] = false
+                    } else {
+                        let started = Date()
+                        let made = try await SarvamVoiceClone.create(clip: URL(fileURLWithPath: clip), name: name, language: language,
+                                                                     removeNoise: removeNoise, key: key)
+                        try SarvamCloneStore.save(voiceID: made.voiceID, name: name)
+                        voiceID = made.voiceID
+                        result["voiceCreated"] = true
+                        result["createSeconds"] = Date().timeIntervalSince(started)
+                    }
+                    var files: [[String: Any]] = []
+                    for (index, line) in lines.enumerated() {
+                        let started = Date()
+                        let audio = try await SarvamVoiceClone.speak(line, voiceID: voiceID, key: key)
+                        let out = URL(fileURLWithPath: outDir).appendingPathComponent("sc-\(index + 1).wav")
+                        try audio.write(to: out)
+                        files.append(["file": out.path, "bytes": audio.count, "seconds": Date().timeIntervalSince(started), "characters": line.count])
+                    }
+                    result["lines"] = files
+                    reply(commandIdentifier: commandIdentifier, isSuccess: true, result: result, errorMessage: nil)
+                } catch {
+                    reply(commandIdentifier: commandIdentifier, isSuccess: false, result: result, errorMessage: "\(error)")
+                }
+            }
+        case "personaList":
+            // The Space bot's personas (files in VelloXSpace/personas) and which one is on.
+            let personas = SpacePersonaStore.all().map { persona -> [String: Any] in
+                ["id": persona.id, "name": persona.name, "triggers": persona.triggers,
+                 "voice": persona.voice.map { $0.cloneID != nil ? "cloned voice" : ($0.speaker ?? $0.engine) } ?? "the Space's own"]
+            }
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["active": SpacePersonaStore.activeID, "personas": personas], errorMessage: nil)
+        case "personaSet":
+            // {id}: switches the persona, in a Space on now from its next turn and line.
+            guard let id = commandObject["id"] as? String, SpacePersonaStore.all().contains(where: { $0.id == id }) else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "No such persona.")
+                return
+            }
+            if let session = TheoCallController.session, session.isOwnAccount {
+                session.switchPersona(to: id, why: "the dashboard")
+            } else {
+                SpacePersonaStore.setActive(id)
+            }
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["active": SpacePersonaStore.activeID], errorMessage: nil)
         case "ownAccountProbe":
             // {browser, seconds=5, method: processTap|screenCapture}: hears that browser for a few seconds with no call, and
             // says what it matched and how loud it was. For telling which way hears Chromium's helper process.
