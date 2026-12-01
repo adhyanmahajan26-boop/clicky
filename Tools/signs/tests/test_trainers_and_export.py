@@ -98,6 +98,32 @@ def test_datasets_survive_pickling_for_spawned_workers(word_run):
         torch.testing.assert_close(original_part, unpickled_part)
 
 
+
+def test_framed_samples_are_measured_in_the_new_picture(word_run):
+    # Framing cuts a new 4:3 or 3:4 picture out of a clip; its features must be made with that shape, not the clip's.
+    import numpy as np
+    from signs.augment import augment_clip_and_picture
+    from signs.features import compute_features, trim_frames_without_hands
+    assert train_words.parse_arguments(["--data", "x", "--output", "y", "--camera-changes", "framing,hold,gaps"]).camera_changes == "framing,hold,gaps"
+    checkpoint = load_checkpoint(word_run / "checkpoint-best.pt")
+    sources = load_sources(checkpoint["data_folders"])
+    sample_references, _ = assign_splits(sources, 0, saved_signer_splits=checkpoint["signer_splits"])
+    settings = AugmentSettings().with_camera_changes(["framing"], 1.0)
+    dataset = WordClipDataset(sources, sample_references, checkpoint["labels"], settings, seed=3)
+    framed_count = 0
+    for sample_number in range(10):
+        reference = dataset.sample_references[sample_number]
+        source = sources[reference.source_number]
+        record = source.clip_records[reference.clip_number]
+        aspect = record.width / record.height if record.width > 0 and record.height > 0 else 1.0
+        landmarks, framed_aspect = augment_clip_and_picture(
+            trim_frames_without_hands(source.clip(reference.clip_number)),
+            np.random.default_rng([3, 0, sample_number]), settings, aspect)
+        width, height = (framed_aspect, 1.0) if framed_aspect is not None else (record.width, record.height)
+        framed_count += framed_aspect is not None
+        np.testing.assert_array_equal(dataset.make_features(sample_number), compute_features(landmarks, width, height))
+    assert framed_count > 0
+
 @pytest.mark.slow
 def test_core_ml_conversion(word_run, tmp_path):
     pytest.importorskip("coremltools")

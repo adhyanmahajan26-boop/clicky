@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .augment import AugmentSettings, augment_clip
+from .augment import AugmentSettings, augment_clip_and_picture
 from .features import compute_features, fit_to_frame_count, thin_evenly_frame_indices, trim_frames_without_hands
 from .landmarks import PackedDataset, load_packed
 from .splits import SPLIT_NAMES, TEST_SPLIT, TRAIN_SPLIT, VALIDATION_SPLIT, split_signers
@@ -151,11 +151,15 @@ class _ClipDatasetBase(Dataset):
         source = self.sources[reference.source_number]
         clip_record = source.clip_records[reference.clip_number]
         landmarks = trim_frames_without_hands(source.clip(reference.clip_number))
+        width, height = clip_record.width, clip_record.height
         if self.augment_settings is not None:
             generator = np.random.default_rng([self.seed, self.epoch, sample_number])
             picture_aspect = clip_record.width / clip_record.height if clip_record.width > 0 and clip_record.height > 0 else 1.0
-            landmarks = augment_clip(landmarks, generator, self.augment_settings, picture_aspect)
-        return compute_features(landmarks, clip_record.width, clip_record.height)
+            landmarks, framed_aspect = augment_clip_and_picture(landmarks, generator, self.augment_settings, picture_aspect)
+            if framed_aspect is not None:
+                # Framing cut a new picture out of the clip: features measure distances in its shape.
+                width, height = framed_aspect, 1.0
+        return compute_features(landmarks, width, height)
 
 
 class WordClipDataset(_ClipDatasetBase):
