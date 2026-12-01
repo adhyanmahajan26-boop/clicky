@@ -121,6 +121,11 @@ public struct SignStretchOutcome: Equatable, Sendable {
     /// stood.
     public let sentenceTokens: [SignToken]
     public let sentenceWords: [SignWordGuess]
+    /// What taught signs keep about this stretch (its description and motion), when they were asked for: stored as an
+    /// example while teaching, or after a correction. Nil otherwise.
+    public let taughtSignQuery: SignTaughtSignQuery?
+    /// True when a taught sign decided `token` (a clear taught sign, or a close call offered as an unsure reading).
+    public let taughtSignWon: Bool
 
     public init(
         readerIdentifier: UUID,
@@ -133,7 +138,9 @@ public struct SignStretchOutcome: Equatable, Sendable {
         framesRead: Int,
         couldNotRead: String?,
         sentenceTokens: [SignToken] = [],
-        sentenceWords: [SignWordGuess] = []
+        sentenceWords: [SignWordGuess] = [],
+        taughtSignQuery: SignTaughtSignQuery? = nil,
+        taughtSignWon: Bool = false
     ) {
         self.readerIdentifier = readerIdentifier
         self.sequenceNumber = sequenceNumber
@@ -146,6 +153,8 @@ public struct SignStretchOutcome: Equatable, Sendable {
         self.couldNotRead = couldNotRead
         self.sentenceTokens = sentenceTokens
         self.sentenceWords = sentenceWords
+        self.taughtSignQuery = taughtSignQuery
+        self.taughtSignWon = taughtSignWon
     }
 
     /// True when the sentence model's words went on the line.
@@ -403,9 +412,15 @@ public struct SignLiveReader {
     /// hand to the last (judged on the landmarks as seen), its features are made over all those frames, then it is
     /// thinned or padded to each model's frame count and scored. Finger-spelling is only scored when the stretch
     /// looks like it (it can't win otherwise, so the slower model isn't run for nothing).
-    public static func read(_ job: SignStretchJob, scoring: SignStretchScoring?, settings: SignReadingSettings) -> SignStretchOutcome {
+    ///
+    /// With `taughtSigns`, the stretch is also matched against the signs the person taught (SignTaughtSigns.swift):
+    /// a clear taught sign wins. With `keepsTaughtSignQuery` (teaching), its description and motion come back in the
+    /// outcome either way.
+    public static func read(_ job: SignStretchJob, scoring: SignStretchScoring?, settings: SignReadingSettings,
+                            taughtSigns: SignTaughtSignMatcher? = nil, keepsTaughtSignQuery: Bool = false) -> SignStretchOutcome {
         func outcome(token: SignToken?, wordGuesses: [SignWordGuess] = [], spelling: SignSpelledGuess? = nil, framesRead: Int, couldNotRead: String? = nil,
-                     sentenceTokens: [SignToken] = [], sentenceWords: [SignWordGuess] = []) -> SignStretchOutcome {
+                     sentenceTokens: [SignToken] = [], sentenceWords: [SignWordGuess] = [],
+                     taughtSignQuery: SignTaughtSignQuery? = nil, taughtSignWon: Bool = false) -> SignStretchOutcome {
             SignStretchOutcome(
                 readerIdentifier: job.readerIdentifier,
                 sequenceNumber: job.sequenceNumber,
@@ -417,7 +432,9 @@ public struct SignLiveReader {
                 framesRead: framesRead,
                 couldNotRead: couldNotRead,
                 sentenceTokens: sentenceTokens,
-                sentenceWords: sentenceWords
+                sentenceWords: sentenceWords,
+                taughtSignQuery: taughtSignQuery,
+                taughtSignWon: taughtSignWon
             )
         }
 
@@ -465,7 +482,19 @@ public struct SignLiveReader {
                            couldNotRead: "a sign model failed: \(error)")
         }
 
-        let token = SignStretchReading.token(wordGuesses: wordGuesses, spelling: spelling, facts: facts, settings: effectiveSettings)
+        var token = SignStretchReading.token(wordGuesses: wordGuesses, spelling: spelling, facts: facts, settings: effectiveSettings)
+
+        // Taught signs (SignTaughtSignReading.swift): a clear one wins over everything below.
+        let wantsTaughtSigns = keepsTaughtSignQuery || !(taughtSigns?.isEmpty ?? true)
+        let taughtSignQuery = wantsTaughtSigns ? taughtSignQuery(featureClip: featureClip, scoring: scoring) : nil
+        var taughtSignWon = false
+        if let taughtSigns, let taughtSignQuery, !taughtSigns.isEmpty {
+            (token, taughtSignWon) = taughtSigns.reading(dictionaryToken: token, query: taughtSignQuery)
+        }
+        if taughtSignWon {
+            return outcome(token: token, wordGuesses: wordGuesses, spelling: spelling, framesRead: keptFrames.count,
+                           taughtSignQuery: taughtSignQuery, taughtSignWon: true)
+        }
 
         // A stretch that isn't finger-spelling is also read by the sentence model, when there is one: two or more
         // signs found, and its words go on the line instead; one or none, and the word model's answer stands.
@@ -492,7 +521,7 @@ public struct SignLiveReader {
             }
         }
         return outcome(token: token, wordGuesses: wordGuesses, spelling: spelling, framesRead: keptFrames.count,
-                       sentenceTokens: sentenceTokens, sentenceWords: sentenceWords)
+                       sentenceTokens: sentenceTokens, sentenceWords: sentenceWords, taughtSignQuery: taughtSignQuery)
     }
 
     private static func readMovingLetters(featureClip: SignFeatureClip, frameCount: Int, scoring: SignStretchScoring) throws -> SignSpelledGuess {
