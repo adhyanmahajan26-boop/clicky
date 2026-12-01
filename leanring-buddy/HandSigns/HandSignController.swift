@@ -6,7 +6,7 @@
 //  (HandSignCamera), ClickyCore's HandSignClassifier reads each frame's shape, HandSignHoldTracker
 //  makes a held sign count once, and this does what it means (HandSignActions):
 //
-//  - Control Pointer Assistant: open palm starts a hands-free session (it listens, you talk, it answers),
+//  - Hand shortcuts (`.control`): open palm starts a hands-free session (it listens, you talk, it answers),
 //    fist is Escape, thumbs up / down answer the step waiting for a yes, one finger up asks what's on
 //    screen, and the other signs say their phrase.
 //  - Speak for me: every sign is said out loud as its phrase (the owner's own words, Settings) and
