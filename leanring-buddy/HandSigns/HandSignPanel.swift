@@ -8,8 +8,10 @@
 //  person being talked to can read it too. In Spell to text it shows the letters spelled so far, with
 //  Space, Delete, Clear and Send buttons. In Sign to text it shows the line as it builds (each word, a
 //  finger-spelled word spelled out, a soft "?" for a sign it wasn't sure of), whether a sign is being made,
-//  the countdown before the line sends by itself, Undo, Clear and Send, and the ASL / ISL choice. Bottom
-//  right of the main screen; drag it anywhere. It never takes focus. The close button turns hand signs off.
+//  the countdown before the line sends by itself, Undo, Clear and Send, and the ASL / ISL choice. Until they're
+//  closed, first-run tips sit at the top: how to sit and sign, and a way to teach Vello your own commands. The mode
+//  buttons show in every mode, so nobody is stuck in one. Bottom right of the main screen; drag it anywhere. It
+//  never takes focus. The close button turns hand signs off.
 //
 
 import AppKit
@@ -23,6 +25,7 @@ final class HandSignPanelController {
     private var panel: NSPanel?
     private var pictureSwitchObserver: AnyCancellable?
     private var modeObserver: AnyCancellable?
+    private var firstRunTipsObserver: AnyCancellable?
     static let width: CGFloat = 272
     static let heightWithPicture: CGFloat = 352
     static let heightWithoutPicture: CGFloat = 176
@@ -30,6 +33,8 @@ final class HandSignPanelController {
     static let extraHeightForSpelling: CGFloat = 76
     /// Sign to text adds the language choice, the signed line and its buttons.
     static let extraHeightForSigns: CGFloat = 112
+    /// The first-run tips: three short lines, the teach button, and the gap above the next row.
+    static let extraHeightForFirstRunTips: CGFloat = 132
     private static let screenEdgeGap: CGFloat = 20
 
     init(controller: HandSignController) {
@@ -52,11 +57,15 @@ final class HandSignPanelController {
         modeObserver = controller.$mode.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.fitHeight(animated: true)
         }
+        firstRunTipsObserver = controller.$showsFirstRunTips.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.fitHeight(animated: true)
+        }
     }
 
     func hide() {
         pictureSwitchObserver = nil
         modeObserver = nil
+        firstRunTipsObserver = nil
         panel?.orderOut(nil)
     }
 
@@ -70,7 +79,8 @@ final class HandSignPanelController {
         case .signs: extraHeight = Self.extraHeightForSigns
         case .control, .speakForMe: extraHeight = 0
         }
-        let height = pictureHeight + extraHeight
+        let tipsHeight = controller.showsFirstRunTips ? Self.extraHeightForFirstRunTips : 0
+        let height = pictureHeight + extraHeight + tipsHeight
         var frame = panel.frame
         frame.origin.y += frame.height - height
         frame.size = NSSize(width: Self.width, height: height)
@@ -103,6 +113,9 @@ struct HandSignPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+            if controller.showsFirstRunTips {
+                firstRunTips
+            }
             if controller.showsCameraPicture {
                 cameraPicture
             } else {
@@ -159,6 +172,53 @@ struct HandSignPanelView: View {
             .help("Turn hand signs off")
         }
     }
+
+    /// Shown until closed (per profile): how to sit and sign so the camera reads it, and where to teach Vello your own
+    /// commands.
+    private var firstRunTips: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Self.firstRunTipLines, id: \.self) { tipLine in
+                        Text(tipLine)
+                            .font(TheoType.caption)
+                            .foregroundColor(.white.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button {
+                    controller.dismissFirstRunTips()
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.7))
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).pointerCursor()
+                .help("Hide these tips")
+                .accessibilityLabel("Hide these tips")
+            }
+            Button {
+                controller.openCommandTeaching()
+            } label: {
+                Text("Teach Vello your commands")
+                    .font(TheoType.label).foregroundColor(.black)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain).pointerCursor()
+            .help("Opens Settings › Accessibility")
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.08)))
+    }
+
+    static let firstRunTipLines = [
+        "Sit back so your head and shoulders show.",
+        "Sign one sign at a time.",
+        "Rest your hands between signs."
+    ]
 
     private var cameraPicture: some View {
         ZStack(alignment: .bottomLeading) {

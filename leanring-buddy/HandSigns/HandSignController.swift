@@ -45,6 +45,8 @@ final class HandSignController: ObservableObject {
         static let signsLanguage = "v5.handSigns.signs.language"
         static let signsDestination = "v5.handSigns.signs.destination"
         static let signsAutoSendSeconds = "v5.handSigns.signs.autoSendSeconds"
+        /// Set once the person closes the panel's first-run tips (how to sit and sign), so they don't come back.
+        static let firstRunTipsDismissed = "v5.handSigns.firstRunTipsDismissed"
     }
 
     /// Sign to text sends the line by itself once the hands have rested this long, unless the owner chose otherwise.
@@ -212,6 +214,9 @@ final class HandSignController: ObservableObject {
     @Published private(set) var signModelsLoad: SignModelLoadResult?
     @Published private(set) var isLoadingSignModels = false
 
+    /// The panel's first-run tips (sit so your shoulders show, one sign at a time, rest between signs), until closed.
+    @Published private(set) var showsFirstRunTips = !UserDefaults.standard.bool(forKey: Keys.firstRunTipsDismissed)
+
     let camera = HandSignCamera()
     private weak var companionManager: CompanionManager?
     private var holdTracker = HandSignHoldTracker()
@@ -310,6 +315,18 @@ final class HandSignController: ObservableObject {
         isFollowingUnchosenSignsDestination = true
         signsDestination = defaultDestination
         isFollowingUnchosenSignsDestination = false
+    }
+
+    /// The first-run tips' close button: they stay closed in this profile.
+    func dismissFirstRunTips() {
+        UserDefaults.standard.set(true, forKey: Keys.firstRunTipsDismissed)
+        showsFirstRunTips = false
+    }
+
+    /// "Teach Vello your commands" on the first-run tips. For now it opens Settings › Accessibility, where signs are
+    /// taught and each sign's words are set; a teaching flow of its own will replace this.
+    func openCommandTeaching() {
+        TheoSettingsWindowController.show(section: .accessibility)
     }
 
     static let pointerAssistantIsOffProblem = "Pointer Assistant is off. Turn it on in Settings › Products (Spell to text and Sign to text work without it)."
@@ -983,6 +1000,7 @@ final class HandSignController: ObservableObject {
             "lastLine": lastLine,
             "problem": problem.map { $0 as Any } ?? NSNull(),
             "showsCameraPicture": showsCameraPicture,
+            "firstRunTipsShown": showsFirstRunTips,
             "signs": signsStatusSnapshot(),
             "spell": [
                 "islLetterModel": islLetterModelSummary.map { $0 as Any } ?? NSNull(),
