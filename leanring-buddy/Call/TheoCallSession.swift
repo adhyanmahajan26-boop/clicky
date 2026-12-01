@@ -306,9 +306,6 @@ final class TheoCallSession: ObservableObject {
     /// The Space's prompt and its Claude brain, kept so the brain can be switched to the local model and back mid-Space
     /// (`switchSpaceBrain`).
     private var spacePrompt = ""
-    /// The Space's prompt without the owner's personality, and how Claude's side is made, for `matchBrainToPersona`.
-    private var spaceBasePrompt = ""
-    private var makeSpaceClaude: ((String) -> ConversationBrain)?
     /// The personality as put in Claude's system prompt when the Space started; a changed one goes with the next turn.
     private var ideologyInSystemPrompt: String?
     /// The standing note and personality as last sent to this brain with a turn, and how many turns since. Sent again when
@@ -566,12 +563,11 @@ final class TheoCallSession: ObservableObject {
         // On its own account the owner's personality goes in Claude's fixed system prompt once (1 Dec), where it holds for
         // every turn and is cached, instead of riding along with each turn's message and piling up in the history (about
         // 10 KB a turn with the note, the main reason replies got slower from 28 Nov).
-        // A persona without it (Alt dimension) starts without it; a switch remakes Claude's side to match (`matchBrainToPersona`).
+        // A persona without it (Alt dimension) starts without it; on a switch the conversation goes on (`personalityAsideLine`).
         let ideologyAtStart = isOwnAccount && SpacePersonaStore.active.usesIdeology ? SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) : nil
         ideologyInSystemPrompt = ideologyAtStart
         let basePrompt = ownAccount.map { CallPrompt.ownAccount(bot: bot, handle: $0.handle, usesSarvamVoice: voice is SarvamCallVoice, language: language,
                                                                 canSearchTheWeb: searchesTheWeb) }
-        spaceBasePrompt = basePrompt ?? ""
         let prompt = basePrompt.map { $0 + (ideologyAtStart.map { "\n\n" + $0 } ?? "") }
             ?? CallPrompt.system(store: store, bot: bot, isVellosOwnBot: isVellosOwnBot, usesSarvamVoice: voice is SarvamCallVoice, language: language,
                                  carriedOverCharacters: CallPrompt.carriedOverCharacters(brainSetting: brainSetting))
@@ -580,9 +576,9 @@ final class TheoCallSession: ObservableObject {
                                                   tools: searchesTheWeb ? ["WebSearch"] : [])
         spacePrompt = prompt
         spaceClaudeBrain = claudeBrain
-        makeSpaceClaude = { systemPrompt in
-            ConversationBrains.make(model: brainSetting, systemPrompt: systemPrompt, promptFileName: CallPrompt.otherBotFileName, effort: "low",
-                                    tools: searchesTheWeb ? ["WebSearch"] : [])
+        if isOwnAccount {
+            loadCarryOver()
+            carryOverPending = true
         }
         let brain = isOwnAccount ? makeSpaceBrain() : claudeBrain
         brain.onEnded = { [weak self] message in self?.problem = message }
@@ -711,20 +707,50 @@ final class TheoCallSession: ObservableObject {
         SpacePersonaStore.setActive(id)
         callLog("📞 Space: persona \(SpacePersonaStore.active.name) (\(why))")
         applyPersonaVoice()
-        matchBrainToPersona()
+        // The same conversation goes on (1 Dec): making Claude's side again on a switch lost everything said so far, and in
+        // a Space with a switch every few minutes the bot lost the thread. A persona without the personality is told to
+        // set the system prompt's aside (`personalityAsideLine`).
     }
 
-    /// The personality lives in Claude's system prompt (1 Dec): a persona that leaves it out, or the default coming back,
-    /// gets Claude's side made again with the prompt to match. The talk so far isn't carried over.
-    private func matchBrainToPersona() {
-        guard isOwnAccount, let makeSpaceClaude, !spaceBasePrompt.isEmpty,
-              currentPersona.usesIdeology != (ideologyInSystemPrompt != nil) else { return }
-        let ideology = currentPersona.usesIdeology ? SpaceIdeology.note(XAccountSettings.ideology(), owner: BotPrompts.ownerName) : nil
-        ideologyInSystemPrompt = ideology
-        spacePrompt = spaceBasePrompt + (ideology.map { "\n\n" + $0 } ?? "")
-        spaceClaudeBrain = makeSpaceClaude(spacePrompt)
-        callLog("📞 Space: Claude made again for \(currentPersona.name), personality \(ideology == nil ? "left out" : "in")")
-        switchSpaceBrain()
+    /// A persona that leaves out the owner's personality, while the system prompt has it from the start of the call.
+    private var personalityAsideLine: String? {
+        guard ideologyInSystemPrompt != nil, !currentPersona.usesIdeology else { return nil }
+        return "(While this persona is on, set aside the Personality instructions in your system prompt: this persona's own "
+            + "lines decide your opinions and style.)"
+    }
+
+    // MARK: The Space so far, for a new brain (ClickyCore `SpaceCarryOver`)
+
+    private var carryOver = SpaceCarryOver()
+    /// A new brain is waiting for the Space so far, with its first turn.
+    private var carryOverPending = false
+    private static var carryOverFile: URL {
+        XAccountSettings.ideologyFile.deletingLastPathComponent().appendingPathComponent("space-carryover.json")
+    }
+
+    private func loadCarryOver() {
+        guard let data = try? Data(contentsOf: Self.carryOverFile),
+              let saved = try? JSONDecoder().decode(SpaceCarryOver.self, from: data),
+              saved.isFresh(at: Date().timeIntervalSince1970) else { return }
+        carryOver = saved
+    }
+
+    private func noteForCarryOver(speaker: String?, text: String, isTheBot: Bool) {
+        carryOver.add(speaker: speaker, text: text, isTheBot: isTheBot, at: Date().timeIntervalSince1970)
+        guard let data = try? JSONEncoder().encode(carryOver) else { return }
+        try? data.write(to: Self.carryOverFile, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.carryOverFile.path)
+    }
+
+    /// Names as a persona that hides them shows them: "Speaker 1", "Speaker 2" in the order first heard, for the call.
+    private var nameLabels: [String: String] = [:]
+    private func neutralLabel(for name: String?) -> String {
+        guard let name, !name.isEmpty, name != "Someone" else { return "Someone" }
+        let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        if let label = nameLabels[key] { return label }
+        let label = "Speaker \(nameLabels.count + 1)"
+        nameLabels[key] = label
+        return label
     }
 
     private func use(voice newVoice: CallVoice) {
@@ -1367,6 +1393,7 @@ final class TheoCallSession: ObservableObject {
         next.onEnded = { [weak self] message in self?.problem = message }
         try? next.start()
         brain = next
+        carryOverPending = true
         callLog("📞 Space: brain switched to \(XAccountSettings.brain)")
     }
 
@@ -1641,9 +1668,20 @@ final class TheoCallSession: ObservableObject {
                 silencedBacklog = []
                 callLog("📞 Space: talking again")
             }
+            let hidesNames = currentPersona.hidesNames == true
             var message = CallOwnAccount.message(lines: heard, handle: ownAccount?.handle ?? "", botName: botName, isAddressed: isAddressed,
                                                  passesInARow: groupPassesInARow, onStage: speakerWatcher?.onStage ?? [],
-                                                 bossNames: ownAccount?.bossNames ?? [], owner: BotPrompts.ownerName)
+                                                 bossNames: ownAccount?.bossNames ?? [], owner: BotPrompts.ownerName,
+                                                 nameLabel: hidesNames ? { [weak self] name in self?.neutralLabel(for: name) ?? "Someone" } : nil)
+            // A brain made since the last turn (a call or app restart, a switch of brain) gets the Space so far, once.
+            if carryOverPending {
+                carryOverPending = false
+                if let note = carryOver.note(at: Date().timeIntervalSince1970, label: hidesNames ? { [weak self] name in self?.neutralLabel(for: name) ?? "Someone" } : nil) {
+                    message = note + "\n" + message
+                    callLog("📞 Space: gave the new brain the Space so far (\(carryOver.lines.count) lines)")
+                }
+            }
+            for line in heard { noteForCarryOver(speaker: line.speaker, text: line.text, isTheBot: false) }
             // Morse code read out ("dash dot dash dot"): decoded here, so the brain doesn't guess (ClickyCore `SpokenMorse`).
             for line in heard { if let morse = SpokenMorse.note(line.text) { message += "\n" + morse } }
             // A persona's phrase ("go to alternate dimension", "come back") switches how it talks and sounds. It's matched
@@ -1697,6 +1735,7 @@ final class TheoCallSession: ObservableObject {
             }
             let selfGenderRule = spaceSelfGender.instruction
             if !selfGenderRule.isEmpty { message += "\n(" + selfGenderRule + ")" }
+            if !usesLocal, let personalityAsideLine { message += "\n" + personalityAsideLine }
             if lastReplyWasNotHeard {
                 // Told plainly that a reply wasn't heard, the bot started asking the Space whether it could hear it: it's only
                 // told not to count it as said.
@@ -2163,6 +2202,9 @@ final class TheoCallSession: ObservableObject {
             for piece in chunker.feed(restSpeech) { speak(piece) }
             if let piece = chunker.finish() { speak(piece) }
             if isOwnAccount, let rest = sentenceGatherer.finish() { sayInTheSpace(rest) }
+            if isOwnAccount, let said = lines.last(where: { $0.who == .theo })?.text, !said.isEmpty {
+                noteForCarryOver(speaker: nil, text: said, isTheBot: true)
+            }
             // A reply still waiting for quiet ends its turn when it starts (or is dropped).
             if isOwnAccount, !heldSentences.isEmpty || !carriedSentences.isEmpty { endOfTurnWaits = true } else { voice?.endOfTurn() }
             if isOwnAccount {

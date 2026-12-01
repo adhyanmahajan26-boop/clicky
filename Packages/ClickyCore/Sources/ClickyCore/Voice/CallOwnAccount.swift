@@ -120,10 +120,11 @@ public enum CallOwnAccount {
     /// `bossNames`: the names (display name or handle) of the person who runs the bot when they're in the Space too
     /// (`SpaceBoss`); their lines are marked "[boss]" for the brain alone. `owner`: who made and runs the bot.
     public static func message(lines: [CallGroupMode.HeardLine], handle: String, botName: String, isAddressed: Bool, passesInARow: Int = 0,
-                               onStage: [String] = [], bossNames: [String] = [], owner: String = "") -> String {
+                               onStage: [String] = [], bossNames: [String] = [], owner: String = "",
+                               nameLabel: ((String) -> String)? = nil) -> String {
         let account = handle.isEmpty ? "your own account" : handle
         var message = "(The X Space you're in as \(account), since you last spoke. Each line starts with the name shown on the Space's screen for whoever was talking, when the Mac could read it with confidence; \"Someone\" is a speaker whose name it couldn't. Words can be misheard."
-        if !onStage.isEmpty {
+        if !onStage.isEmpty, nameLabel == nil {
             message += " On stage so far: " + onStage.map { SpeakableText.spokenName($0, knownFullNames: bossNames + onStage) }.joined(separator: ", ") + "."
         }
         message += ")\n"
@@ -134,6 +135,8 @@ public enum CallOwnAccount {
             let isBoss = SpaceBoss.isBoss(line.speaker, bossNames: bossNames)
             // Names as they're said ("token-t…" → "Token Tirri"), so the bot says them right.
             if let speaker = line.speaker { line.speaker = SpeakableText.spokenName(speaker, knownFullNames: bossNames + onStage) }
+            // A persona that hides names (`SpacePersona.hidesNames`): a neutral label in place of the name read off the screen.
+            if let nameLabel, let speaker = line.speaker { line.speaker = isBoss ? "The host" : nameLabel(speaker) }
             // A name of one or two letters is a part read off the screen, not someone's name: "Someone", so the bot never
             // calls a person by it (it called people "Ra", 28 Nov).
             if let speaker = line.speaker, speaker.filter(\.isLetter).count < 3 { line.speaker = nil }
@@ -144,7 +147,11 @@ public enum CallOwnAccount {
         message += CallGroupMode.misheardNames(for: botName).joined(separator: ", ")
         message += "), when someone asks the room a question, or when you have a quick reaction, joke or thought that fits. "
         message += "Write only \(CallGroupMode.passMarker) and nothing else when the talk is between other people and anything you'd say would interrupt: never say you're staying quiet or listening. "
-        message += "Keep it to one or two short sentences, answer the person who spoke to you, using a name only when it's clearly someone's real name (never a short label, initials or a nickname you made up; no name at all is fine), written the way it's said in your reply's script, and use the language they're using."
+        if nameLabel != nil {
+            message += "Keep it to one or two short sentences, answer the person who spoke to you without any name (bhai, dost or aap), and use the language they're using."
+        } else {
+            message += "Keep it to one or two short sentences, answer the person who spoke to you, using a name only when it's clearly someone's real name (never a short label, initials or a nickname you made up; no name at all is fine), written the way it's said in your reply's script, and use the language they're using."
+        }
         if !bossNames.isEmpty {
             message += " " + SpaceBoss.howTo(owner: owner)
         }

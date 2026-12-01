@@ -63,6 +63,9 @@ public struct SpacePersona: Codable, Equatable, Sendable {
     /// The repeat filter while it's on: "lenient" for a style built on pet phrases (only whole sentences said again are
     /// left out), "off", or the usual ("repeat_check").
     public var repeatCheck: String?
+    /// Nobody's name reaches the brain while it's on ("hide_names"): speakers are "Speaker 1", "Speaker 2" and the boss
+    /// "The host", with no list of who's on stage, so it can't say a name it was never given.
+    public var hidesNames: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, name, style, triggers, voice, greeting
@@ -73,6 +76,7 @@ public struct SpacePersona: Codable, Equatable, Sendable {
         case triggerWords = "trigger_words"
         case switchBy = "switch_by"
         case repeatCheck = "repeat_check"
+        case hidesNames = "hide_names"
     }
 
     public init(id: String, name: String, style: String = "", triggers: [String] = [], voice: Voice? = nil, greeting: String? = nil,
@@ -103,6 +107,7 @@ public struct SpacePersona: Codable, Equatable, Sendable {
         triggerWords = try c.decodeIfPresent([[String]].self, forKey: .triggerWords)
         switchBy = try c.decodeIfPresent(String.self, forKey: .switchBy)
         repeatCheck = try c.decodeIfPresent(String.self, forKey: .repeatCheck)
+        hidesNames = try c.decodeIfPresent(Bool.self, forKey: .hidesNames)
     }
 
     public var repeatsAreLenient: Bool { repeatCheck?.lowercased() == "lenient" }
