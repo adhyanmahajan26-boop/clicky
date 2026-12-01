@@ -148,6 +148,13 @@ enum XAccountSettings {
     /// Banter mode (gaali + roasts), on unless switched off: the general filter (crude insults, sexual content) is off. The
     /// narrow guard (ClickyCore `SpaceSafetyFilter.Reason.isAlwaysBlocked`) is on either way.
     static let banterKey = "v5.xAccount.banter"
+    /// Listen mode in a Space (ClickyCore `SpaceListenMode`): set from the dashboard or by the boss in the Space, read each
+    /// turn, off unless switched on.
+    static let listenModeKey = "v5.xAccount.listenMode"
+    static var listenMode: Bool {
+        get { UserDefaults.standard.object(forKey: listenModeKey) as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: listenModeKey) }
+    }
     static var banter: Bool { UserDefaults.standard.object(forKey: banterKey) as? Bool ?? true }
     /// The repeat check (ClickyCore `SpaceRecentSentences`): on unless switched off.
     static var repeatCheck: Bool { UserDefaults.standard.object(forKey: repeatCheckKey) as? Bool ?? true }

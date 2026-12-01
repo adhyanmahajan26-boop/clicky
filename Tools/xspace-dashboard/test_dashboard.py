@@ -21,6 +21,8 @@ import server  # noqa: E402
 class CoreTests(unittest.TestCase):
     def test_settings_are_checked(self):
         self.assertTrue(core.parse_setting("banter", "on"))
+        self.assertTrue(core.parse_setting("listenMode", "on"))
+        self.assertFalse(core.parse_setting("listenMode", False))
         self.assertFalse(core.parse_setting("repeatCheck", False))
         self.assertEqual(core.parse_setting("replyLength", "medium"), "medium")
         self.assertEqual(core.parse_setting("gapSeconds", "0.55"), 0.55)

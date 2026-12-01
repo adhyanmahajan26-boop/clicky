@@ -74,9 +74,11 @@ SETTINGS = {
     "gapSeconds": ("float", (0.3, 2.0)),
     "yieldSeconds": ("float", (0.8, 5.0)),
     "voicePace": ("float", (0.8, 1.5)),
+    "listenMode": ("bool", None),
 }
 DEFAULTS = {"webSearch": True, "banter": True, "repeatCheck": True, "replyLength": "short", "gapSeconds": 0.7,
-            "yieldSeconds": 2.0, "voicePace": 1.1}
+            "yieldSeconds": 2.0, "voicePace": 1.1,
+            "listenMode": False}
 # Which controls the running build already reads; the rest take effect after the next app restart.
 LIVE_NOW = set(SETTINGS)
 

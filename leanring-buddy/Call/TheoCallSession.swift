@@ -364,6 +364,9 @@ final class TheoCallSession: ObservableObject {
     private var silencedAt: Date?
     /// Lines heard while silenced, given to the brain with the next turn it answers.
     private var silencedBacklog: [CallGroupMode.HeardLine] = []
+    /// Listen mode in a Space (ClickyCore `SpaceListenMode`): what was heard and kept, and whether it was on last turn.
+    private var listenBacklog: [CallGroupMode.HeardLine] = []
+    private var wasListeningInTheSpace = false
     /// The last turn's reply wasn't heard in the Space: the brain is told with the next turn, so it doesn't count it as said.
     private var lastReplyWasNotHeard = false
     /// The turn being answered had a line from the boss, who may switch the stance ([STANCE: …]).
@@ -1671,6 +1674,30 @@ final class TheoCallSession: ObservableObject {
                 silencedBacklog = []
                 callLog("📞 Space: talking again")
             }
+            // Listen mode: the boss switches it by voice, the dashboard by its setting. While it's on only a turn that
+            // calls the bot by name is answered; the rest is kept and goes with the next answer (the catch-up).
+            let listenFromTheBoss = heard.contains { SpaceBoss.isBoss($0.speaker, bossNames: ownAccount?.bossNames ?? []) }
+            if let on = SpaceListenMode.switchAsked(words, fromTheBoss: listenFromTheBoss) {
+                setSpaceListenMode(on, why: "the boss")
+                let speaksHindi = language == .hindi || language.meansHinglish
+                sayWithoutThinking(SpaceListenMode.acknowledgement(on: on, speaksHindi: speaksHindi))
+                return
+            }
+            let listening = XAccountSettings.listenMode
+            if listening != wasListeningInTheSpace {
+                callLog("📞 Space: listen mode \(listening ? "on" : "off")\(listening ? "" : ", catching up on \(listenBacklog.count) lines")")
+                wasListeningInTheSpace = listening
+            }
+            if SpaceListenMode.turn(isOn: listening, isAddressed: isAddressed) == .keep {
+                listenBacklog = SpaceListenMode.keeping(listenBacklog, adding: heard)
+                for line in heard { noteForCarryOver(speaker: line.speaker, text: line.text, isTheBot: false) }
+                callLog("📞 Space: listening only, kept it (\(listenBacklog.count) lines)")
+                return
+            }
+            if !listenBacklog.isEmpty {
+                heard = listenBacklog + heard
+                listenBacklog = []
+            }
             let hidesNames = currentPersona.hidesNames == true
             var message = CallOwnAccount.message(lines: heard, handle: ownAccount?.handle ?? "", botName: botName, isAddressed: isAddressed,
                                                  passesInARow: groupPassesInARow, onStage: speakerWatcher?.onStage ?? [],
@@ -1813,6 +1840,14 @@ final class TheoCallSession: ObservableObject {
     private var assistantNames: [String] {
         // Another bot also answers to a word of its name on its own ("Observer"), as people call it.
         CallListenMode.names(forBotNamed: bot?.name ?? store.primary?.name)
+    }
+
+    /// Listen mode in a Space, from the boss's words or the dashboard (`ownAccountListen`): kept in the setting, so the
+    /// dashboard shows it and a restart keeps it.
+    func setSpaceListenMode(_ on: Bool, why: String) {
+        guard isOwnAccount else { return }
+        XAccountSettings.listenMode = on
+        callLog("📞 Space: listen mode \(on ? "on" : "off") (\(why))")
     }
 
     func setListenMode(_ on: Bool) {

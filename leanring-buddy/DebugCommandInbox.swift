@@ -513,6 +513,18 @@ final class DebugCommandInbox {
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: [
                 "path": path, "fromCache": VoiceTestCache.linesFromCache, "saved": VoiceTestCache.linesSaved,
                 "charsSentToSarvam": VoiceTestCache.charsSentToSarvam], errorMessage: nil)
+        case "ownAccountListen":
+            // {on}: Listen mode in the Space, now (it's also the dashboard's setting, read each turn).
+            guard let on = commandObject["on"] as? Bool else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Needs on.")
+                return
+            }
+            if let session = TheoCallController.session, session.isOwnAccount {
+                session.setSpaceListenMode(on, why: "the dashboard")
+            } else {
+                XAccountSettings.listenMode = on
+            }
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["listenMode": XAccountSettings.listenMode], errorMessage: nil)
         case "ownAccountVoiceDrop":
             // TEST ONLY: Sarvam's voice connection drops now, as if reset by the other end.
             guard TheoProfile.isTest, let session = TheoCallController.session, session.isOwnAccount else {
