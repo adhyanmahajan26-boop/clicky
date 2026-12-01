@@ -187,3 +187,156 @@ def test_person_changes_are_off_unless_asked_for():
     assert on.bone_length_probability == 0.5 and on.time_warp_probability == 0.5 and on.hand_turn_probability == 0
     with pytest.raises(ValueError):
         settings.with_person_changes(["height"])
+
+
+# ---- changes of the camera, not the person ----
+
+def _whole_body_signer(frame_count=30, low_hand_frames=10):
+    """A signer seen whole in a 16:9 picture (as INCLUDE films them): head, shoulders, elbows, hips, and a right hand
+    that starts low, at hip height, then signs at the chest."""
+    from signs.landmarks import empty_clip
+    from signs.make_golden import place_hand
+    clip = empty_clip(frame_count)
+    body = {42: (0.50, 0.22), 43: (0.51, 0.20), 44: (0.49, 0.20), 45: (0.52, 0.21), 46: (0.48, 0.21),
+            47: (0.55, 0.35), 48: (0.45, 0.35), 49: (0.57, 0.50), 50: (0.43, 0.50), 51: (0.56, 0.60),
+            52: (0.44, 0.60), 53: (0.53, 0.68), 54: (0.47, 0.68)}
+    for frame in range(frame_count):
+        for point, place in body.items():
+            clip[frame, point] = (*place, 0.9)
+        wrist = (0.46, 0.62) if frame < low_hand_frames else (0.48 + 0.002 * frame, 0.40)
+        place_hand(clip, frame, RIGHT_HAND_START, wrist, 0.03)
+    return clip
+
+
+def test_framing_crops_to_head_and_chest_and_measures_in_the_crop():
+    from signs.augment import frame_closer
+    from signs.landmarks import LEFT_HIP, RIGHT_HIP
+    clip = _whole_body_signer()
+    framed, aspect = frame_closer(clip, 16 / 9, 1.7, portrait=False, shoulder_line=0.7, offset=0.0)
+    assert abs(aspect - 4 / 3) < 1e-9
+    assert framed.shape == clip.shape and framed.dtype == np.float32
+    # the shoulders sit on the shoulder line, either side of the middle, 1 / 1.7 of the width apart
+    np.testing.assert_allclose(framed[:, LEFT_SHOULDER, 1], 0.7, atol=1e-5)
+    np.testing.assert_allclose((framed[:, LEFT_SHOULDER, 0] + framed[:, RIGHT_SHOULDER, 0]) / 2, 0.5, atol=1e-5)
+    np.testing.assert_allclose(framed[:, LEFT_SHOULDER, 0] - framed[:, RIGHT_SHOULDER, 0], 1 / 1.7, atol=1e-5)
+    # hips, elbows, and the hand while it is low are out of the picture: unseen, exactly zero
+    assert (framed[:, [LEFT_HIP, RIGHT_HIP, 49, 50]] == 0).all()
+    assert (framed[:10, RIGHT_HAND_START : RIGHT_HAND_START + 21] == 0).all()
+    assert (framed[10:, RIGHT_HAND_START, CONFIDENCE] > 0).all()
+    seen = framed[:, :, CONFIDENCE] > 0
+    assert (framed[seen][:, :2] >= 0).all() and (framed[seen][:, :2] <= 1).all()
+    assert_missing_points_are_zero(framed)
+    # features made with the crop's shape: no hips, shoulders flagged, the hand where it signs
+    features = compute_features(framed, 4, 3)
+    assert (features[:, 88 + 2 * 11 : 88 + 2 * 13] == 0).all()
+    assert (features[:, 116] == 1).all() and (features[:10, 114] == 0).all() and (features[10:, 114] == 1).all()
+
+
+def test_framing_portrait_offset_and_no_shoulders():
+    from signs.augment import frame_closer
+    from signs.landmarks import LEFT_HIP
+    clip = _whole_body_signer()
+    framed, aspect = frame_closer(clip, 16 / 9, 3.0, portrait=True, shoulder_line=0.3, offset=0.1)
+    assert abs(aspect - 3 / 4) < 1e-9
+    np.testing.assert_allclose((framed[:, LEFT_SHOULDER, 0] + framed[:, RIGHT_SHOULDER, 0]) / 2, 0.4, atol=1e-5)
+    assert (framed[:, LEFT_HIP, CONFIDENCE] > 0).all(), "a tall, wide phone picture can still show the hips"
+    without_shoulders = clip.copy()
+    without_shoulders[:, RIGHT_SHOULDER] = 0
+    assert frame_closer(without_shoulders, 16 / 9, 2.0, False, 0.5, 0.0) is None
+
+
+def test_framing_in_augment_often_hides_the_hips_and_sometimes_the_hands():
+    from signs.augment import augment_clip_and_picture
+    from signs.landmarks import LEFT_HIP, RIGHT_HIP
+    clip = _whole_body_signer()
+    only_framing = AugmentSettings(**{name: 0 for name in (
+        "mirror_probability", "rotation_probability", "scale_probability", "x_stretch_probability",
+        "shift_probability", "jitter_probability", "time_scale_probability", "trim_probability",
+        "hand_drop_probability", "frame_drop_probability", "joint_drop_probability")}).with_camera_changes(["framing"], 1.0)
+    hips_hidden = hands_cut = 0
+    for seed in range(200):
+        framed, aspect = augment_clip_and_picture(clip, np.random.default_rng(seed), only_framing, 16 / 9)
+        assert aspect is not None and min(abs(aspect - 4 / 3), abs(aspect - 3 / 4)) < 1e-9
+        assert_missing_points_are_zero(framed)
+        hips_hidden += (framed[:, [LEFT_HIP, RIGHT_HIP], CONFIDENCE] == 0).all()
+        # a low hand cut by the bottom edge leaves the stretch shorter (the app trims to the frames with a hand)
+        hands_cut += framed.shape[0] < clip.shape[0]
+        compute_features(framed, aspect, 1.0)
+    assert hips_hidden > 100, hips_hidden
+    assert 10 < hands_cut < 190, hands_cut
+
+
+def test_holding_the_last_sign_frame():
+    from signs.augment import hold_end
+    clip = _whole_body_signer(20, low_hand_frames=0)
+    clip[17:, RIGHT_HAND_START : RIGHT_HAND_START + 21] = 0  # the hand already down in the last 3 frames
+    held = hold_end(clip, 45)
+    assert held.shape[0] == 20 + 45
+    np.testing.assert_array_equal(held[:17], clip[:17])
+    np.testing.assert_array_equal(held[17:62], np.repeat(clip[16:17], 45, axis=0))
+    np.testing.assert_array_equal(held[62:], clip[17:])
+    from signs.landmarks import empty_clip
+    np.testing.assert_array_equal(hold_end(empty_clip(5), 30), empty_clip(5))
+
+
+def test_hold_in_augment_lasts_one_to_three_seconds():
+    from signs.augment import augment_clip_and_picture
+    clip = _whole_body_signer(40, low_hand_frames=0)
+    settings = AugmentSettings(trim_probability=0, time_scale_probability=0, frame_drop_probability=0).with_camera_changes(["hold"], 1.0)
+    lengths = [augment_clip_and_picture(clip, np.random.default_rng(seed), settings)[0].shape[0] for seed in range(50)]
+    assert min(lengths) >= 40 + 30 and max(lengths) <= 40 + 90 and len(set(lengths)) > 10
+
+
+def test_burst_losses_keep_the_first_frame_and_lose_runs():
+    from signs.augment import burst_frame_losses
+    delivered = burst_frame_losses(300, np.random.default_rng(1), keep_chance=0.9, gap_start_rate=0.1,
+                                   shortest_gap_frames=5, longest_gap_frames=5)
+    assert delivered[0] and 0.3 < delivered.mean() < 0.9
+    lost_runs = np.diff(np.concatenate([[0], (~delivered).astype(int), [0]]))
+    run_lengths = np.nonzero(lost_runs == -1)[0] - np.nonzero(lost_runs == 1)[0]
+    assert run_lengths.max() >= 5
+    assert burst_frame_losses(50, np.random.default_rng(1), 1.0, 0.0, 3, 6).all()
+
+
+def test_lost_frames_are_brought_back_to_30_a_second_like_the_app():
+    from signs.augment import lose_frames_and_retime
+    from signs.frame_rate import resample_to_30_per_second
+    clip = _whole_body_signer(31, low_hand_frames=0)
+    clip[:, RIGHT_HAND_START, 0] = np.linspace(0.40, 0.70, 31)  # the wrist moves steadily right
+    delivered = np.ones(31, dtype=bool)
+    delivered[5:15] = False  # a third of a second lost: the rate falls to 21 a second
+    retimed = lose_frames_and_retime(clip, delivered)
+    # the app sees 21 frames over a second and brings them back to 31 frames at 30 a second
+    assert retimed.shape[0] == 31
+    np.testing.assert_allclose(retimed[:, RIGHT_HAND_START, 0], clip[:, RIGHT_HAND_START, 0], atol=1e-5)
+    np.testing.assert_array_equal(
+        retimed, resample_to_30_per_second(clip[delivered], np.nonzero(delivered)[0] / 30.0))
+    # a frame or two lost keeps the rate in 27-33, which the app leaves as it came (one frame shorter)
+    one_lost = np.ones(31, dtype=bool)
+    one_lost[10] = False
+    np.testing.assert_array_equal(lose_frames_and_retime(clip, one_lost), clip[one_lost])
+
+
+def test_camera_changes_are_off_unless_asked_for_and_seeded():
+    from signs.augment import augment_clip_and_picture
+    settings = AugmentSettings()
+    assert settings.framing_probability == settings.hold_probability == settings.gaps_probability == 0
+    on = settings.with_camera_changes(["framing", "gaps"])
+    assert on.framing_probability == 0.5 and on.gaps_probability == 0.5 and on.hold_probability == 0
+    with pytest.raises(ValueError):
+        settings.with_camera_changes(["zoom"])
+    clip = _whole_body_signer(40)
+    # turned off: augment_clip's clip, and no new picture
+    np.testing.assert_array_equal(augment_clip(clip, np.random.default_rng(3), settings, 16 / 9),
+                                  augment_clip_and_picture(clip, np.random.default_rng(3), settings, 16 / 9)[0])
+    assert augment_clip_and_picture(clip, np.random.default_rng(3), settings, 16 / 9)[1] is None
+    everything = settings.with_camera_changes(["framing", "hold", "gaps"], 1.0)
+    for seed in range(30):
+        first = augment_clip_and_picture(clip, np.random.default_rng(seed), everything, 16 / 9)
+        second = augment_clip_and_picture(clip, np.random.default_rng(seed), everything, 16 / 9)
+        np.testing.assert_array_equal(first[0], second[0])
+        assert first[1] == second[1]
+        assert first[0].dtype == np.float32 and first[0].shape[1:] == (61, 3)
+        assert_missing_points_are_zero(first[0])
+        compute_features(first[0], first[1] or 16 / 9, 1.0)
+    np.testing.assert_array_equal(clip, _whole_body_signer(40)), "the input is never changed"

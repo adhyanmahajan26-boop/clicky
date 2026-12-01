@@ -68,6 +68,42 @@ class AugmentSettings:
     # ...and uneven speed within the sign.
     time_warp_probability: float = 0.0
     largest_time_warp: float = 0.5
+    # Changes of the camera, not the person (off unless asked for, see `with_camera_changes`). Measured on INCLUDE
+    # and PopSign test clips read by the app: a laptop's head-and-chest picture took ISL from 77.7% right to 3-8%,
+    # a dim camera's uneven frames 77.7 -> 57.1%, a sign held 2.5 s at its end PopSign 40.4 -> 23.0%.
+    # A laptop or phone at arm's length: a 4:3 or 3:4 crop this many shoulder widths wide...
+    framing_probability: float = 0.0
+    narrowest_framing_in_shoulder_widths: float = 1.5
+    widest_framing_in_shoulder_widths: float = 3.0
+    # ...with the shoulder line this far down it (0 top, 1 bottom)...
+    highest_shoulder_line: float = 0.30
+    lowest_shoulder_line: float = 0.75
+    # ...and the signer off the middle by up to this share of the crop's width.
+    largest_framing_offset: float = 0.10
+    # A beginner holding the sign's last frame before the hands drop, in seconds (clips are 30 frames a second).
+    hold_probability: float = 0.0
+    shortest_hold_seconds: float = 1.0
+    longest_hold_seconds: float = 3.0
+    # A dim room's camera: each frame kept with a chance from this range, and bursts of lost frames starting at a
+    # rate (per frame) from this range, each this many seconds long; then brought back to 30 a second from the
+    # times the frames were taken, as the app does with the camera's time stamps (SPEC section 3, "Frame rate").
+    gaps_probability: float = 0.0
+    smallest_frame_keep_chance: float = 0.6
+    largest_frame_keep_chance: float = 0.95
+    smallest_gap_start_rate: float = 1 / 30
+    largest_gap_start_rate: float = 1 / 10
+    shortest_gap_seconds: float = 0.10
+    longest_gap_seconds: float = 0.45
+
+    def with_camera_changes(self, names: list[str], probability: float = 0.5) -> "AugmentSettings":
+        """A copy with the named camera changes turned on: framing, hold, gaps."""
+        import dataclasses
+
+        changes = {"framing": "framing_probability", "hold": "hold_probability", "gaps": "gaps_probability"}
+        unknown = [name for name in names if name not in changes]
+        if unknown:
+            raise ValueError(f"unknown camera changes {unknown}; choose from {sorted(changes)}")
+        return dataclasses.replace(self, **{changes[name]: probability for name in names})
 
     def with_person_changes(self, names: list[str], probability: float = 0.5) -> "AugmentSettings":
         """A copy with the named person-changes turned on: bones, hand_turn, perspective, time_warp."""
@@ -346,6 +382,89 @@ def warp_time(landmarks: np.ndarray, generator: np.random.Generator, strength: f
     return np.where(seen_in_both[:, :, None], interpolated, nearer).astype(np.float32)
 
 
+# ---- changes of the camera, not the person --------------------------------------------------------------------
+
+FRAMES_PER_SECOND = 30.0  # packed clips are at 30 a second (SPEC section 3, "Frame rate")
+
+
+def frame_closer(landmarks: np.ndarray, picture_aspect: float, width_in_shoulder_widths: float, portrait: bool,
+                 shoulder_line: float, offset: float) -> tuple[np.ndarray, float] | None:
+    """The clip as a camera at arm's length sees it (a laptop's 4:3 picture, or a phone's 3:4 when `portrait`).
+
+    The crop is `width_in_shoulder_widths` × the clip's median shoulder width wide, centred on the median shoulder
+    midpoint moved right by `offset` × its width, with the shoulder line at `shoulder_line` of its height (0 top,
+    1 bottom). Seen points are re-measured in the crop (0 to 1, like any picture); a point outside it becomes
+    unseen (0, 0, 0). Returns the clip and the crop's width / height, or None when the clip never shows both
+    shoulders (nothing to frame by). Distances use x × `picture_aspect` so the crop has its true shape."""
+    seen = _seen_mask(landmarks)
+    both_shoulders = seen[:, LEFT_SHOULDER] & seen[:, RIGHT_SHOULDER]
+    if not both_shoulders.any():
+        return None
+    aspect = np.array([picture_aspect, 1.0])
+    places = landmarks[:, :, :2].astype(np.float64) * aspect
+    left_shoulders, right_shoulders = places[both_shoulders, LEFT_SHOULDER], places[both_shoulders, RIGHT_SHOULDER]
+    shoulder_width = float(np.median(np.linalg.norm(left_shoulders - right_shoulders, axis=1)))
+    if shoulder_width <= 0:
+        return None
+    middle = np.median((left_shoulders + right_shoulders) / 2, axis=0)
+    crop_width = width_in_shoulder_widths * shoulder_width
+    crop_height = crop_width * (4 / 3 if portrait else 3 / 4)
+    left = middle[0] + offset * crop_width - crop_width / 2
+    top = middle[1] - shoulder_line * crop_height
+    framed = landmarks.astype(np.float32, copy=True)
+    framed[:, :, 0] = (places[:, :, 0] - left) / crop_width
+    framed[:, :, 1] = (places[:, :, 1] - top) / crop_height
+    inside = (framed[:, :, 0] >= 0) & (framed[:, :, 0] <= 1) & (framed[:, :, 1] >= 0) & (framed[:, :, 1] <= 1)
+    framed[~(inside & seen)] = 0.0
+    return framed, crop_width / crop_height
+
+
+def last_frame_with_a_hand(landmarks: np.ndarray) -> int | None:
+    """The last frame where either hand counts as seen (as trimming judges it), or None."""
+    from .features import frames_with_a_hand
+
+    indices = np.nonzero(frames_with_a_hand(landmarks))[0]
+    return int(indices[-1]) if len(indices) else None
+
+
+def hold_end(landmarks: np.ndarray, hold_frames: int) -> np.ndarray:
+    """The sign's last frame with a hand held for `hold_frames` more frames before whatever follows it (a beginner
+    keeping the sign up before the hands drop). A clip with no hand is returned as it is."""
+    last = last_frame_with_a_hand(landmarks)
+    if last is None or hold_frames <= 0:
+        return landmarks.astype(np.float32, copy=True)
+    held = np.repeat(landmarks[last : last + 1], hold_frames, axis=0)
+    return np.concatenate([landmarks[: last + 1], held, landmarks[last + 1 :]]).astype(np.float32)
+
+
+def burst_frame_losses(frame_count: int, generator: np.random.Generator, keep_chance: float, gap_start_rate: float,
+                       shortest_gap_frames: int, longest_gap_frames: int) -> np.ndarray:
+    """[T] bool, True for a frame the camera delivered: each frame either starts a burst of lost frames (chance
+    `gap_start_rate`, length from shortest to longest) or is kept with `keep_chance`. The first frame is always kept
+    (a stretch starts at a frame that came)."""
+    delivered = np.ones(frame_count, dtype=bool)
+    frame = 1
+    while frame < frame_count:
+        if generator.random() < gap_start_rate:
+            gap = int(generator.integers(shortest_gap_frames, longest_gap_frames + 1))
+            delivered[frame : frame + gap] = False
+            frame += max(gap, 1)
+        else:
+            delivered[frame] = generator.random() < keep_chance
+            frame += 1
+    return delivered
+
+
+def lose_frames_and_retime(landmarks: np.ndarray, delivered: np.ndarray) -> np.ndarray:
+    """What the app makes of a camera that lost the frames not `delivered`: the frames that came, at the times
+    they were taken (frame k at k / 30), brought back to 30 a second by the app's own rule (`frame_rate`) when
+    their rate fell outside 27 to 33 a second, else left as they came (the sign then looks a little faster)."""
+    from .frame_rate import resample_to_30_per_second
+
+    times = np.nonzero(delivered)[0] / FRAMES_PER_SECOND
+    return resample_to_30_per_second(landmarks[delivered], times)
+
+
 def _happens(generator: np.random.Generator, probability: float) -> bool:
     """A coin flip that draws nothing when the change is off, so turning it on never reshuffles older runs."""
     return probability > 0 and generator.random() < probability
@@ -359,7 +478,19 @@ def augment_clip(
 ) -> np.ndarray:
     """Applies each augmentation with its own probability. `picture_aspect` is width / height when known, so
     rotations are true rotations on the picture; pass 1.0 when it isn't known."""
+    return augment_clip_and_picture(landmarks, generator, settings, picture_aspect)[0]
+
+
+def augment_clip_and_picture(
+    landmarks: np.ndarray,
+    generator: np.random.Generator,
+    settings: AugmentSettings,
+    picture_aspect: float = 1.0,
+) -> tuple[np.ndarray, float | None]:
+    """`augment_clip`, and the new picture's width / height when framing cut a new picture out of the clip (the
+    features must then be made with that shape), else None."""
     augmented = landmarks.astype(np.float32, copy=True)
+    framed_aspect = None
 
     if generator.random() < settings.trim_probability:
         augmented = trim_ends(
@@ -379,6 +510,19 @@ def augment_clip(
 
     if _happens(generator, settings.time_warp_probability):
         augmented = warp_time(augmented, generator, settings.largest_time_warp)
+    if _happens(generator, settings.hold_probability):
+        seconds = generator.uniform(settings.shortest_hold_seconds, settings.longest_hold_seconds)
+        augmented = hold_end(augmented, int(round(seconds * FRAMES_PER_SECOND)))
+    if _happens(generator, settings.gaps_probability) and augmented.shape[0] > settings.fewest_frames_kept:
+        delivered = burst_frame_losses(
+            augmented.shape[0], generator,
+            generator.uniform(settings.smallest_frame_keep_chance, settings.largest_frame_keep_chance),
+            generator.uniform(settings.smallest_gap_start_rate, settings.largest_gap_start_rate),
+            max(1, int(round(settings.shortest_gap_seconds * FRAMES_PER_SECOND))),
+            max(1, int(round(settings.longest_gap_seconds * FRAMES_PER_SECOND))),
+        )
+        if delivered.sum() >= settings.fewest_frames_kept:
+            augmented = lose_frames_and_retime(augmented, delivered)
 
     if generator.random() < settings.mirror_probability:
         augmented = mirror(augmented)
@@ -413,6 +557,20 @@ def augment_clip(
             generator.uniform(-settings.largest_shift, settings.largest_shift),
             generator.uniform(-settings.largest_shift, settings.largest_shift),
         )
+    if _happens(generator, settings.framing_probability):
+        framing = frame_closer(
+            augmented, picture_aspect,
+            generator.uniform(settings.narrowest_framing_in_shoulder_widths, settings.widest_framing_in_shoulder_widths),
+            bool(generator.random() < 0.5),
+            generator.uniform(settings.highest_shoulder_line, settings.lowest_shoulder_line),
+            generator.uniform(-settings.largest_framing_offset, settings.largest_framing_offset),
+        )
+        # A crop that leaves no hand at all would be a sign the app never sees: kept unframed instead.
+        if framing is not None and last_frame_with_a_hand(framing[0]) is not None:
+            from .features import trim_frames_without_hands
+
+            # The app cuts a stretch from the first frame with a hand to the last as its camera sees them.
+            augmented, framed_aspect = trim_frames_without_hands(framing[0]), framing[1]
     if generator.random() < settings.jitter_probability:
         augmented = jitter_joints(
             augmented,
@@ -432,4 +590,4 @@ def augment_clip(
         point_is_dropped = generator.random(augmented.shape[:2]) < settings.joint_drop_rate
         augmented = drop_joints(augmented, point_is_dropped)
 
-    return _zero_missing_points(augmented)
+    return _zero_missing_points(augmented), framed_aspect
