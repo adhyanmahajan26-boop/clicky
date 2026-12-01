@@ -348,6 +348,14 @@ public enum HandSignMode: String, CaseIterable, Codable, Sendable {
         case .signs: return "Vello reads your signs and writes them as words."
         }
     }
+
+    /// The mode someone starts in. A saved choice always wins; anyone who never chose starts in Sign to text, the sign
+    /// reader, rather than a mode of a few fixed hand shapes (Hand shortcuts was the default until December 2026, and
+    /// new people took its handful of shapes for all that Vello reads). `savedRawValue` is `v5.handSigns.mode` as saved,
+    /// nil when nothing is; a value this build doesn't know counts as no choice.
+    public static func startingMode(savedRawValue: String?) -> HandSignMode {
+        savedRawValue.flatMap(HandSignMode.init(rawValue:)) ?? .signs
+    }
 }
 
 public enum HandSignAction: Equatable, Sendable {

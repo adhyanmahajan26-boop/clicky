@@ -60,10 +60,18 @@ final class HandSignController: ObservableObject {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.signsLanguage) }
     }
 
+    /// Nobody chose: Vello on a call (it sees the screen and can act) while Pointer Assistant is on, else Vello's chat.
     static var savedSignsDestination: SpelledTextDestination {
-        get { UserDefaults.standard.string(forKey: Keys.signsDestination).flatMap(SpelledTextDestination.init(rawValue:)) ?? .vello }
+        get {
+            SpelledTextDestination.signsStartingDestination(
+                savedRawValue: UserDefaults.standard.string(forKey: Keys.signsDestination),
+                pointerAssistantIsOn: TheoProducts.isOn(.clicky)
+            )
+        }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.signsDestination) }
     }
+
+    static var signsDestinationWasChosen: Bool { UserDefaults.standard.string(forKey: Keys.signsDestination) != nil }
 
     /// 0 is off: the line waits for Send.
     static var savedSignsAutoSendSeconds: Double {
@@ -88,8 +96,10 @@ final class HandSignController: ObservableObject {
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: Keys.enabled) }
 
+    /// Nobody chose: Sign to text. Only the person's own pick writes the key (the `mode` didSet, from Settings or the
+    /// panel), so this default is never saved for them and a later change of default reaches them too.
     static var savedMode: HandSignMode {
-        get { UserDefaults.standard.string(forKey: Keys.mode).flatMap(HandSignMode.init(rawValue:)) ?? .control }
+        get { HandSignMode.startingMode(savedRawValue: UserDefaults.standard.string(forKey: Keys.mode)) }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.mode) }
     }
 
@@ -177,8 +187,13 @@ final class HandSignController: ObservableObject {
         }
     }
     @Published var signsDestination: SpelledTextDestination = HandSignController.savedSignsDestination {
-        didSet { Self.savedSignsDestination = signsDestination }
+        didSet {
+            // Following the default (Pointer Assistant turned on or off since launch) is not a choice, so it isn't saved.
+            guard !isFollowingUnchosenSignsDestination else { return }
+            Self.savedSignsDestination = signsDestination
+        }
     }
+    private var isFollowingUnchosenSignsDestination = false
     @Published var signsAutoSendSeconds: Double = HandSignController.savedSignsAutoSendSeconds {
         didSet {
             Self.savedSignsAutoSendSeconds = signsAutoSendSeconds
@@ -250,6 +265,7 @@ final class HandSignController: ObservableObject {
     }
 
     func turnOn() async {
+        followUnchosenSignsDestination()
         guard !mode.needsPointerAssistant || TheoProducts.isOn(.clicky) else {
             problem = Self.pointerAssistantIsOffProblem
             return
@@ -283,6 +299,17 @@ final class HandSignController: ObservableObject {
         if mode == .signs { prepareSignReading() }
         prepareISLLetterModel()
         panelController.show()
+    }
+
+    /// With no saved Sign to text destination, the default depends on whether Pointer Assistant is on, which can change
+    /// after launch: catch up with it, without saving it as the person's choice.
+    private func followUnchosenSignsDestination() {
+        guard !Self.signsDestinationWasChosen else { return }
+        let defaultDestination = Self.savedSignsDestination
+        guard signsDestination != defaultDestination else { return }
+        isFollowingUnchosenSignsDestination = true
+        signsDestination = defaultDestination
+        isFollowingUnchosenSignsDestination = false
     }
 
     static let pointerAssistantIsOffProblem = "Pointer Assistant is off. Turn it on in Settings › Products (Spell to text and Sign to text work without it)."
@@ -539,6 +566,7 @@ final class HandSignController: ObservableObject {
     /// Sends the line to the chosen place and starts a new one. Vello and Pointer Assistant get the words with a note
     /// on how they were read (signing order, alternatives for unsure signs); the app in front gets the words only.
     func sendSignedLine() {
+        followUnchosenSignsDestination()
         // Decided before the line is taken, so words that can't go anywhere stay on the line.
         let target: SpelledTextDestination
         switch SpelledTextRouting.route(chosen: signsDestination, velloIsOn: TheoProducts.isOn(.theo), pointerAssistantIsOn: TheoProducts.isOn(.clicky)) {
