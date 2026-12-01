@@ -312,9 +312,10 @@ public struct SignLiveReader {
                 events.append(.readingNeeded(makeJob(for: stretch)))
             }
         }
-        // A sign being read counts as still signing, so the line is never sent without its last word.
+        // A sign being read counts as still signing, so the line is never sent without its last word. A line of
+        // unclear signs alone counts when one has a guess worth asking about (`SignedLineGate`): resting asks about it.
         let isStillSigningOrReading = stretchFinder.isInStretch || readingsInProgress > 0
-        if autoSend.observe(at: time, isInStretch: isStillSigningOrReading, lineIsEmpty: line.isEmpty) {
+        if autoSend.observe(at: time, isInStretch: isStillSigningOrReading, lineIsEmpty: !SignedLineGate.hasSomethingToSendOrAsk(line)) {
             events.append(.timeToSend)
         }
         return events
