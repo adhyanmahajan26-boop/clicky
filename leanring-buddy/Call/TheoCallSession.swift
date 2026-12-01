@@ -765,6 +765,9 @@ final class TheoCallSession: ObservableObject {
     private func voiceFailed(_ message: String, pieces: [String]) {
         problem = "Sarvam's voice stopped (\(message)), using the Mac voice."
         let replacement = AppleCallVoice(audio: audio, voiceIdentifier: CallVoiceChoice.voiceID(saved: bot?.callVoice, engine: .apple))
+        // In a Space only this reply goes to the Mac's voice: Sarvam's comes back with the next (2 Dec; before, one dropped
+        // connection left the bot in the Mac's voice for the rest of the call).
+        if isOwnAccount, let sarvam = voice as? SarvamCallVoice { sarvamAfterThisReply = sarvam }
         use(voice: replacement)
         for piece in pieces { replacement.speak(piece) }
         if !replyInProgress { replacement.endOfTurn() }
@@ -2383,7 +2386,18 @@ final class TheoCallSession: ObservableObject {
         (voice as? AppleCallVoice)?.audioDrained()
     }
 
+    /// Sarvam's voice, set aside for one reply in the Mac's voice (`voiceFailed`).
+    private var sarvamAfterThisReply: SarvamCallVoice?
+
+    /// TEST ONLY (`ownAccountVoiceDrop`): Sarvam's connection drops mid-reply.
+    func dropVoiceConnectionForTest() { (voice as? SarvamCallVoice)?.dropConnectionForTest() }
+
     private func voiceFinished() {
+        if let sarvam = sarvamAfterThisReply, voice is AppleCallVoice {
+            sarvamAfterThisReply = nil
+            use(voice: sarvam)
+            callLog("📞 Sarvam voice: back after one reply in the Mac voice")
+        }
         voiceLastStoppedAt = Date()
         if state == .speaking || state == .thinking { state = .listening }
     }

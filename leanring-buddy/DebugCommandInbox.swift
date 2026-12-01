@@ -513,6 +513,14 @@ final class DebugCommandInbox {
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: [
                 "path": path, "fromCache": VoiceTestCache.linesFromCache, "saved": VoiceTestCache.linesSaved,
                 "charsSentToSarvam": VoiceTestCache.charsSentToSarvam], errorMessage: nil)
+        case "ownAccountVoiceDrop":
+            // TEST ONLY: Sarvam's voice connection drops now, as if reset by the other end.
+            guard TheoProfile.isTest, let session = TheoCallController.session, session.isOwnAccount else {
+                reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "Test profile and a Space only.")
+                return
+            }
+            session.dropVoiceConnectionForTest()
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["dropped": true], errorMessage: nil)
         case "ownAccountEchoTest":
             // TEST ONLY {delay (s, omit to stop), down (dB, default 12)}: the Space's audio becomes the bot's own voice coming
             // back that much later and quieter, plus room noise, as a phone in the Space playing it would. fixOff: the echo

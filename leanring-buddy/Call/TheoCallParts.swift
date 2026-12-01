@@ -754,7 +754,11 @@ final class SarvamCallVoice: CallVoice {
     /// This reply's audio from the cloned voice, for the log, and the wait for its first sound.
     private var cloneBytesThisTurn = 0
     private var cloneFirstSoundWait: Task<Void, Never>?
-    static let cloneFirstSoundSeconds: Double = 5
+    static let cloneFirstSoundSeconds: Double = SarvamVoiceRecovery.cloneSilentSeconds
+    /// A reconnect was tried in this reply (`SarvamVoiceRecovery.onDrop`).
+    private var reconnectedThisReply = false
+    /// A persona's voice asked for mid-reply, applied when the reply is done.
+    private var pendingVoice: (speaker: String, cloneVoiceID: String?, languageCode: String, pace: Double)?
     private var codec = "linear16"
     private var socket: SarvamSocket?
     private var decoder = CallAudioDecoder(sampleRate: 24000)
@@ -799,6 +803,12 @@ final class SarvamCallVoice: CallVoice {
 
     /// A persona's voice: from its next line. A socket already open for the old voice is closed (none mid-turn).
     func setVoice(speaker: String, cloneVoiceID: String?, languageCode: String, pace: Double) {
+        guard SarvamVoiceRecovery.changesVoiceNow(replyIsGoing: isTurnActive) else {
+            pendingVoice = (speaker, cloneVoiceID, languageCode, pace)
+            callLog("📞 Sarvam voice: the new persona's voice starts after this reply")
+            return
+        }
+        pendingVoice = nil
         let changed = speaker != self.speaker || cloneVoiceID != self.cloneVoiceID || languageCode != self.languageCode || pace != self.pace
         self.speaker = speaker
         self.cloneVoiceID = cloneVoiceID
@@ -829,6 +839,8 @@ final class SarvamCallVoice: CallVoice {
             socket?.send(SarvamWire.ttsText(piece))
             socket?.send(SarvamWire.ttsFlush)
         }
+        // The reply's wait for a first sound starts again for the stock speaker.
+        if turnEnded { armQuietTimer() }
         return true
     }
 
@@ -852,6 +864,7 @@ final class SarvamCallVoice: CallVoice {
             piecesDone = 0
             unspoken = []
             cloneBytesThisTurn = 0
+            reconnectedThisReply = false
             resetClonedLines()
             if cloneVoiceID != nil {
                 // No sound from the cloned voice in a few seconds: this reply goes to the stock speaker.
@@ -1016,7 +1029,7 @@ final class SarvamCallVoice: CallVoice {
     /// come the wait is longer (1 Dec): a cold socket or a long first sentence took more than 1.5 s, the turn was closed,
     /// and the audio that came after was thrown away, so the reply never played.
     static let quietAfterAudioSeconds = 1.5
-    static let quietBeforeFirstAudioSeconds = 4.0
+    static let quietBeforeFirstAudioSeconds = SarvamVoiceRecovery.firstAudioWaitSeconds
     static let quietWhileClonedLinesComeSeconds = 6.0
 
     private func armQuietTimer() {
@@ -1059,6 +1072,10 @@ final class SarvamCallVoice: CallVoice {
         if cloneVoiceID != nil {
             callLog("📞 Sarvam voice: cloned voice, \(piecesSent) line(s), \(cloneBytesThisTurn / 1000) kB of audio\(gotAudio ? "" : " ⚠️ no sound")")
         }
+        if let pendingVoice {
+            setVoice(speaker: pendingVoice.speaker, cloneVoiceID: pendingVoice.cloneVoiceID, languageCode: pendingVoice.languageCode,
+                     pace: pendingVoice.pace)
+        }
         onFinished?()
     }
 
@@ -1071,8 +1088,26 @@ final class SarvamCallVoice: CallVoice {
     private func fail(_ message: String) {
         callLog("📞 Sarvam voice: \(message)")
         let pieces = unspoken
+        socket?.onClose = nil
         socket?.close()
         socket = nil
+        if isTurnActive, !isShutDown, SarvamVoiceRecovery.onDrop(reconnectedThisReply: reconnectedThisReply) == .reconnectAndResend {
+            reconnectedThisReply = true
+            callLog("📞 Sarvam voice: reconnected, saying the \(pieces.count) line(s) not heard yet again")
+            resetClonedLines()
+            open()
+            if cloneVoiceID != nil {
+                cloneWaiting = pieces
+                sendNextClonedLine()
+            } else {
+                for piece in pieces {
+                    socket?.send(SarvamWire.ttsText(piece))
+                    socket?.send(SarvamWire.ttsFlush)
+                }
+            }
+            if turnEnded { armQuietTimer() }
+            return
+        }
         let wasActive = isTurnActive
         isTurnActive = false
         if wasActive { onFailed?(message, pieces) }
@@ -1088,6 +1123,15 @@ final class SarvamCallVoice: CallVoice {
         socket?.close()
         socket = nil
         prepare()
+    }
+
+    /// TEST ONLY (`ownAccountVoiceDrop`): the connection drops as if Sarvam reset it.
+    func dropConnectionForTest() {
+        guard let socket else { return }
+        socket.onClose = nil
+        socket.close()
+        self.socket = nil
+        if isTurnActive { fail("Connection reset by peer (test)") }
     }
 
     func shutDown() {
