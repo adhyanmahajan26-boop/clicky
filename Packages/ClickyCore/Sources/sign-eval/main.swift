@@ -317,8 +317,9 @@ func comparableText(_ text: String) -> String {
     String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
 }
 
-/// Feeds landmark frames through a fresh reader as if from the camera (frame k at k / fps), then a second of empty
-/// frames so the last sign ends, and returns what went on the line.
+/// Feeds landmark frames through a fresh reader as if from the camera (frame k at k / fps, or at `frameTimes[k]` when
+/// given, the camera's own uneven times), then a second of empty frames so the last sign ends, and returns what went on
+/// the line.
 func readClipLikeTheCamera(
     frames: [SignLandmarkFrame],
     framesPerSecond: Double,
@@ -327,21 +328,30 @@ func readClipLikeTheCamera(
     language: SignLanguage,
     scorer: SignCoreMLScorer,
     stretchSettings: SignStretchSettings = SignStretchSettings(),
-    readingSettings: SignReadingSettings = SignReadingSettings()
+    readingSettings: SignReadingSettings = SignReadingSettings(),
+    frameTimes: [Double]? = nil
 ) -> [SignLiveLineEntry] {
     var reader = SignLiveReader(language: language, pictureWidth: pictureWidth, pictureHeight: pictureHeight, autoSendSeconds: 0,
                                 stretchSettings: stretchSettings, readingSettings: readingSettings)
-    var frameNumber = 0
-    for frame in frames {
-        _ = reader.observeAndReadNow(frame, at: Double(frameNumber) / framesPerSecond, scoring: scorer)
-        frameNumber += 1
+    let times = frameTimes.flatMap { $0.count == frames.count ? $0 : nil } ?? frames.indices.map { Double($0) / framesPerSecond }
+    for (frame, time) in zip(frames, times) {
+        _ = reader.observeAndReadNow(frame, at: time, scoring: scorer)
     }
+    let lastTime = times.last ?? 0
     let restFrameCount = Int(framesPerSecond.rounded(.up))
-    for _ in 0..<restFrameCount {
-        _ = reader.observeAndReadNow(SignLandmarkFrame(), at: Double(frameNumber) / framesPerSecond, scoring: scorer)
-        frameNumber += 1
+    for restFrame in 1...max(restFrameCount, 1) {
+        _ = reader.observeAndReadNow(SignLandmarkFrame(), at: lastTime + Double(restFrame) / framesPerSecond, scoring: scorer)
     }
     return reader.entries
+}
+
+/// A clip's own frame times, when `<clip>.times.txt` (one time in seconds per line, one per frame) sits beside it:
+/// how a measurement gives the reader uneven gaps between frames, as a dim room's camera delivers them.
+func frameTimesBeside(clipURL: URL) -> [Double]? {
+    let timesURL = clipURL.deletingPathExtension().appendingPathExtension("times.txt")
+    guard let text = try? String(contentsOf: timesURL, encoding: .utf8) else { return nil }
+    let times = text.split(whereSeparator: \.isNewline).compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+    return times.isEmpty ? nil : times
 }
 
 /// The whole clip as one sign, with no stretch finding (how training measures).
@@ -401,7 +411,7 @@ func evaluateClips(options: EvaluationOptions, scorer: SignCoreMLScorer) throws 
         let framesPerSecond = row.framesPerSecond > 0 ? row.framesPerSecond : SignFrameRate.modelFramesPerSecond
         let entries = options.readsWholeClip
             ? readWholeClip(frames: frames, framesPerSecond: framesPerSecond, pictureWidth: row.width, pictureHeight: row.height, language: options.language, scorer: scorer)
-            : readClipLikeTheCamera(frames: frames, framesPerSecond: framesPerSecond, pictureWidth: row.width, pictureHeight: row.height, language: options.language, scorer: scorer, stretchSettings: options.stretchSettings, readingSettings: options.readingSettings)
+            : readClipLikeTheCamera(frames: frames, framesPerSecond: framesPerSecond, pictureWidth: row.width, pictureHeight: row.height, language: options.language, scorer: scorer, stretchSettings: options.stretchSettings, readingSettings: options.readingSettings, frameTimes: frameTimesBeside(clipURL: clipURL))
 
         let line = SignedLine(tokens: entries.compactMap { $0.token })
         readLines.append("\(row.clipID)\t\(entries.map { $0.displayText }.joined(separator: " "))")
