@@ -309,17 +309,20 @@ public enum HandSignMode: String, CaseIterable, Codable, Sendable {
     /// Finger-spelled letters (and taught signs) become text, sent on to Vello, Pointer Assistant or the app in
     /// front. Fingerspelling.swift reads them; the signs below don't act in this mode.
     case spell
-    /// Every sign is said out loud as its phrase, for someone who signs.
+    /// Every sign is said out loud as its phrase, for someone who signs. A few fixed shapes, not a sign reader.
     case speakForMe
-    /// Signs drive Pointer Assistant.
+    /// "Hand shortcuts": a few fixed shapes drive Pointer Assistant. Saved as "control", its name before December 2026.
     case control
 
     /// Shown with the word "Experimental" beside its name: about 7 in 10 right for new people, and other regions' signs differ.
     public var isExperimental: Bool { self == .signs }
 
+    /// Plain names, so the two modes built on a few fixed hand shapes (Speak for me, Hand shortcuts) can't be taken for
+    /// the sign reader. A person who turned on "Speak for me" thinking it read signing heard a handful of phrases
+    /// repeated back.
     public var displayName: String {
         switch self {
-        case .control: return "Control Pointer Assistant"
+        case .control: return "Hand shortcuts"
         case .speakForMe: return "Speak for me"
         case .spell: return "Spell to text"
         case .signs: return "Sign to text"
@@ -329,20 +332,29 @@ public enum HandSignMode: String, CaseIterable, Codable, Sendable {
     /// The short name on the camera panel's buttons.
     public var shortName: String {
         switch self {
-        case .control: return "Control"
+        case .control: return "Shortcuts"
         case .speakForMe: return "Speak"
         case .spell: return "Spell"
         case .signs: return "Signs"
         }
     }
 
+    /// One line on what the mode does, under the picker in Settings and as the panel buttons' tooltip.
     public var detail: String {
         switch self {
-        case .control: return "Open palm: it listens and talks. Fist: stop. Thumbs up or down: yes or no to what it's asking. One finger up: tell me what's on my screen."
-        case .speakForMe: return "Each sign is said out loud as its phrase and shown in big letters, so you can talk to someone with your hands."
-        case .spell: return "Finger-spell letters and they become text. Hand out of the picture ends a word, thumbs down deletes a letter, an open hand with the fingers spread sends it."
-        case .signs: return "Sign words, or finger-spell a word, and they become a line of text. Rest your hands between signs; the line is sent once they've rested a little longer."
+        case .control: return "A few fixed hand shapes control Vello: open palm to talk, fist to stop, thumbs up or down for yes or no."
+        case .speakForMe: return "A few fixed hand shapes each say a phrase out loud. Not a sign reader: for that, use Sign to text."
+        case .spell: return "Finger-spell letters and they become words. Thumbs down deletes a letter, a spread open hand sends."
+        case .signs: return "Vello reads your signs and writes them as words."
         }
+    }
+
+    /// The mode someone starts in. A saved choice always wins; anyone who never chose starts in Sign to text, the sign
+    /// reader, rather than a mode of a few fixed hand shapes (Hand shortcuts was the default until December 2026, and
+    /// new people took its handful of shapes for all that Vello reads). `savedRawValue` is `v5.handSigns.mode` as saved,
+    /// nil when nothing is; a value this build doesn't know counts as no choice.
+    public static func startingMode(savedRawValue: String?) -> HandSignMode {
+        savedRawValue.flatMap(HandSignMode.init(rawValue:)) ?? .signs
     }
 }
 

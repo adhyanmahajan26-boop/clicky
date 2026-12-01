@@ -207,14 +207,14 @@ struct HandSignSettingsSection: View {
         .padding(.horizontal, 14).padding(.vertical, 8)
     }
 
-    /// What the sign does in Control, beside its phrase.
+    /// What the sign does in Hand shortcuts (`.control`), beside its phrase.
     private func controlModeWords(for sign: HandSign) -> String {
         switch HandSignActions.action(for: sign, mode: .control, phrases: phrases) {
-        case .startListening: return "Control: starts a call with Vello, talk to it"
-        case .stopEverything: return "Control: stop, like Esc"
-        case .answer(let yes): return yes ? "Control: yes to what it's asking" : "Control: no to what it's asking"
-        case .ask: return "Control: asks what's on your screen"
-        case .speak: return "Control and Speak for me: says the phrase"
+        case .startListening: return "Hand shortcuts: starts a call with Vello, talk to it"
+        case .stopEverything: return "Hand shortcuts: stop, like Esc"
+        case .answer(let yes): return yes ? "Hand shortcuts: yes to what it's asking" : "Hand shortcuts: no to what it's asking"
+        case .ask: return "Hand shortcuts: asks what's on your screen"
+        case .speak: return "Hand shortcuts and Speak for me: says the phrase"
         case .nothing: return "Says nothing"
         }
     }
