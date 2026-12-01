@@ -340,3 +340,23 @@ def test_camera_changes_are_off_unless_asked_for_and_seeded():
         assert_missing_points_are_zero(first[0])
         compute_features(first[0], first[1] or 16 / 9, 1.0)
     np.testing.assert_array_equal(clip, _whole_body_signer(40)), "the input is never changed"
+
+
+def test_lower_body_hides_hips_always_and_elbows_or_body_wrists_sometimes():
+    from signs.augment import augment_clip_and_picture, hide_points
+    from signs.landmarks import LEFT_HIP, RIGHT_HIP
+    clip = _whole_body_signer()
+    hidden = hide_points(clip, [LEFT_HIP, 49])
+    assert (hidden[:, [LEFT_HIP, 49]] == 0).all()
+    np.testing.assert_array_equal(np.delete(hidden, [LEFT_HIP, 49], axis=1), np.delete(clip, [LEFT_HIP, 49], axis=1))
+    settings = AugmentSettings(joint_drop_probability=0, jitter_probability=0).with_camera_changes(["lower_body"], 1.0)
+    elbows_hidden = body_wrists_hidden = 0
+    for seed in range(100):
+        out = augment_clip_and_picture(clip, np.random.default_rng(seed), settings, 16 / 9)[0]
+        assert (out[:, [LEFT_HIP, RIGHT_HIP]] == 0).all()
+        assert (out[:, [47, 48], CONFIDENCE] > 0).all(), "shoulders stay"
+        elbows_hidden += (out[:, 49] == 0).all()
+        body_wrists_hidden += (out[:, 51] == 0).all()
+        features = compute_features(out, 16 / 9, 1.0)
+        assert (features[:, 88 + 2 * 11 : 88 + 2 * 13] == 0).all()
+    assert 50 < elbows_hidden < 90 and 30 < body_wrists_hidden < 70

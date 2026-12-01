@@ -65,9 +65,10 @@ python -m signs.train_spell --data /data/signs/asl-fingerspelling --output runs/
 - Useful knobs: `--epochs`, `--batch-size`, `--learning-rate`, `--width`, `--workers`, `--no-augment`.
   Every option: `--help`.
 - Off unless asked for: `--person-changes bones,hand_turn,perspective,time_warp` (the same sign by another body) and
-  `--camera-changes framing,hold,gaps` (`signs/augment.py`): a laptop or phone at arm's length (a 4:3 or 3:4 crop
-  1.5 to 3 shoulder widths wide, points outside it unseen, features measured in the crop), the sign's last frame
-  held 1 to 3 s, and frames lost in bursts then brought back to 30 a second from their times as the app does.
+  `--camera-changes framing,hold,gaps,lower_body` (`signs/augment.py`): a laptop or phone at arm's length (a 4:3 or
+  3:4 crop 1.5 to 3 shoulder widths wide, points outside it unseen, features measured in the crop), the sign's last
+  frame held 1 to 3 s, frames lost in bursts then brought back to 30 a second from their times as the app does, and
+  the hips (with often the elbows and body wrists) unseen for the whole clip.
   `signs.unknown_signs folds` takes both, so the threshold comes from models trained the same way.
 
 Words: clips have frames with no hand trimmed at both ends, then are thinned evenly or padded to 96 frames.

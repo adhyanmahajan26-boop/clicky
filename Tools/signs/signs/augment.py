@@ -14,12 +14,18 @@ import numpy as np
 from .landmarks import (
     CONFIDENCE,
     HAND_JOINT_COUNT,
+    LEFT_BODY_WRIST,
+    LEFT_ELBOW,
     LEFT_HAND_START,
+    LEFT_HIP,
     LEFT_SHOULDER,
     MIDDLE_KNUCKLE_JOINT,
     MIRRORED_POINT_PAIRS,
     POINTS_PER_FRAME,
+    RIGHT_BODY_WRIST,
+    RIGHT_ELBOW,
     RIGHT_HAND_START,
+    RIGHT_HIP,
     RIGHT_SHOULDER,
     WRIST_JOINT,
 )
@@ -94,12 +100,19 @@ class AugmentSettings:
     largest_gap_start_rate: float = 1 / 10
     shortest_gap_seconds: float = 0.10
     longest_gap_seconds: float = 0.45
+    # The lower body out of the picture (a laptop never shows hips, often not elbows): the hips always, each elbow
+    # and each body wrist with these chances, hidden for the whole clip, so the model can't lean on points it won't
+    # see. Framing hides them only where the crop falls; this teaches reading without them on any picture.
+    lower_body_probability: float = 0.0
+    elbow_hide_chance: float = 0.7
+    body_wrist_hide_chance: float = 0.5
 
     def with_camera_changes(self, names: list[str], probability: float = 0.5) -> "AugmentSettings":
-        """A copy with the named camera changes turned on: framing, hold, gaps."""
+        """A copy with the named camera changes turned on: framing, hold, gaps, lower_body."""
         import dataclasses
 
-        changes = {"framing": "framing_probability", "hold": "hold_probability", "gaps": "gaps_probability"}
+        changes = {"framing": "framing_probability", "hold": "hold_probability", "gaps": "gaps_probability",
+                   "lower_body": "lower_body_probability"}
         unknown = [name for name in names if name not in changes]
         if unknown:
             raise ValueError(f"unknown camera changes {unknown}; choose from {sorted(changes)}")
@@ -419,6 +432,13 @@ def frame_closer(landmarks: np.ndarray, picture_aspect: float, width_in_shoulder
     return framed, crop_width / crop_height
 
 
+def hide_points(landmarks: np.ndarray, points) -> np.ndarray:
+    """The given points unseen (0, 0, 0) in every frame: out of the picture for the whole clip."""
+    hidden = landmarks.astype(np.float32, copy=True)
+    hidden[:, list(points)] = 0.0
+    return hidden
+
+
 def last_frame_with_a_hand(landmarks: np.ndarray) -> int | None:
     """The last frame where either hand counts as seen (as trimming judges it), or None."""
     from .features import frames_with_a_hand
@@ -571,6 +591,12 @@ def augment_clip_and_picture(
 
             # The app cuts a stretch from the first frame with a hand to the last as its camera sees them.
             augmented, framed_aspect = trim_frames_without_hands(framing[0]), framing[1]
+    if _happens(generator, settings.lower_body_probability):
+        hidden = [LEFT_HIP, RIGHT_HIP]
+        for pair, chance in (((LEFT_ELBOW, RIGHT_ELBOW), settings.elbow_hide_chance),
+                             ((LEFT_BODY_WRIST, RIGHT_BODY_WRIST), settings.body_wrist_hide_chance)):
+            hidden += [point for point in pair if generator.random() < chance]
+        augmented = hide_points(augmented, hidden)
     if generator.random() < settings.jitter_probability:
         augmented = jitter_joints(
             augmented,

@@ -107,8 +107,8 @@ def parse_arguments(argument_list=None) -> WordTrainingSettings:
     )
     argument_parser.add_argument(
         "--camera-changes", default="",
-        help="comma-separated: framing, hold, gaps (a laptop or phone camera at arm's length, a sign held at its end, "
-        "a dim camera's lost frames)",
+        help="comma-separated: framing, hold, gaps, lower_body (a laptop or phone camera at arm's length, a sign held "
+        "at its end, a dim camera's lost frames, hips / elbows / body wrists out of the picture)",
     )
     return WordTrainingSettings(**vars(argument_parser.parse_args(argument_list)))
 
