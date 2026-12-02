@@ -72,6 +72,8 @@ def test_training_a_basics_model_fitting_its_bar_and_tracing_it(tmp_path):
         assert checkpoint["basics"]["mode"] == mode
         entries = [json.loads(line) for line in (basics_run / "log.jsonl").read_text().splitlines()]
         assert [entry["epoch"] for entry in entries] == [0, 1]
+        assert entries[0]["gradient_norm_max"] >= entries[0]["gradient_norm_mean"] > 0
+        assert entries[0]["weight_change"] > 0 and 0 < entries[0]["weight_change_relative"] < 1
     start_state = load_checkpoint(word_run / "checkpoint-best.pt")["ema_state"]["model"]
     head_state = load_checkpoint(tmp_path / "basics-head" / "checkpoint-last.pt")["model_state"]
     # head only: the encoder is the start model's, untouched (its averaged copy only differs by rounding)

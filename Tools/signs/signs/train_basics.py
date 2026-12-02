@@ -275,6 +275,10 @@ def train(argument_list=None) -> None:
         if not trains_encoder:
             model.encoder.eval()  # frozen: no dropout or dropped paths in it
         loss_total, batch_count = 0.0, 0
+        # What Addy asked to see: how big the gradients were (before clipping) and how far the weights moved.
+        trained_parameters = [parameter for group in parameter_groups for parameter in group["params"]]
+        weights_at_start = torch.cat([parameter.detach().flatten() for parameter in trained_parameters]).clone()
+        gradient_norms = []
         for batch in make_loader(epoch_dataset, settings.batch_size, 0, shuffle=True, seed=settings.seed * 1000 + epoch, drop_last=True):
             features, frame_mask, class_numbers = move_to_device(batch, device)
             if trains_encoder:
@@ -287,17 +291,23 @@ def train(argument_list=None) -> None:
             loss = loss_function(scores, class_numbers)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
-            nn.utils.clip_grad_norm_([parameter for group in parameter_groups for parameter in group["params"]], settings.gradient_clip_norm)
+            gradient_norms.append(float(nn.utils.clip_grad_norm_(trained_parameters, settings.gradient_clip_norm)))
             optimizer.step()
             scheduler.step()
             exponential_moving_average.update(model)
             loss_total += float(loss.detach().cpu())
             batch_count += 1
+        weights_now = torch.cat([parameter.detach().flatten() for parameter in trained_parameters])
+        weight_change = float((weights_now - weights_at_start).norm())
+        update_sizes = {"gradient_norm_mean": float(np.mean(gradient_norms)) if gradient_norms else None,
+                        "gradient_norm_max": float(np.max(gradient_norms)) if gradient_norms else None,
+                        "weight_change": weight_change,
+                        "weight_change_relative": weight_change / max(float(weights_at_start.norm()), 1e-12)}
         validation_scores = score_clips(exponential_moving_average.averaged_model, sources, validation_references, device)
         summary = _validation_summary(softmax_with_temperature(validation_scores, 1.0), validation_numbers, class_list)
         validation_score = summary["validation_mean_class_accuracy"]
         entry = {"epoch": epoch, "train_loss": loss_total / max(batch_count, 1), "learning_rate": scheduler.get_last_lr()[0],
-                 **summary, "seconds": stopwatch.seconds()}
+                 **summary, **update_sizes, "seconds": stopwatch.seconds()}
         training_log.write(entry)
         print(json.dumps(entry), flush=True)
         is_best = best_score is None or validation_score > best_score
