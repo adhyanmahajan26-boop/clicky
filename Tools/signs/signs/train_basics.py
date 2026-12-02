@@ -140,7 +140,7 @@ def parse_training_arguments(argument_list) -> BasicsTrainingSettings:
     parser.add_argument("--resume", default=None)
     parser.add_argument("--no-augment", action="store_true")
     parser.add_argument("--person-changes", default="")
-    parser.add_argument("--camera-changes", default="")
+    parser.add_argument("--camera-changes", default="", help="comma-separated, each name or name=probability")
     parser.add_argument("--extra-data", default="",
                         help="comma-separated packed datasets whose manifests fill every row's split (train or val)")
     return BasicsTrainingSettings(**vars(parser.parse_args(argument_list)))
@@ -259,7 +259,10 @@ def train(argument_list=None) -> None:
     if augment_settings is not None and settings.person_changes:
         augment_settings = augment_settings.with_person_changes([name for name in settings.person_changes.split(",") if name])
     if augment_settings is not None and settings.camera_changes:
-        augment_settings = augment_settings.with_camera_changes([name for name in settings.camera_changes.split(",") if name])
+        # "name" turns a camera change on at its usual 0.5; "name=0.25" at that probability.
+        for item in [item for item in settings.camera_changes.split(",") if item]:
+            name, _, probability = item.partition("=")
+            augment_settings = augment_settings.with_camera_changes([name], float(probability) if probability else 0.5)
 
     model = build_basics_model(start_checkpoint, class_list).to(device)
     trains_encoder = settings.mode == "full"

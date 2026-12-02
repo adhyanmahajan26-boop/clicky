@@ -360,3 +360,18 @@ def test_lower_body_hides_hips_always_and_elbows_or_body_wrists_sometimes():
         features = compute_features(out, 16 / 9, 1.0)
         assert (features[:, 88 + 2 * 11 : 88 + 2 * 13] == 0).all()
     assert 50 < elbows_hidden < 90 and 30 < body_wrists_hidden < 70
+
+
+def test_no_body_hides_every_body_point_and_keeps_the_hands():
+    from signs.augment import augment_clip_and_picture
+    from signs.landmarks import BODY_POINT_COUNT, BODY_START
+    clip = _whole_body_signer()
+    settings = AugmentSettings(joint_drop_probability=0, jitter_probability=0, hand_drop_probability=0).with_camera_changes(["no_body"], 1.0)
+    for seed in range(20):
+        out = augment_clip_and_picture(clip, np.random.default_rng(seed), settings, 16 / 9)[0]
+        assert (out[:, BODY_START:BODY_START + BODY_POINT_COUNT] == 0).all()
+        assert (out[:, 0:42, CONFIDENCE] > 0).any(), "the hands stay"
+        features = compute_features(out, 16 / 9, 1.0)
+        assert (features[:, 116] == 0).all(), "no shoulders seen"
+    unchanged = augment_clip_and_picture(clip, np.random.default_rng(0), AugmentSettings(), 16 / 9)[0]
+    assert (unchanged[:, BODY_START:BODY_START + BODY_POINT_COUNT, CONFIDENCE] > 0).any(), "off unless asked for"

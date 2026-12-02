@@ -14,6 +14,8 @@ import numpy as np
 from .landmarks import (
     CONFIDENCE,
     HAND_JOINT_COUNT,
+    BODY_POINT_COUNT,
+    BODY_START,
     LEFT_BODY_WRIST,
     LEFT_ELBOW,
     LEFT_HAND_START,
@@ -106,13 +108,16 @@ class AugmentSettings:
     lower_body_probability: float = 0.0
     elbow_hide_chance: float = 0.7
     body_wrist_hide_chance: float = 0.5
+    # No body at all (every body point unseen for the whole clip): what a hands-only dataset gives (ISL emergency words),
+    # so a model trained with such a set can't learn "no shoulders" as a sign of its words.
+    no_body_probability: float = 0.0
 
     def with_camera_changes(self, names: list[str], probability: float = 0.5) -> "AugmentSettings":
-        """A copy with the named camera changes turned on: framing, hold, gaps, lower_body."""
+        """A copy with the named camera changes turned on: framing, hold, gaps, lower_body, no_body."""
         import dataclasses
 
         changes = {"framing": "framing_probability", "hold": "hold_probability", "gaps": "gaps_probability",
-                   "lower_body": "lower_body_probability"}
+                   "lower_body": "lower_body_probability", "no_body": "no_body_probability"}
         unknown = [name for name in names if name not in changes]
         if unknown:
             raise ValueError(f"unknown camera changes {unknown}; choose from {sorted(changes)}")
@@ -597,6 +602,8 @@ def augment_clip_and_picture(
                              ((LEFT_BODY_WRIST, RIGHT_BODY_WRIST), settings.body_wrist_hide_chance)):
             hidden += [point for point in pair if generator.random() < chance]
         augmented = hide_points(augmented, hidden)
+    if _happens(generator, settings.no_body_probability):
+        augmented = hide_points(augmented, range(BODY_START, BODY_START + BODY_POINT_COUNT))
     if generator.random() < settings.jitter_probability:
         augmented = jitter_joints(
             augmented,
