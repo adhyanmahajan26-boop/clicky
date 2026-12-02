@@ -71,7 +71,8 @@ same signs it gets about 7 in 10 right; signs from other regions often differ. E
 What ships, in the app's `Contents/Resources/SignModels` (Resources/SignModels in the repo; a model in the data folder
 `~/Library/Application Support/Theo/SignModels` is taken first), float16, 23 MB in all:
 
-- `SignWordsISL`: 261 ISL words from INCLUDE, with a "not sure" threshold of 0.95.
+- `SignWordsISL`: 261 ISL words from INCLUDE, with a "not sure" threshold of 0.95; since December 2026 the model
+  trained for laptop framing (see "Real use at a Mac camera" below).
 - `SignSentencesISL`: the same words in short runs without rests between them.
 - `SignSpellISL`: ISL letters (not J and Z), also used by Spell to text.
 - `SignWordsASL`: 562 ASL signs from PopSign, with a "not sure" threshold of 0.95.
@@ -190,6 +191,229 @@ swift run -c release fingerspell-eval asl <folder of letter folders>       # bui
 swift run -c release fingerspell-eval teach <folder> 5                      # teach 5 per sign, read the rest
 swift run -c release fingerspell-eval shapes <folder>                       # each sign's middle shape, as Swift
 ```
+
+## Real use at a Mac camera (December 2026)
+
+Owner's report: Sign to text "doesn't work for me at all". Nobody had tested it at a real camera, so before changing
+anything we measured why, then fixed what the numbers pointed at. This Mac Studio has no camera, so every number here
+is from landmark files (Apple Vision, the app's own reader through `sign-eval`); what still needs a person at a real
+camera is listed at the end. Working data (never committed) lives in `~/sign-data/access/`.
+
+**Stranger set.** Dictionary videos of people the models never saw (the 29 Nov net-test picks plus the other
+in-vocabulary dictionary videos, about 0.5 GB), split once by seed 20261202 into a tuning half and a final half
+before any tuning: ASL 115 tuning / 88 final clips, ISL 12 / 8, plus never-taught signs (ASL 6 / 2, ISL 5 / 3). The
+ISL halves are tiny: one clip moves a row 8-12 points.
+
+### Why it failed (Phase 1)
+
+"Right overall" = the reader answered with the right word (it may also answer nothing, "?", or two signs). Variants
+are made from the same clips: `laptop-*` crops each landmark file to a 640 × 480 head-and-chest picture the way a
+person sits at a MacBook (tight, loose, sitting back), `mirror` flips it, `fps15`/`fps10` drop frames evenly, `gaps`
+drops bursts of 150-400 ms the way a dim room does, `hold` holds the last sign 2.5 s.
+
+| Row (right overall) | INCLUDE test, 815 (ISL) | PopSign test signers, 500 (ASL) | Strangers ASL, 115 | Strangers ISL, 12 |
+| --- | --- | --- | --- | --- |
+| base | 77.7% | 40.4% | 13.0% | 16.7% |
+| mirror | 78.0% | 39.2% | 13.0% | 16.7% |
+| fps15 / fps10 | 74.8% / 74.8% | 38.0% / 34.8% | 13.0% / 13.0% | 16.7% / 16.7% |
+| gaps | 57.1% | 28.6% | 9.6% | 16.7% |
+| hold | 77.2% | 23.0% (12% read as 2 signs) | 10.4% (47.8% as 2+) | 8.3% (58% as 2+) |
+| laptop tight / loose / back | **3.7% / 3.3% / 8.0%** | 32.3% / 30.5% / 31.9% | | |
+
+Signs made with no rest between them (100 built streams of 2-5 clips): word error rate 94.4% PopSign, 93.9%
+strangers ASL, 98.3% INCLUDE with the word model alone (8.6% with the ISL sentence model).
+
+What that showed:
+- **Framing was the big one for ISL.** INCLUDE films people full body, so the ISL word model leaned on hips and
+  elbows; a laptop's picture cuts them off and shows the hands in under a third of frames. Bucketing every clip by the
+  share of frames with a hand seen: ISL clips with hands in 70%+ of frames read 64-79% right, below that 2-8%; ASL
+  held 25-38% in every bucket. Room below the shoulders, in shoulder widths: INCLUDE 2.3-3.1, PopSign phones
+  0.64-1.30, laptop tight 0.38 / loose 0.57 / back 1.21, strangers ASL about 1.28, ISL about 1.61.
+- **Mirroring is not a bug**: every training source and the Mac camera path are unmirrored (only the preview is
+  mirrored), and the mirror rows match base.
+- **Holding the last sign** split it into two signs; **no rests** ran signs into one unclear sign.
+- **Dropped frames**: evenly dropped frames cost little (25% random drops score the base 77.7%); bursts that lose
+  part of the sign cost 10-20 points.
+- Final half, before any fix: strangers ASL 5.7% right overall (88 clips), ISL 0 of 8.
+- **The app reads like `sign-eval`.** Fed through the Debug app's own live reader (`handSigns signsFeed`, test profile,
+  muted, 2 Dec, after every fix below), 6 INCLUDE and 6 PopSign clips gave the same answers as `sign-eval clips` on the
+  same clips (5 of 6 and 2 of 6 right).
+
+### What changed, with its numbers
+
+**Camera picture (pure logic in ClickyCore, tested; the camera itself untested here).**
+- `SignCameraFormatChoice` picks the camera format that shows the most of the sensor's height, then width, at 24+
+  frames a second, at the fewest pixels 640 or more across (macOS gives no field of view, so a format is judged by
+  shape against the largest one). `HandSignCamera` sets it after configuring the session (the VGA preset stays the
+  fallback) and turns Center Stage off while signing, putting the person's setting back after
+  (`SignCameraFormatChoiceTests`, 4).
+- `SignCameraFramingAdvisor` gives one plain line at a time, after a problem lasts 1 s and kept up 2.5 s: too dark,
+  can't see you, move back (less than 0.6 shoulder widths of room below the shoulders), hands keep leaving the
+  picture (hands in under 70% of the frames while signing), arms but no hands, off to the side, slow camera (under 12
+  frames a second) (`SignCameraFramingTests`, 8). Measured with `sign-eval framing`: "move back" shows on 100% of
+  INCLUDE laptop-tight, 85.6% laptop-loose and 2.1% laptop-back pictures, 99.4% / 90.6% / 11.2% for PopSign, 1.2%
+  of INCLUDE full-body clips, 2.8% of PopSign phone clips and none of the strangers; any line at all shows on 13.6%
+  of PopSign clips (hands leave the picture 9.6%) and on 15.7% of stranger ASL and 58.3% of stranger ISL clips (hands
+  not seen).
+- The first-run tips now say: sit about an arm's length back so the camera sees your hands down to your waist; tilt
+  the screen down a little if your hands leave the picture; one sign at a time; rest your hands between signs.
+
+**The reader (`SignStretches.swift`, new `SignRuns.swift`).**
+- A pose held still at the end of a stretch keeps at most 0.15 s of the hold, and a stretch in which no hand was
+  ever seen is dropped.
+- A stretch that isn't one sure word, isn't finger-spelling and wasn't read by the sentence model is cut at the
+  slowest hand moments and read piece by piece by the word model at its own threshold (dynamic programming over
+  0.4-3.2 s pieces; 2+ signs needed). Never while teaching.
+- Bursts of lost frames are not fixed: the lost frames carried part of the sign, and every way of filling them in
+  was within 1.6 points or worse. The slow-camera line is the answer there.
+
+| Row | Before | After |
+| --- | --- | --- |
+| PopSign hold, right overall | 23.0% | 36.8% |
+| Strangers ASL hold | 10.4% (47.8% as 2+) | 13.9% (14.8% as 2+) |
+| Strangers ISL hold | 8.3% (58% as 2+) | 16.7% (25% as 2+) |
+| PopSign streams, word error rate | 94.4% (29 words read) | 62.8% (188 read, 142 right) |
+| INCLUDE streams, word model alone | 98.3% | 29.7% |
+| Strangers ASL streams | 93.9% | 88.1% |
+| Plain clip rows | INCLUDE 77.7, PopSign 40.4, strangers ASL 13.0 | unchanged |
+
+Never-taught signs (streams made only of them; share of signs given a word): stranger ASL 8.6%, INCLUDE read as ASL
+8.6%, PopSign read as ISL by the word model 0.8%.
+
+**The ISL sentence model's bar (0.7 → 0.93).** At 0.7 it put a word on 33-43% of signs in streams made only of signs
+it never learned (and up to 78% on the 5 never-taught stranger clips). 0.93 is the lowest bar where never-taught
+validation streams (PopSign validation clips read as ISL, 3 seeds × 100 streams) got a word on at most 10% of signs;
+a word under it stays on the line as an unsure sign that keeps its guess. Test sets, 3 seeds:
+
+| | Bar 0.7 | Bar 0.93 |
+| --- | --- | --- |
+| INCLUDE test streams, word error rate | 6.5-8.7% | 13.7-16.9% |
+| Words read / right of those | about 330 / 97% | about 300 / 99% |
+| Strangers ISL streams, word error rate | 82-88% | 88-95% |
+| Never-taught (PopSign read as ISL), signs given a word | 33.5-43.1% | 8.5-14.0% |
+| Never-taught strangers (5 clips), signs given a word | 67.5-78.2% | 38.3-45.1% |
+
+The test draw reads 1-4 points over 10% on two of three seeds; the bar was not refitted on test.
+
+**The ISL word model, retrained for laptop framing.** Training augmentations in `Tools/signs/signs/augment.py`
+(all off unless asked for): `framing` (4:3 or 3:4 crops 1.5-3 shoulder widths wide, re-measured in the crop),
+`hold`, `gaps` (bursts of lost frames brought back to 30 a second with the app's own rule), `lower_body` (hips always
+hidden, each elbow with chance 0.7, each body wrist 0.5). Ship rule: laptop and dark-room rows count as much as the
+dataset rows; ship if laptop crops go from about 8% to something useful even if the full-body row loses up to 3
+points, with never-taught signs at most 10% at a re-fitted threshold. Shipped: `words-isl-include-cam-lb`
+(2,849,827 parameters, threshold 0.95 from held-out words).
+
+| Row (right overall, `sign-eval`) | Shipped before | Camera only (not shipped) | Camera + lower body (ships) |
+| --- | --- | --- | --- |
+| base | 77.7% | 82.3% | 76.4% |
+| mirror | 78.0% | 82.5% | 74.8% |
+| fps15 / fps10 | 74.8% | 80.0% | 74.4% |
+| hold | 77.2% | 82.3% | 76.4% |
+| gaps | 57.1% | 69.3% | 61.3% |
+| laptop tight / loose / back | 3.7 / 3.3 / 8.0% | 48.5 / 56.4 / 71.7% | **45.6 / 51.3 / 63.7%** |
+| Never-taught wrongly answered (folds) | 8.8% | 9.6% | 8.4% |
+| Python test top-1 / top-5 | 96.9 / 99.5% | 97.4 / 99.5% | 96.6 / 99.5% |
+| Strangers ISL (12 clips) | 16.7% | 16.7% | 16.7% |
+
+The camera-only model scores higher but still leans on hips and elbows: with them hidden its laptop-loose row falls
+52.9% → 26.3% and base 79.0% → 34.8%, while the shipped one barely moves (51.5% → 50.8%, 76.3% → 71.0%). A real
+camera's body pose can report or drop those points unpredictably, so the one that doesn't need them ships. Its mirror
+row is 3.2 points under the old model.
+
+ASL was retrained the same way (`words-asl-popsign-s1-cam`: framing, hold, gaps; 2,927,184 parameters) and **does not
+ship**. At the shipped 0.95 threshold, with tonight's reader, against the shipped model: PopSign base 40.4 → 38.8%,
+fps15 / fps10 38.0 / 34.8 → 36.0 / 32.6%, hold 36.8 → 38.2%, laptop tight / loose / back 32.3 / 30.5 / 31.9 → 30.7 /
+31.7 / 33.5% (PopSign's phone pictures already leave room for the hands, so framing had little to give), strangers ASL
+13.0 → 15.7% (3 clips of 115), PopSign streams 62.8-65.1 → 66.3-67.2% word error rate, and the never-taught stranger
+clips went from 0 to 2 of 6 answered wrongly. Mixed, not clearly better, so the shipped ASL model stays. (Its own
+threshold folds were still running at the decision; a wider ISL model, 6,240,675 parameters, also unfinished.)
+
+**Teach your own signs** (ClickyCore `SignTaughtSigns.swift`, `SignTaughtSignReading.swift`; the app's
+`SignCommandTeaching.swift`). A person signs a word 3 times; it is stored as the word model's description vector plus
+the hand motion (per profile, landmarks-derived only), and read by description and time-warped motion together
+("ratio product", leave-one-signer-out bars at 10% untaught accepted). Measured on signs the model never learned
+(`Tools/signs/studio/teach`): description alone 81.2% right at 9.9% untaught; with motion, 3 examples of 20 signs
+87.6% at 10.1% and of 50 signs 93.4% at 9.9% (Indian signs, ASL encoder, 9 signers). 5 examples could not be
+measured (2 signers had enough). With the retrained ISL encoder, never-learned signs for ISL users went 40.0 → 50.5%
+(20 signs, 1 example). The log-fit bar overshot past 20 signs (11-19% untaught accepted at 35-50 signs, on every
+encoder), so it is held at 0.55 from 18 signs: every measured case is then at 4.8-9.9% untaught (86 in 100 right for
+3 examples of 20 Indian signs under the ASL encoder, 48 for 1 example of 20 American signs under the ISL encoder). The close-call offer almost never fires for ISL (its own 10% bar would be about 0.30-0.38 against 0.13).
+Which model's description should a taught sign use? Like for like, on signs each encoder never learned (the threshold
+folds' models, each holding out 26 words; `Tools/signs/studio/teach/teach3.py`), the encoder of the language that is
+set wins both ways: INCLUDE signs, 5 signs, 1 example, at the leave-one-signer-out bar: ISL encoder 96.0%, ASL encoder
+86.4%, the two joined 94.5%; PopSign signs, 20 signs, 1 example: ASL encoder 74.5%, ISL encoder 64.4%, joined 72.2%.
+So taught signs keep the set language's encoder (the "48" earlier was American signs under the Indian setting, one
+example each, not a weak encoder). At the shipped bars: Indian signs set, 5 Indian signs taught 3 times, 97.6% right
+(91.9% taught once) with 1.2-1.4% untaught taken; American signs set, 20 American signs taught once, 68.4% with 4.4%;
+untaught accepted at most 6% in every case. Caveat: the ISL fold models had seen the same INCLUDE signers on other
+words. The Settings line gives these. The Teach Vello your commands walk-through goes through 20 commands, 3 times
+each. Tests: `SignTaughtSignsTests`.
+
+**Guess and ask** (ClickyCore `SignGuessAsking.swift`, `SignCorrections.swift`, `Prompt/SignedLinePromptSection.swift`;
+the app's `SignGuessAsker.swift`). A line the reader wasn't sure of becomes a yes/no question on the panel (Return /
+thumbs up yes, Escape / thumbs down shows the next guess, Sign again) before it goes anywhere (when exactly one sign
+is in doubt, the pick row below shows up to 3 guesses instead); every answer is kept as
+a correction in the signer's own data folder (newest 2,000 per language). A yes on a taught sign's close call teaches
+it. Vello's brain is told a line was signed (the person may not hear, may be unsure) and that "this", "that" and
+"here" mean what the pointer is on. Measured with `sign-eval ask` (settings for the top guess and the gap made no
+difference):
+
+| Set | Sent right alone | Sent wrong | Asked | Right in the end |
+| --- | --- | --- | --- | --- |
+| PopSign test, 500 | 39.4% | 3.4% | 53.4% | 77.0% |
+| INCLUDE test, 815 | 77.4% | 1.1% | 21.3% | 97.3% |
+| Strangers ASL, 115 | 9.6% | 6.1% | 78.3% | 45.2% |
+| Strangers ISL, 12 | 16.7% | 8.3% | 75.0% | 41.7% |
+| Never-taught strangers (6 + 5) | 0 | 0 | 80-100% | - |
+
+Tests: `SignGuessAskingTests` (24), `SignedLinePromptSectionTests` (5), `SignedLineEndToEndTests` (4, signed line →
+question → answer → the brain's turn, with a stand-in brain; debug-inbox actions `signsTrial`, `signsSend`,
+`signsAnswer`, `signsAsk` in the test profile only).
+
+### Final half (run once, at the end, 2 Dec 2026)
+
+The stranger halves kept aside since the split, read with everything above merged (`~/sign-data/access/final_half.sh`;
+"right in the end" counts a line sent right alone or picked right when asked):
+
+| Set | Before tonight: right overall | Now: right overall alone | Sent wrong | Asked | Right in the end (with the question) | Pick row: right among the guesses shown |
+| --- | --- | --- | --- | --- | --- | --- |
+| Strangers ASL, 88 clips | 5.7% | 5.7% | 4.5% | 81.8% | **40.9%** | 42.2% of rows shown (62.5% of asked) |
+| Strangers ISL, 8 clips | 0 of 8 | 0 of 8 | 1 of 8 | 7 of 8 | 2 of 8 | 1 of 4 rows |
+| Never-taught ASL, 2 clips | 0 answered | 0 answered | 0 | 2 of 2 | - | rows shown, all wrong, nothing sent |
+| Never-taught ISL, 3 clips | 1 of 3 answered wrongly | 0 answered | 0 | 3 of 3 | - | - |
+
+So on dictionary videos of people the models never saw, the reader alone still gets about 1 in 17 ASL signs and no ISL
+sign right; asking before sending turns that into about 4 in 10 for ASL. These are clean dictionary videos (full
+body, studio light), not a laptop camera.
+
+### What still needs a person at a real camera
+
+- That the camera format choice and Center Stage switch-off work on a MacBook camera, and Center Stage comes back.
+- That the advice lines appear when they should and not while signing normally.
+- That quick-command gestures are caught when meant.
+- The teaching walk-through end to end, and Return / Escape answering the question.
+- The pick row: keys 1 2 3 reach the panel and the app in front gets the keyboard back; thumbs pick and dismiss.
+- Type to speak and the spoken mode commands ("start sign to text", "stop hand signs"), with sound on.
+- How far the laptop-crop numbers above hold for a real person at a real laptop.
+
+### Model sizes
+
+| Model | Parameters |
+| --- | --- |
+| SignWordsISL (laptop retrain) | 2,849,827 |
+| SignWordsASL | 2,927,184 |
+| SignSentencesISL | 3,047,460 |
+| SignSpellASL | 2,994,004 |
+| SignSpellISL (letters) | 103,940 |
+
+All far under 1 billion; the five together are about 11.9 million.
+
+### Data for the next step
+
+No public ISL set has many signers at a webcam under a licence that allows shipping; for ASL, PopSign (CC BY 4.0,
+47 Deaf signers on phone selfie cameras) has about 20 command words (open, close, up, down, yes, no, please, thank
+you, ...), roughly 50-60 GB to fetch, not downloaded. Click, scroll, back, next, send, delete, copy and save are in no
+shippable set: they need our own consented recordings. Full table: `~/sign-data/access/research-datasets.md`.
 
 ## Pick a guess (December 2026)
 
