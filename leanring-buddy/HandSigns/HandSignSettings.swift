@@ -19,7 +19,10 @@ struct AccessibilitySettingsContent: View {
 
     var body: some View {
         if let manager {
-            HandSignSettingsSection(controller: manager.handSignController)
+            VStack(alignment: .leading, spacing: 22) {
+                HandSignSettingsSection(controller: manager.handSignController)
+                TypeToSpeakSettingsSection(controller: manager.handSignController)
+            }
         } else {
             Text("Accessibility settings appear once Vello has started.").font(TheoType.body).foregroundColor(DS.Colors.textSecondary)
         }
@@ -28,15 +31,14 @@ struct AccessibilitySettingsContent: View {
 
 struct HandSignSettingsSection: View {
     @ObservedObject var controller: HandSignController
-    @State private var isOn = HandSignController.isEnabled
     @State private var phrases = HandSignController.phrases
     @State private var signToTeach = ""
 
     var body: some View {
         TheoSection(title: "Hand signs", hint: "On this Mac only: the camera picture is read by Apple's hand tracking and never saved or sent. The camera stops while the screen is locked.") {
             SettingRow(title: "Accessibility mode", detail: controller.problem ?? "Reads hand signs on the camera. Opens the camera and a small panel; hold a sign still for about a second.") {
-                Toggle("Accessibility mode", isOn: Binding(get: { isOn }, set: { value in
-                    isOn = value
+                // Follows the controller, so the panel's close button and "stop hand signs" said aloud show here too.
+                Toggle("Accessibility mode", isOn: Binding(get: { controller.isSwitchedOn }, set: { value in
                     controller.setEnabled(value)
                 })).toggleStyle(.switch).labelsHidden()
                 .pointerCursor()
