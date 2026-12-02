@@ -365,6 +365,16 @@ struct HandQuickCommandsTests {
         #expect(Set(clash.gestureByCommand.values).count == clash.gestureByCommand.count)
     }
 
+    @Test func handShortcutsKeepOnlyTheSignsQuickCommandsDontUse() {
+        var book = HandQuickCommandBook.defaults
+        #expect(!book.leavesToHandShortcuts(.thumbsUp))
+        #expect(!book.leavesToHandShortcuts(.openPalm))
+        #expect(book.leavesToHandShortcuts(.peace))
+        book.setGesture(.peace, for: .typeToVello)
+        #expect(!book.leavesToHandShortcuts(.peace))
+        #expect(book.leavesToHandShortcuts(.callMe))
+    }
+
     // MARK: What a command does
 
     @Test func yesAndNoAnswerAQuestionFirst() {

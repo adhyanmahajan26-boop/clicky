@@ -177,6 +177,8 @@ final class HandSignController: ObservableObject {
     @Published private(set) var taughtSigns: TaughtSignBook = HandSignController.savedTaughtSigns
     /// Sign to text's taught signs and the "Teach Vello your commands" walk-through (SignCommandTeaching.swift).
     let commandTeacher = SignCommandTeacher()
+    /// Hand quick commands (HandQuickCommandRunner.swift): easy one-hand gestures for clicking, scrolling, yes, stop….
+    private(set) lazy var quickCommands = HandQuickCommandRunner(controller: self)
     /// While teaching: the sign being taught and how many examples were taken.
     @Published private(set) var teachingLabel: String?
     @Published private(set) var teachingExamplesTaken = 0
@@ -351,6 +353,7 @@ final class HandSignController: ObservableObject {
         spellingSession.reset()
         stopTeaching()
         commandTeacher.stop()
+        quickCommands.reset()
         seenSpellingLabel = nil
         handIsVisible = false
         seenSign = nil
@@ -378,7 +381,7 @@ final class HandSignController: ObservableObject {
             return
         }
         let handPose = handPoses.first
-        let sign = handPose.flatMap(HandSignClassifier.classify)
+        let sign = observeQuickCommandsInHandShortcuts(handPoses, sign: handPose.flatMap(HandSignClassifier.classify), at: now)
         if handIsVisible != (handPose != nil) { handIsVisible = handPose != nil }
         if seenSign != sign { seenSign = sign }
         let firedSign = holdTracker.observe(sign, at: now)
@@ -540,7 +543,19 @@ final class HandSignController: ObservableObject {
         for event in events {
             handleSignEvent(event)
         }
+        observeQuickCommandsInSignToText(frame, at: frameTime, pictureWidth: signReader.pictureWidth, pictureHeight: signReader.pictureHeight)
         publishSignState(at: frameTime)
+    }
+
+    /// A hand quick command fired in Sign to text: what the reader made of its gesture comes off the line.
+    func dropSignsMadeByQuickCommand(since startTime: Double) {
+        signReader.dropSignsMade(since: startTime)
+        publishSignState(at: signReader.lastFrameTime)
+    }
+
+    /// A hand quick command's line on the panel.
+    func showQuickCommandLine(_ line: String) {
+        lastLine = line
     }
 
     private func handleSignEvent(_ event: SignLiveEvent) {

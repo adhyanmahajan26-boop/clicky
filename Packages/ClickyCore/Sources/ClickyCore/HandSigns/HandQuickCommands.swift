@@ -714,3 +714,21 @@ public enum HandQuickCommandHands {
         return hands
     }
 }
+
+// MARK: - Beside Hand shortcuts' fixed signs
+
+extension HandQuickCommandBook {
+    /// With quick commands on in Hand shortcuts, the mode's own fixed signs (HandSignActions) keep only the shapes quick
+    /// commands don't use, so one shape never does two things. Open palm, fist, thumbs up / down and one finger up are
+    /// always the quick commands' (listen, stop, yes, no, scroll); peace, I love you, call me and OK still say their
+    /// phrase unless a quick command was given that gesture.
+    public func leavesToHandShortcuts(_ sign: HandSign) -> Bool {
+        switch sign {
+        case .openPalm, .fist, .thumbsUp, .thumbsDown, .pointingUp: return false
+        case .peace: return !gesturesInUse.contains(.peace)
+        case .loveYou: return !gesturesInUse.contains(.loveYou)
+        case .callMe: return !gesturesInUse.contains(.callMe)
+        case .okay: return !gesturesInUse.contains(.okay)
+        }
+    }
+}
