@@ -138,6 +138,23 @@ public enum SignTaughtSignBars {
         return min(Float(0.111 + 0.154 * log(signs)), highestAcceptRatioBar)
     }
 
+    /// With fewer than 10 taught signs the clear-cut ratio alone is not enough: it is relative (nearest against next
+    /// nearest), so a stretch far from every taught sign can still be "clearly" nearest one of them (2 Dec 2026: an
+    /// untaught "pocket" read as the taught "white" with 3 taught signs). A clear read then also needs the chosen sign's
+    /// description distance at or under this bar: 0.33 under 5 signs, 0.40 from 5 to 9, each lowered by
+    /// 0.0273 × ln(examples per sign) (0.30 / 0.37 at 3 examples); no bar from 10 signs on, where the ratio alone kept
+    /// untaught signs at or under 10%. Measured with Tools/signs/studio/teach/teach4.py (INCLUDE signers in the ASL
+    /// encoder, fresh episodes): untaught accepted 8.9% / 9.9% at 3 signs with 1 / 3 examples (12.9% / 14.8% without
+    /// the bar), 7.4% / 8.2% at 5, 7.4% / 9.7% at 7; right reads 77.0% / 87.3% at 3 signs (83.7% / 91.4% without).
+    public static let signCountFromWhichTheRatioAloneIsEnough = 10
+
+    public static func nearestDescriptionBar(taughtSignCount: Int, examplesPerSign: Double) -> Float? {
+        guard taughtSignCount < signCountFromWhichTheRatioAloneIsEnough else { return nil }
+        let loweredForMoreExamples = 0.0273 * log(max(examplesPerSign, 1))
+        let bar = taughtSignCount < fewestSignsMeasured ? 0.33 : 0.40
+        return Float(bar - loweredForMoreExamples)
+    }
+
     /// The description distance at or under which a close call is offered as an unsure reading.
     public static func offerDistanceBar(taughtSignCount: Int, examplesPerSign: Double) -> Float {
         let signs = Double(max(taughtSignCount, fewestSignsMeasured))
@@ -254,7 +271,10 @@ public struct SignTaughtSignMatcher: Equatable, Sendable {
 
         let best = order[0]
         let clearCutRatio = Self.ratio(perSign.map { $0.description }, best) * Self.ratio(perSign.map { $0.motion }, best)
-        if perSign.count >= 2, clearCutRatio <= SignTaughtSignBars.acceptRatioBar(taughtSignCount: perSign.count) {
+        let chosenSignIsNearEnough = SignTaughtSignBars.nearestDescriptionBar(
+            taughtSignCount: perSign.count, examplesPerSign: store.examplesPerSign
+        ).map { perSign[best].description <= $0 } ?? true
+        if perSign.count >= 2, clearCutRatio <= SignTaughtSignBars.acceptRatioBar(taughtSignCount: perSign.count), chosenSignIsNearEnough {
             return .clear(guesses: guesses)
         }
         let nearestDescription = perSign.map { $0.description }.min() ?? .infinity

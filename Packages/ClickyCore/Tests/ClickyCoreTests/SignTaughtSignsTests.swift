@@ -95,6 +95,40 @@ struct SignTaughtSignsTests {
         #expect(SignTaughtSignBars.offerDistanceBar(taughtSignCount: 1_000_000, examplesPerSign: 100) == 0.05)
     }
 
+    @Test func aSmallBookAlsoNeedsTheChosenSignNearEnoughUntilTenSigns() throws {
+        let threeSignsOneExample = try #require(SignTaughtSignBars.nearestDescriptionBar(taughtSignCount: 3, examplesPerSign: 1))
+        let threeSignsThreeEach = try #require(SignTaughtSignBars.nearestDescriptionBar(taughtSignCount: 3, examplesPerSign: 3))
+        let fiveSignsOneExample = try #require(SignTaughtSignBars.nearestDescriptionBar(taughtSignCount: 5, examplesPerSign: 1))
+        let nineSignsThreeEach = try #require(SignTaughtSignBars.nearestDescriptionBar(taughtSignCount: 9, examplesPerSign: 3))
+        #expect(abs(threeSignsOneExample - 0.33) < 0.001)
+        #expect(abs(threeSignsThreeEach - 0.30) < 0.001)
+        #expect(abs(fiveSignsOneExample - 0.40) < 0.001)
+        #expect(abs(nineSignsThreeEach - 0.37) < 0.001)
+        #expect(SignTaughtSignBars.nearestDescriptionBar(taughtSignCount: 10, examplesPerSign: 1) == nil)
+        #expect(SignTaughtSignBars.nearestDescriptionBar(taughtSignCount: 40, examplesPerSign: 3) == nil)
+    }
+
+    /// The 2 Dec "pocket" read as the taught "white": with three taught signs, a stretch whose motion is like one of
+    /// them but whose description is far from all of them was clear-cut by the ratio alone.
+    @Test func withThreeTaughtSignsAStretchFarFromAllOfThemIsNotReadEvenWhenItsMotionMatches() {
+        var store = SignTaughtSignStore(language: .asl)
+        for (index, label) in ["white", "this", "help"].enumerated() {
+            for _ in 0..<3 { store.add(label: label, query: Self.query(Self.basis(index), level: Float(index))) }
+        }
+        let matcher = SignTaughtSignMatcher(store: store)
+        // Description 0.6 toward "white" and 0.8 elsewhere: cosine distance 0.4, over the 0.30 bar for 3 signs × 3.
+        var farDescription = Self.basis(0)
+        farDescription[0] = 0.6
+        farDescription[7] = 0.8
+        #expect(matcher.match(Self.query(farDescription, level: 0)) == .noMatch)
+        // The same motion with a description near "white" is still read clearly.
+        guard case .clear(let guesses) = matcher.match(Self.query(Self.basis(0, plus: [7: 0.05]), level: 0)) else {
+            Issue.record("expected a clear reading")
+            return
+        }
+        #expect(guesses.first?.label == "white")
+    }
+
     // MARK: Store
 
     @Test func theStoreKeepsSignsInTeachingOrderAndRefusesUnusableExamples() throws {
