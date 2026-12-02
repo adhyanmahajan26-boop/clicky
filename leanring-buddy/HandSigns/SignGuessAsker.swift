@@ -342,8 +342,8 @@ enum SignedLineBrainNotes {
 
 // MARK: - The stand-in brain trial (test profile only)
 
-/// `handSigns {action: signsTrial, on: true}` in a test profile: a line for Vello goes to ClickyCore's
-/// `SignStandInBrain` instead of Vello's chat (no model, nothing paid), and the steps it answers with are resolved and
+/// `handSigns {action: signsTrial, on: true}` in a test profile: every signed line (whatever its destination, so nothing
+/// real is ever sent while it's on) goes to ClickyCore's `SignStandInBrain` instead (no model, nothing paid), and the steps it answers with are resolved and
 /// classified by the action runner in a dry run (`actionsRun`'s), never run.
 @MainActor
 enum SignStandInTrial {
@@ -358,15 +358,16 @@ enum SignStandInTrial {
     private(set) static var turns: [[String: Any]] = []
     private(set) static var pendingDryRuns = 0
 
-    /// Takes a line meant for Vello when the trial is on. True when taken.
+    /// Takes every signed line while the trial is on. True when taken.
     static func takes(_ delivery: SignedLineDelivery, to target: SpelledTextDestination) -> Bool {
-        guard isOn, target == .vello, let companionManager = CompanionManager.current else { return false }
+        guard isOn, let companionManager = CompanionManager.current else { return false }
         let section = delivery.promptSection(place: .velloChat)
         let prompt = SignedLineTurnNotes.prompt(delivery.messageForBrain, withSection: section)
         let reply = SignStandInBrain.reply(to: delivery.plainText)
         let turnIndex = turns.count
         turns.append([
             "line": delivery.plainText,
+            "to": target.rawValue,
             "confirmedByYes": delivery.confirmedByYes,
             "promptForTheBrain": prompt,
             "standInReply": reply.text,
