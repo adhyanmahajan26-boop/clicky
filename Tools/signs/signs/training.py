@@ -244,23 +244,44 @@ def train_one_epoch(
     exponential_moving_average: ExponentialMovingAverage,
     device: torch.device,
     gradient_clip_norm: float,
+    epoch_statistics: dict | None = None,
 ) -> float:
     """One pass over the training data. `compute_batch_loss(model, batch on device)` returns the loss.
-    Returns the mean training loss."""
+    Returns the mean training loss. Given a dict as `epoch_statistics`, fills it with how hard the epoch pushed the
+    weights: the global gradient norm before clipping (mean and max over the epoch's steps), the L2 norm of the
+    weights' change over the epoch and that change relative to the weights' norm at the start."""
     model.train()
     loss_total = 0.0
     batch_count = 0
+    gradient_norms = []
+    starting_weights = None
+    if epoch_statistics is not None:
+        starting_weights = [parameter.detach().clone() for parameter in model.parameters()]
     for batch in training_loader:
         batch_on_device = move_to_device(batch, device)
         loss = compute_batch_loss(model, batch_on_device)
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
-        nn.utils.clip_grad_norm_(model.parameters(), gradient_clip_norm)
+        gradient_norm = nn.utils.clip_grad_norm_(model.parameters(), gradient_clip_norm)
+        if epoch_statistics is not None:
+            gradient_norms.append(gradient_norm.detach())
         optimizer.step()
         scheduler.step()
         exponential_moving_average.update(model)
         loss_total += float(loss.detach().cpu())
         batch_count += 1
+    if epoch_statistics is not None and gradient_norms:
+        all_norms = torch.stack(gradient_norms).float().cpu()
+        with torch.no_grad():
+            change_squared = sum(float(((parameter.detach() - start) ** 2).sum().cpu())
+                                 for parameter, start in zip(model.parameters(), starting_weights))
+            start_squared = sum(float((start ** 2).sum().cpu()) for start in starting_weights)
+        epoch_statistics.update(
+            gradient_norm_mean=float(all_norms.mean()),
+            gradient_norm_max=float(all_norms.max()),
+            weight_change_norm=change_squared ** 0.5,
+            weight_change_relative=(change_squared ** 0.5) / max(start_squared ** 0.5, 1e-12),
+        )
     return loss_total / max(batch_count, 1)
 
 
