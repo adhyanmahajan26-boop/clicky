@@ -659,8 +659,9 @@ final class HandSignController: ObservableObject {
             lastLine = message
             return
         }
-        // The gate (ClickyCore SignGuessAsking.swift) is the only way on: a sure line goes now, an unsure one is asked about.
-        switch SignedLineGate.decide(entries: signReader.entries) {
+        // The gate (ClickyCore SignGuessAsking.swift) is the only way on: a sure line goes now, an unsure one is asked about,
+        // with the language's basic words first among close guesses (SignBasicWords.swift; only the order of what is asked).
+        switch SignedLineGate.decide(entries: signReader.entries, settings: .preferringBasics(of: signReader.language)) {
         case .nothingToSend:
             lastLine = "Nothing signed yet."
             publishSignState(at: signReader.lastFrameTime)
