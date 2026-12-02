@@ -9,7 +9,9 @@
 //  second (`SignFrameRate`) → cut to the frames with a hand → 117 features a frame (`SignFeatures`) → fitted to each
 //  model's frame count → the models' scores (`SignStretchScoring`: Core ML in the app and the tools, a fake in tests)
 //  → a word or a finger-spelled word (`SignStretchReading.token`) → the line (`SignedLine`) → sent by itself once the
-//  hands have rested (`SignAutoSend`). Tools/signs/SPEC.md section 3 "Order" is followed step by step.
+//  hands have rested (`SignAutoSend`). Tools/signs/SPEC.md section 3 "Order" is followed step by step. A stretch that
+//  holds a run of signs made without resting is read sign by sign: by the sentence model when there is one, else by
+//  the word model over pieces of it (`SignRunSplitter`, SignRuns.swift).
 //
 //  Scoring can take a while (a word model on 96 frames, a spelling model on 256), so it is split off: `observe`
 //  only finds stretches and hands back a `SignStretchJob`; `SignLiveReader.read(_:scoring:settings:)` is a pure
@@ -126,6 +128,9 @@ public struct SignStretchOutcome: Equatable, Sendable {
     public let taughtSignQuery: SignTaughtSignQuery?
     /// True when a taught sign decided `token` (a clear taught sign, or a close call offered as an unsure reading).
     public let taughtSignWon: Bool
+    /// The signs the word model found one after another in a run of signs made without resting (SignRuns.swift), each
+    /// with its own times; they go on the line instead of `token`. Empty when the stretch was one sign.
+    public let runSigns: [SignRunSign]
 
     public init(
         readerIdentifier: UUID,
@@ -140,7 +145,8 @@ public struct SignStretchOutcome: Equatable, Sendable {
         sentenceTokens: [SignToken] = [],
         sentenceWords: [SignWordGuess] = [],
         taughtSignQuery: SignTaughtSignQuery? = nil,
-        taughtSignWon: Bool = false
+        taughtSignWon: Bool = false,
+        runSigns: [SignRunSign] = []
     ) {
         self.readerIdentifier = readerIdentifier
         self.sequenceNumber = sequenceNumber
@@ -155,10 +161,29 @@ public struct SignStretchOutcome: Equatable, Sendable {
         self.sentenceWords = sentenceWords
         self.taughtSignQuery = taughtSignQuery
         self.taughtSignWon = taughtSignWon
+        self.runSigns = runSigns
     }
 
-    /// True when the sentence model's words went on the line.
-    public var isReadAsARunOfSigns: Bool { !sentenceTokens.isEmpty }
+    /// True when the sentence model's words, or the signs found in a run, went on the line.
+    public var isReadAsARunOfSigns: Bool { !sentenceTokens.isEmpty || !runSigns.isEmpty }
+}
+
+/// One sign found in a run of signs: what it was read as, when, and the word model's guesses for it.
+public struct SignRunSign: Equatable, Sendable {
+    public let token: SignToken
+    public let startTime: Double
+    public let endTime: Double
+    public let wordGuesses: [SignWordGuess]
+    /// True when a taught sign decided `token`.
+    public let taughtSignWon: Bool
+
+    public init(token: SignToken, startTime: Double, endTime: Double, wordGuesses: [SignWordGuess], taughtSignWon: Bool = false) {
+        self.token = token
+        self.startTime = startTime
+        self.endTime = endTime
+        self.wordGuesses = wordGuesses
+        self.taughtSignWon = taughtSignWon
+    }
 }
 
 // MARK: - The line as shown
@@ -345,6 +370,16 @@ public struct SignLiveReader {
                 events.append(.couldNotRead(reason))
                 continue
             }
+            if !nextOutcome.runSigns.isEmpty {
+                // A run of signs found by the word model: one entry per sign, in order, each with its own times.
+                for runSign in nextOutcome.runSigns {
+                    let entry = SignLiveLineEntry(token: runSign.token, startTime: runSign.startTime, endTime: runSign.endTime,
+                                                  wordGuesses: runSign.wordGuesses, spelling: nil)
+                    entries.append(entry)
+                    events.append(.read(entry))
+                }
+                continue
+            }
             if nextOutcome.isReadAsARunOfSigns {
                 // A run of signs read by the sentence model: one entry per word, in order.
                 for sentenceToken in nextOutcome.sentenceTokens {
@@ -420,7 +455,7 @@ public struct SignLiveReader {
                             taughtSigns: SignTaughtSignMatcher? = nil, keepsTaughtSignQuery: Bool = false) -> SignStretchOutcome {
         func outcome(token: SignToken?, wordGuesses: [SignWordGuess] = [], spelling: SignSpelledGuess? = nil, framesRead: Int, couldNotRead: String? = nil,
                      sentenceTokens: [SignToken] = [], sentenceWords: [SignWordGuess] = [],
-                     taughtSignQuery: SignTaughtSignQuery? = nil, taughtSignWon: Bool = false) -> SignStretchOutcome {
+                     taughtSignQuery: SignTaughtSignQuery? = nil, taughtSignWon: Bool = false, runSigns: [SignRunSign] = []) -> SignStretchOutcome {
             SignStretchOutcome(
                 readerIdentifier: job.readerIdentifier,
                 sequenceNumber: job.sequenceNumber,
@@ -434,7 +469,8 @@ public struct SignLiveReader {
                 sentenceTokens: sentenceTokens,
                 sentenceWords: sentenceWords,
                 taughtSignQuery: taughtSignQuery,
-                taughtSignWon: taughtSignWon
+                taughtSignWon: taughtSignWon,
+                runSigns: runSigns
             )
         }
 
@@ -520,8 +556,58 @@ public struct SignLiveReader {
                 }
             }
         }
+        // Not finger-spelling, not one sure word, and not read as a run by the sentence model: the word model looks for a
+        // run of signs in it (SignRuns.swift). Never while teaching, where a stretch is one example of one sign.
+        var runSigns: [SignRunSign] = []
+        let sentenceModelReadARun = !sentenceTokens.isEmpty
+        let isSpelled: Bool = { if case .spelled? = token { return true } else { return false } }()
+        let isOneSureWord: Bool = { if case .word? = token { return true } else { return false } }()
+        if effectiveSettings.readsRunsOfSigns, !sentenceModelReadARun, !isSpelled, !keepsTaughtSignQuery,
+           !isOneSureWord || effectiveSettings.runs.looksForARunInAStretchReadAsAWord,
+           keptSeconds >= effectiveSettings.runs.shortestStretchToSplitSeconds {
+            runSigns = readRunOfSigns(featureClip: featureClip, frameTimes: Array(atModelRate.times[firstKeptFrame...lastKeptFrame]),
+                                      scoring: scoring, settings: effectiveSettings, taughtSigns: taughtSigns)
+        }
         return outcome(token: token, wordGuesses: wordGuesses, spelling: spelling, framesRead: keptFrames.count,
-                       sentenceTokens: sentenceTokens, sentenceWords: sentenceWords, taughtSignQuery: taughtSignQuery)
+                       sentenceTokens: sentenceTokens, sentenceWords: sentenceWords, taughtSignQuery: taughtSignQuery, runSigns: runSigns)
+    }
+
+    /// The signs of a run made without resting, when the word model finds two or more in the stretch (SignRuns.swift):
+    /// each read as a lone sign is (the same threshold and alternatives), then by the taught signs on its own frames.
+    /// Empty when it finds fewer than two.
+    static func readRunOfSigns(featureClip: SignFeatureClip, frameTimes: [Double], scoring: SignStretchScoring,
+                               settings: SignReadingSettings, taughtSigns: SignTaughtSignMatcher?) -> [SignRunSign] {
+        guard let wordModelFrameCount = scoring.wordModelFrameCount, featureClip.frameCount == frameTimes.count else { return [] }
+        let cutPlaces = SignRunSplitter.cutPlaces(speeds: SignRunSplitter.handSpeeds(of: featureClip), settings: settings.runs)
+        let pieces = SignRunSplitter.pieces(
+            cutPlaces: cutPlaces,
+            longestFrames: wordModelFrameCount,
+            settings: settings.runs,
+            leastWordProbability: max(settings.runs.leastPieceProbability ?? settings.leastWordProbability, settings.leastWordProbability)
+        ) { startFrame, endFrame in
+            guard let pieceClip = SignRunSplitter.piece(of: featureClip, startFrame: startFrame, endFrame: endFrame) else { return nil }
+            let fitted = SignFeatures.fitted(pieceClip, toFrameCount: wordModelFrameCount)
+            guard let scores = try? scoring.wordScores(features: fitted.values, mask: fitted.mask) else { return nil }
+            return SignWordScores.topGuesses(scores: scores, labels: scoring.wordLabels, count: wordGuessesKept)
+        }
+        guard pieces.count >= 2 else { return [] }
+        return pieces.compactMap { piece in
+            let pieceSeconds = frameTimes[piece.endFrame - 1] - frameTimes[piece.startFrame]
+            let pieceClip = SignRunSplitter.piece(of: featureClip, startFrame: piece.startFrame, endFrame: piece.endFrame)
+            let facts = pieceClip.map { SignStretchFacts(clip: $0, seconds: pieceSeconds) }
+                ?? SignStretchFacts(seconds: pieceSeconds, shareOfFramesWithRightHand: 0, shareOfFramesWithLeftHand: 0, busierHandWristTravelInBodySizes: 0)
+            guard var token = SignStretchReading.token(wordGuesses: piece.guesses, spelling: nil, facts: facts, settings: settings) else { return nil }
+            var taughtSignWon = false
+            if let taughtSigns, !taughtSigns.isEmpty, let pieceClip, let query = taughtSignQuery(featureClip: pieceClip, scoring: scoring) {
+                let taughtReading = taughtSigns.reading(dictionaryToken: token, query: query)
+                if let taughtToken = taughtReading.token {
+                    token = taughtToken
+                    taughtSignWon = taughtReading.taughtSignWon
+                }
+            }
+            return SignRunSign(token: token, startTime: frameTimes[piece.startFrame], endTime: frameTimes[piece.endFrame - 1],
+                               wordGuesses: piece.guesses, taughtSignWon: taughtSignWon)
+        }
     }
 
     private static func readMovingLetters(featureClip: SignFeatureClip, frameCount: Int, scoring: SignStretchScoring) throws -> SignSpelledGuess {
