@@ -6,7 +6,7 @@
 #        run_words_recipe.sh <run name> <asl|isl> <epochs> <packed data folder> <folder holding fold0-data..fold2-data>
 # The data folder is used as it is (an existing packed snapshot, so nothing is copied). The fold data folders are
 # linked from an earlier run of the same data (held-out words depend only on the data's words and seed 0), so they
-# aren't packed again. Resumable: run it again with the same arguments.
+# aren't packed again; pass "new" to build them from this data. Resumable: run it again with the same arguments.
 set -eu
 NAME=$1; LANGUAGE=$2; EPOCHS=$3; DATA=$4; FOLD_DATA_FROM=$5
 REPO=${0:A:h:h:h}
@@ -34,6 +34,10 @@ train() {  # <run folder> <data folder> [more]
     $PY -m signs.train_words --data $data --language $LANGUAGE --output $run --epochs $EPOCHS $recipe "$@"
   fi
 }
+if [[ $FOLD_DATA_FROM == new ]]; then
+  $PY -m signs.unknown_signs folds --data $DATA --language $LANGUAGE --output $FOLDS --prepare-only
+  FOLD_DATA_FROM=$FOLDS
+fi
 echo "$(date '+%F %T') training $NAME and its 3 folds"
 train $RUN $DATA $seed_arguments > $RUN.train.log 2>&1 &
 for fold in 0 1 2; do
