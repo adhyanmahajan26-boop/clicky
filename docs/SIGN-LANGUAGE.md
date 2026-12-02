@@ -191,6 +191,32 @@ swift run -c release fingerspell-eval teach <folder> 5                      # te
 swift run -c release fingerspell-eval shapes <folder>                       # each sign's middle shape, as Swift
 ```
 
+## Pick a guess (December 2026)
+
+When Sign to text isn't sure of a line, nothing is sent: the panel asks first (guess and ask, ClickyCore
+`SignLanguage/SignGuessAsking.swift`). When one sign alone is in doubt and the reader has two or more plausible
+words for it, the question shows them as up to three numbered guesses, likeliest first ("Open …?" then
+`1 safari` `2 sarah` `3 sorry`; `SignGuessPicking.swift`). A click, keys 1 / 2 / 3, Return or a held thumbs up
+(the first guess) sends that line with the pick as a plain word, marked as confirmed and kept as a correction with the
+guesses shown; Escape, a held thumbs down or Sign again sends nothing. The keys work only while the question shows,
+and the thumbs are the question's own hold, so quick commands and signing read as before. Two or more unsure signs
+keep the yes/no question that offers whole readings. A guess shows from 0.05 likely (the read word always). Measured
+with `sign-eval ask` (the shipped gate, 2 Dec 2026; "right" is the signed word among the guesses shown):
+
+| Set | Clips | Asked | Row shows (of asked) | Guesses shown | Right first (of rows) | Right among shown (of rows) | Right among shown (of asked) |
+|---|---|---|---|---|---|---|---|
+| ASL strangers, tuning | 115 | 76.5% | 63.6% | 2.43 | 26.8% | 39.3% | 25.0% |
+| ISL strangers, tuning | 12 | 75.0% | 66.7% | 2.83 | 33.3% | 50.0% | 33.3% |
+| PopSign test (500) | 500 | 52.2% | 63.6% | 2.42 | 49.4% | 75.9% | 48.3% |
+| INCLUDE test | 815 | 21.2% | 43.4% | 2.12 | 73.3% | 97.3% | 42.2% |
+| ASL never-taught | 6 | 100% | 66.7% | 2.25 | 0% | 0% | 0% |
+| ISL never-taught | 5 | 80.0% | 25.0% | 3.00 | 0% | 0% | 0% |
+
+At a 0.12 bar the row showed on about half as many asked clips (PopSign right among shown, of asked: 28.4%; ASL
+strangers 11.4%) with the same share right per row. For never-taught signs every row is wrong, as it should be, and
+the person dismisses it; nothing is sent. The stranger and never-taught sets are small (12, 6 and 5 clips), so read
+those rows as rough. Asked clips the row doesn't cover keep the yes/no question (one guess, or two unsure signs).
+
 ## Hand quick commands (December 2026)
 
 Twelve easy one-hand gestures for what is hard to sign, on in Sign to text (beside the signing) and in Hand shortcuts
