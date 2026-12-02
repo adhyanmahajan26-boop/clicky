@@ -1764,6 +1764,18 @@ final class CompanionManager: ObservableObject {
             turnOptions.onTurnFinished?(nil, nil)
             return
         }
+        // "start sign to text", "stop hand signs": Accessibility mode by voice, for someone who can't use their hands
+        // (ClickyCore AccessibilityVoiceCommand; whole words only, so a question about sign language still gets asked).
+        if turnOptions.extraUserText == nil, turnOptions.forcedModeHint == nil,
+           let accessibilityVoiceCommand = AccessibilityVoiceCommand.parse(transcript) {
+            let replyLine = handSignController.perform(accessibilityVoiceCommand)
+            showHandsFreeStatusMessage(replyLine)
+            if turnOptions.speaksResponse {
+                Task { try? await speechOutputClient.speakText(replyLine) }
+            }
+            turnOptions.onTurnFinished?(nil, nil)
+            return
+        }
         // P7: "stop listening" / "start listening" switch the wake word (push-to-talk or a wake turn).
         if turnOptions.extraUserText == nil, let wakeListeningCommand = WakeListeningCommand.parse(transcript) {
             performWakeListeningCommand(wakeListeningCommand, speaks: turnOptions.speaksResponse)

@@ -233,6 +233,7 @@ struct SignTaughtCommandsSettingsRows: View {
                     .buttonStyle(.bordered)
                     .pointerCursor()
                     .help("Forget this sign and its examples")
+                    .accessibilityLabel("Delete the sign for \(label)")
             }
         }
     }

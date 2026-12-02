@@ -47,6 +47,8 @@ final class HandSignController: ObservableObject {
         static let signsAutoSendSeconds = "v5.handSigns.signs.autoSendSeconds"
         /// Set once the person closes the panel's first-run tips (how to sit and sign), so they don't come back.
         static let firstRunTipsDismissed = "v5.handSigns.firstRunTipsDismissed"
+        /// Type to speak's saved phrases, a JSON array of strings (ClickyCore `SpokenPhraseBook`).
+        static let typeToSpeakPhrases = "v5.handSigns.typeToSpeak.phrases"
     }
 
     /// Sign to text sends the line by itself once the hands have rested this long, unless the owner chose otherwise.
@@ -110,6 +112,11 @@ final class HandSignController: ObservableObject {
         set { UserDefaults.standard.set(HandSignPhrases.encode(newValue), forKey: Keys.phrases) }
     }
 
+    static var spokenPhraseBook: SpokenPhraseBook {
+        get { SpokenPhraseBook.decode(UserDefaults.standard.string(forKey: Keys.typeToSpeakPhrases)) }
+        set { UserDefaults.standard.set(newValue.encode(), forKey: Keys.typeToSpeakPhrases) }
+    }
+
     static var showsCameraPicture: Bool {
         get { UserDefaults.standard.object(forKey: Keys.showsCameraPicture) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: Keys.showsCameraPicture) }
@@ -117,6 +124,9 @@ final class HandSignController: ObservableObject {
 
     /// The camera is on and reading.
     @Published private(set) var isRunning = false
+    /// The Accessibility mode switch as saved, published so Settings follows the panel's close button and spoken
+    /// commands ("stop hand signs") as well as its own switch.
+    @Published private(set) var isSwitchedOn = HandSignController.isEnabled
     /// A hand is in the picture right now.
     @Published private(set) var handIsVisible = false
     /// The sign the current frame shows, before it's been held long enough.
@@ -269,6 +279,7 @@ final class HandSignController: ObservableObject {
     /// The Settings switch.
     func setEnabled(_ isOn: Bool) {
         UserDefaults.standard.set(isOn, forKey: Keys.enabled)
+        isSwitchedOn = isOn
         if isOn {
             Task { await turnOn() }
         } else {
@@ -435,10 +446,12 @@ final class HandSignController: ObservableObject {
         case .vello:
             BotsStore.shared.send(SpelledTextMessage.forVello(text), command: text, to: "theo")
             lastLine = "To Vello: \(text)"
+            showVelloChatAnswerOnThePanel(sentAt: Date())
         case .pointerAssistant where SpelledTextRouting.goesToVelloCall(target, velloIsOn: TheoProducts.isOn(.theo)):
             // Vello on a call sees the screen and does it, the same as if it had been said.
             TheoCallController.start(activates: false, openingWords: SpelledTextMessage.forVello(text))
             lastLine = "To Vello on the call: \(text)"
+            showCallAnswerOnThePanel()
         case .pointerAssistant:
             companionManager?.sendTranscriptToClaudeWithScreenshot(transcript: text)
             lastLine = "To Pointer Assistant: \(text)"
@@ -687,10 +700,12 @@ final class HandSignController: ObservableObject {
             SignedLineBrainNotes.expect(delivery, place: .velloChat)
             BotsStore.shared.send(messageForBrain, command: plainText, to: "theo")
             lastLine = "To Vello: \(plainText)"
+            showVelloChatAnswerOnThePanel(sentAt: Date())
         case .pointerAssistant where SpelledTextRouting.goesToVelloCall(target, velloIsOn: TheoProducts.isOn(.theo)):
             SignedLineBrainNotes.expect(delivery, place: .seesTheScreen)
             TheoCallController.start(activates: false, openingWords: messageForBrain)
             lastLine = "To Vello on the call: \(plainText)"
+            showCallAnswerOnThePanel()
         case .pointerAssistant:
             companionManager?.sendTranscriptToClaudeWithScreenshot(transcript: messageForBrain)
             lastLine = "To Pointer Assistant: \(plainText)"
@@ -929,6 +944,72 @@ final class HandSignController: ObservableObject {
         case .speak(let words):
             Task { try? await companionManager.speechOutputClient.speakText(words) }
             return words
+        }
+    }
+
+    // MARK: - Vello's answer on the panel
+
+    /// For someone who can't hear: Vello's answer to the line just sent, as words on the panel's last line (ClickyCore
+    /// `VelloAnswerOnPanel`), not only in a chat window they may not have open or a voice they can't hear. Follows
+    /// the answer until the next line is sent.
+    private var velloAnswerWatcher: AnyCancellable?
+
+    private func showVelloChatAnswerOnThePanel(sentAt: Date) {
+        velloAnswerWatcher = BotsStore.shared.$conversations
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] conversations in
+                guard let answer = conversations["theo"]?.messages.last(where: { $0.author == "theo" && $0.at >= sentAt }),
+                      let answerLine = VelloAnswerOnPanel.line(answerText: answer.text) else { return }
+                self?.lastLine = answerLine
+            }
+    }
+
+    private func showCallAnswerOnThePanel() {
+        velloAnswerWatcher = nil
+        // The call's session is made in `start`, or a moment later once the microphone is allowed: look on the next turn.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let session = TheoCallController.session else { return }
+            let linesAlreadyThere = session.lines.count
+            let botName = session.botName
+            self.velloAnswerWatcher = session.$lines
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] lines in
+                    guard lines.count > linesAlreadyThere,
+                          let answer = lines.dropFirst(linesAlreadyThere).last(where: { $0.who == .theo && !$0.text.isEmpty }),
+                          let answerLine = VelloAnswerOnPanel.line(answerText: answer.text, speakerName: botName) else { return }
+                    self?.lastLine = answerLine
+                }
+        }
+    }
+
+    // MARK: - Type to speak
+
+    /// Type to speak (Settings › Accessibility): a typed line or a saved phrase is said out loud the way Speak for me
+    /// says a sign's phrase, and shown big on the hand sign panel while it's up so the person across the desk can read
+    /// it too. Works with Accessibility mode off. Returns false when there was nothing to say.
+    @discardableResult
+    func speakTypedWords(_ typedText: String) -> Bool {
+        guard let wordsToSay = TypedSpeech.wordsToSay(typedText) else { return false }
+        let line = run(.speak(wordsToSay))
+        if !line.isEmpty { lastLine = line }
+        return !line.isEmpty
+    }
+
+    // MARK: - Spoken commands
+
+    /// "start sign to text", "stop hand signs" (ClickyCore `AccessibilityVoiceCommand`), from Pointer Assistant's
+    /// push-to-talk, wake word or hands-free words. Returns what to show and say back.
+    func perform(_ voiceCommand: AccessibilityVoiceCommand) -> String {
+        switch voiceCommand {
+        case .turnOn(let chosenMode):
+            if let chosenMode { mode = chosenMode }
+            let wasAlreadyOn = isSwitchedOn
+            if !wasAlreadyOn { setEnabled(true) }
+            return wasAlreadyOn ? "\(mode.displayName) is on." : "Turning on \(mode.displayName)."
+        case .turnOff:
+            guard isSwitchedOn else { return "Accessibility mode is already off." }
+            setEnabled(false)
+            return "Accessibility mode is off."
         }
     }
 

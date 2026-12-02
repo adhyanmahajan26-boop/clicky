@@ -257,6 +257,76 @@ hold. Not measured: how often the gestures are caught when meant, on real people
 the shapes are read on real hands (thumb up shows in 4 % of FSboard's one-hand frames, a fist in 19 %), and every
 gesture fires on made-up hands in the unit tests.
 
+## Wider accessibility (December 2026)
+
+An audit of Settings › Accessibility and the hand sign panel for people who can't speak, can't hear, or can't use
+their hands, with what was built the same night and what is left. Sizes: S under 2 hours, M half a day to a day, L
+more than a day.
+
+### 1. Someone who can't speak
+
+- **Before:** Speak for me (`HandSignMode.speakForMe`, `HandSignController.run(.speak)`) says the phrase of nine fixed
+  hand shapes (`HandSignPhrases`, editable in Settings) through `speechOutputClient.speakText` and shows it big on
+  the panel. There was no way to type a line for Vello to say.
+- **Built:** Type to speak, a section of its own on Settings › Accessibility (`HandSigns/TypeToSpeakViews.swift`):
+  type and press Return (or Say) and Vello says it through the same path (`HandSignController.speakTypedWords`),
+  shown on the panel while it's up; Save keeps a phrase to say again with one click, Remove takes it off. Accessibility
+  mode doesn't need to be on. The phrases are ClickyCore `SpokenPhraseBook` (`HandSigns/TypeToSpeak.swift`, key
+  `v5.handSigns.typeToSpeak.phrases`): six starting phrases until something is saved, no duplicates in any case or
+  spacing, at most 40 (a full book refuses instead of dropping one), a typed line cut to 400 characters
+  (`TypedSpeech`). Tests: `TypeToSpeakTests` (no test plays sound).
+- **Left:** Type to speak on the hand sign panel or the menu bar panel, so it's reachable without opening Settings
+  (S-M, 2-4 h; the panel never takes the keyboard today, so it needs the same key-taking as the yes/no question).
+  A global shortcut that opens a type-to-speak box over any app (M, 4-6 h). Saying a typed line into a call, so the
+  person on the call hears it (M, 4 h: `TheoCallSession` would need to play it as the owner, not Vello).
+
+### 2. Someone who can't hear
+
+- **Before:** a line to Vello's chat is answered in the chat window as text (which may be closed); on a call
+  (`TheoCallController`) the answer is spoken and written in the call window's transcript at 14 pt; sent to Pointer
+  Assistant it is spoken with the caption bubble by the pointer (`CaptionBubbleLayer`), which goes when the voice
+  ends. The panel itself only said "To Vello: …".
+- **Built:** Vello's answer now replaces "To Vello: …" on the panel's last line, from Vello's chat or the call
+  (`HandSignController.showVelloChatAnswerOnThePanel` / `showCallAnswerOnThePanel`, until the next line is sent),
+  made readable by ClickyCore `VelloAnswerOnPanel` (control lines such as `[CLICKY: …]` and markdown marks out, one
+  line, cut at a word at 220 characters). Tests: `VelloAnswerOnPanelTests`.
+- **Left:** In Sign to text and Spell to text that last line is small (12 pt, two lines); a big answer area on the
+  panel that grows the panel (M, 3-4 h, touches `HandSignPanel.swift`'s layout and heights, so after the guess UI
+  work lands). Pointer Assistant's spoken answers mirrored to the panel too (S, 1-2 h: `captionState` or
+  `lastAnswerText`). A "captions stay" setting so caption bubbles don't vanish with the voice (M). A visual flash
+  for Vello's spoken prompts and countdown confirms, which today rely on hearing "yes?" (M).
+
+### 3. Someone who can't use their hands
+
+- **Before:** voice reaches Pointer Assistant (push-to-talk needs a key; the wake word and hands-free session don't),
+  whose fixed commands are `HandsFreeVoiceCommand` (wait, go, capture, slower, faster, clear, copy that, done) and
+  `WakeListeningCommand`; anything else is asked of the brain, which can click through Settings with countdowns.
+  Nothing spoken turned Accessibility mode or its modes on or off.
+- **Built:** ClickyCore `AccessibilityVoiceCommand` (`HandSigns/AccessibilityVoiceCommands.swift`), checked in
+  `CompanionManager`'s turn before the brain: "start sign to text", "switch to spell to text", "turn on speak for
+  me", "hand shortcuts on", "turn on accessibility mode", "stop hand signs", "accessibility mode off". Whole words
+  only and the verb is required, so "sign to text" alone or "how do I start sign to text" still goes to Pointer
+  Assistant. The answer is shown and, when the turn speaks, said. The Settings switch now follows the controller
+  (`HandSignController.isSwitchedOn`), so it also shows the panel's close button and a spoken stop. Tests:
+  `AccessibilityVoiceCommandTests`.
+- **Left:** The same commands on a call with Vello (S, 1-2 h: `TheoCallSession` has its own word checks). Spoken
+  Send / Undo / Clear for Sign to text and Spell to text, and "type to speak <words>" (S, 2 h each). Choosing the sign
+  language and where lines go by voice (S). Quick commands already cover click, scroll and back with one hand.
+
+### 4. VoiceOver and keyboard
+
+- **Fixed (labels only, nothing moves):** panel: camera picture and close buttons were read as their symbol names,
+  the header emoji and the sign chip's emoji were read, the camera-on dot had no label, the four mode buttons and
+  ASL / ISL didn't say which was chosen (now `.isSelected`), an unclear "?" chip now says "Unclear sign", the
+  signing dot and its word read as one. Settings: both "Send to" pickers are now "Spell to text: send to" and "Sign to
+  text: send to", the send-by-itself stepper has a label and value, the teach field, each sign's phrase field, Forget
+  and Delete say which sign they are for, emoji are hidden. The quick-commands strip's hand icon is hidden.
+- **Left:** The panel can't be reached by keyboard: it never takes focus (on purpose, so typing into the app in
+  front isn't broken). A shortcut that gives it the keyboard with Tab between its buttons and Esc to give it back
+  (M, 4-6 h). VoiceOver announcements when a sign is read or an answer arrives (`AccessibilityNotification
+  .Announcement`, S, 1-2 h). The camera picture has no description beyond the chip (S). An audit of the rest of
+  Settings and the call window with VoiceOver running on a real Mac (M, half a day; this audit was from the code).
+
 ## Data and credits
 
 The models were trained on (and ISL-CSLTR is used only to measure), each under CC BY 4.0:
