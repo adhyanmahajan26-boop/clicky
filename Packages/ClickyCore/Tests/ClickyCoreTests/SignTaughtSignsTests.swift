@@ -75,9 +75,12 @@ struct SignTaughtSignsTests {
     // MARK: Bars
 
     @Test func theClearCutBarFollowsTheMeasuredBarsAndStopsAtFiftySigns() {
-        #expect(abs(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 20) - 0.572) < 0.002)
-        #expect(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 5) < SignTaughtSignBars.acceptRatioBar(taughtSignCount: 20))
-        #expect(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 20) < SignTaughtSignBars.acceptRatioBar(taughtSignCount: 50))
+        #expect(abs(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 10) - 0.466) < 0.002)
+        #expect(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 5) < SignTaughtSignBars.acceptRatioBar(taughtSignCount: 10))
+        #expect(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 10) < SignTaughtSignBars.acceptRatioBar(taughtSignCount: 20))
+        // From 18 signs on it is held at the highest bar that kept every measured case at 10% untaught or under.
+        #expect(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 20) == SignTaughtSignBars.highestAcceptRatioBar)
+        #expect(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 50) == 0.55)
         #expect(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 50) == SignTaughtSignBars.acceptRatioBar(taughtSignCount: 400))
         #expect(SignTaughtSignBars.acceptRatioBar(taughtSignCount: 1) == SignTaughtSignBars.acceptRatioBar(taughtSignCount: 5))
     }

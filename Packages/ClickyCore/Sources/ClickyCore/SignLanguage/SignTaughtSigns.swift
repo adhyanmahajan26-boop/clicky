@@ -120,17 +120,22 @@ public enum SignTaughtSignMotion {
 /// Fitted to the leave-one-signer-out bars measured for 5, 10, 20, 35 and 50 taught signs with 1–3 examples each
 /// (~/sign-data/access/teach/bars-by-size.txt). With more taught signs, the nearest other sign is nearer for every
 /// stretch, so the clear-cut ratio of an untaught sign rises too and the bar that keeps 10% of untaught signs out
-/// rises with it (0.36 at 5 signs, 0.71 at 50; capped there). The closeness needed to offer guesses at all tightens
-/// with more signs and more examples (more chances for an untaught sign to land near one), and keeps tightening past
-/// 50 signs, down to a floor.
+/// rises with it (0.36 at 5 signs), but never past `highestAcceptRatioBar`. The closeness needed to offer guesses at
+/// all tightens with more signs and more examples (more chances for an untaught sign to land near one), and keeps
+/// tightening past 50 signs, down to a floor.
 public enum SignTaughtSignBars {
     public static let fewestSignsMeasured = 5
     public static let mostSignsMeasured = 50
+    /// The log fit overshoots the measured bars from about 20 signs on: checked with both ISL encoders and the ASL
+    /// one (2 Dec 2026, ~/sign-data/access/teach-cam-lb/bar-check.md), the uncapped bar let in 11-19% of untaught signs
+    /// at 35-50 signs. The highest bar that kept every measured case at or under 10% was 0.553 (INCLUDE signs in the
+    /// ASL encoder, 35 signs, 2 examples each); 0.55 keeps them all under it, from 18 taught signs on.
+    public static let highestAcceptRatioBar: Float = 0.55
 
     /// The clear-cut ratio at or under which a taught sign is read.
     public static func acceptRatioBar(taughtSignCount: Int) -> Float {
         let signs = Double(min(max(taughtSignCount, fewestSignsMeasured), mostSignsMeasured))
-        return Float(0.111 + 0.154 * log(signs))
+        return min(Float(0.111 + 0.154 * log(signs)), highestAcceptRatioBar)
     }
 
     /// The description distance at or under which a close call is offered as an unsure reading.
