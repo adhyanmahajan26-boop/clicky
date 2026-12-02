@@ -109,7 +109,8 @@ def main():
         for stretch in stretches:
             if stretch["clip_id"] in per_clip:
                 per_clip[stretch["clip_id"]]["stretches"].append(
-                    [stretch["kind"], stretch["text"], stretch["top_word"], float(stretch["top_word_probability"])])
+                    [stretch["kind"], stretch["text"], stretch["top_word"], float(stretch["top_word_probability"]),
+                     stretch.get("guesses", "")])
         report["sets"][name] = {"folder": str(folder), "neverTaught": never_taught, "signEval": summary,
                                 "rows": rows_at_bars(manifest_rows, stretches, basic_labels, bars, never_taught),
                                 "clips": per_clip}
