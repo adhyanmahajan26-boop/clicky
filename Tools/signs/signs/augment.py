@@ -74,6 +74,9 @@ class AugmentSettings:
     # ...and uneven speed within the sign.
     time_warp_probability: float = 0.0
     largest_time_warp: float = 0.5
+    # ...and the camera turned a little to one side (a horizontal keystone: height changes with x in the picture).
+    camera_turn_probability: float = 0.0
+    largest_camera_turn: float = 0.15
     # Changes of the camera, not the person (off unless asked for, see `with_camera_changes`). Measured on INCLUDE
     # and PopSign test clips read by the app: a laptop's head-and-chest picture took ISL from 77.7% right to 3-8%,
     # a dim camera's uneven frames 77.7 -> 57.1%, a sign held 2.5 s at its end PopSign 40.4 -> 23.0%.
@@ -119,15 +122,30 @@ class AugmentSettings:
         return dataclasses.replace(self, **{changes[name]: probability for name in names})
 
     def with_person_changes(self, names: list[str], probability: float = 0.5) -> "AugmentSettings":
-        """A copy with the named person-changes turned on: bones, hand_turn, perspective, time_warp."""
+        """A copy with the named person-changes turned on: bones, hand_turn, perspective, time_warp, camera_turn,
+        speed, hand_dropout.
+
+        bones, hand_turn, perspective, time_warp and camera_turn get `probability`. Two are stronger versions of
+        augmentations every run already has: speed (the whole sign 0.7x to 1.4x, normally half the clips) on 80% of
+        clips, and hand_dropout (one hand lost for a few frames, normally 30% of clips, up to 6 frames) on 50% of
+        clips, up to 10 frames (a third of a second). Left-handed signing needs no name: every run mirrors half the
+        clips (`mirror_probability`), since the features keep the signer's right and left hands apart."""
         import dataclasses
 
-        changes = {"bones": "bone_length_probability", "hand_turn": "hand_turn_probability",
-                   "perspective": "perspective_probability", "time_warp": "time_warp_probability"}
+        changes = {"bones": {"bone_length_probability": probability},
+                   "hand_turn": {"hand_turn_probability": probability},
+                   "perspective": {"perspective_probability": probability},
+                   "time_warp": {"time_warp_probability": probability},
+                   "camera_turn": {"camera_turn_probability": probability},
+                   "speed": {"time_scale_probability": 0.8},
+                   "hand_dropout": {"hand_drop_probability": 0.5, "longest_hand_drop_frames": 10}}
         unknown = [name for name in names if name not in changes]
         if unknown:
             raise ValueError(f"unknown person changes {unknown}; choose from {sorted(changes)}")
-        return dataclasses.replace(self, **{changes[name]: probability for name in names})
+        replacements = {}
+        for name in names:
+            replacements.update(changes[name])
+        return dataclasses.replace(self, **replacements)
 
 
 def _seen_mask(landmarks: np.ndarray) -> np.ndarray:
@@ -374,6 +392,21 @@ def change_camera_height(landmarks: np.ndarray, strength: float) -> np.ndarray:
     return _zero_missing_points(changed.astype(np.float32))
 
 
+def turn_camera(landmarks: np.ndarray, strength: float, picture_aspect: float = 1.0) -> np.ndarray:
+    """A camera turned a little to one side: things on the side it turns towards come nearer (taller about the
+    shoulder line) and the other side goes further (shorter), and widths shrink a little as the body is seen at an
+    angle. `strength` > 0 turns towards larger x; about 0.15 is a turn of about 10 degrees."""
+    changed = landmarks.astype(np.float64, copy=True)
+    centre = shoulder_centre(landmarks)
+    seen = changed[:, :, CONFIDENCE] > 0
+    sideways = (changed[:, :, 0] - centre[0]) * picture_aspect
+    height_factor = 1.0 + strength * sideways
+    width_factor = 1.0 - abs(strength) / 2
+    changed[:, :, 1] = np.where(seen, centre[1] + (changed[:, :, 1] - centre[1]) * height_factor, 0.0)
+    changed[:, :, 0] = np.where(seen, centre[0] + (changed[:, :, 0] - centre[0]) * width_factor, 0.0)
+    return _zero_missing_points(changed.astype(np.float32))
+
+
 def warp_time(landmarks: np.ndarray, generator: np.random.Generator, strength: float) -> np.ndarray:
     """Uneven speed within the sign: the same number of frames, but some parts played faster and some slower (a
     smooth random speed curve), each new frame between its two nearest source frames as `resample_time` does."""
@@ -557,6 +590,9 @@ def augment_clip_and_picture(
                                   picture_aspect)
     if _happens(generator, settings.perspective_probability):
         augmented = change_camera_height(augmented, generator.uniform(-settings.largest_perspective, settings.largest_perspective))
+    if _happens(generator, settings.camera_turn_probability):
+        augmented = turn_camera(augmented, generator.uniform(-settings.largest_camera_turn, settings.largest_camera_turn),
+                                picture_aspect)
     if generator.random() < settings.rotation_probability:
         augmented = rotate(
             augmented,

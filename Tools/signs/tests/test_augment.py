@@ -168,6 +168,24 @@ def test_camera_height_narrows_what_is_lower_in_the_picture():
     assert abs(changed[0, 49, 0] - 0.5) < abs(clip[0, 49, 0] - 0.5)
 
 
+def test_camera_turn_makes_the_near_side_taller_and_the_far_side_shorter():
+    from signs.augment import turn_camera
+    clip = _standing_person()
+    turned = turn_camera(clip, 0.5)
+    # the shoulders sit on the shoulder line: only their widths change
+    np.testing.assert_allclose(turned[:, [LEFT_SHOULDER, RIGHT_SHOULDER], 1], clip[:, [LEFT_SHOULDER, RIGHT_SHOULDER], 1], atol=1e-6)
+    centre_x = (clip[0, LEFT_SHOULDER, 0] + clip[0, RIGHT_SHOULDER, 0]) / 2
+    shoulder_y = clip[0, LEFT_SHOULDER, 1]
+    larger_x_elbow, smaller_x_elbow = (49, 50) if clip[0, 49, 0] > centre_x else (50, 49)
+    # the elbow on the side turned towards hangs further below the shoulders, the other one less far
+    assert turned[0, larger_x_elbow, 1] - shoulder_y > clip[0, larger_x_elbow, 1] - shoulder_y
+    assert turned[0, smaller_x_elbow, 1] - shoulder_y < clip[0, smaller_x_elbow, 1] - shoulder_y
+    # widths shrink about the middle; unseen points stay exactly zero
+    assert abs(turned[0, larger_x_elbow, 0] - centre_x) < abs(clip[0, larger_x_elbow, 0] - centre_x)
+    assert_missing_points_are_zero(turned)
+    np.testing.assert_allclose(turn_camera(clip, 0.0), clip, atol=1e-6)
+
+
 def test_uneven_speed_keeps_the_frame_count_and_both_ends():
     from signs.augment import warp_time
     clip = _standing_person(20)
@@ -187,6 +205,11 @@ def test_person_changes_are_off_unless_asked_for():
     assert on.bone_length_probability == 0.5 and on.time_warp_probability == 0.5 and on.hand_turn_probability == 0
     with pytest.raises(ValueError):
         settings.with_person_changes(["height"])
+    stronger = settings.with_person_changes(["camera_turn", "speed", "hand_dropout"])
+    assert stronger.camera_turn_probability == 0.5 and stronger.time_scale_probability == 0.8
+    assert stronger.hand_drop_probability == 0.5 and stronger.longest_hand_drop_frames == 10
+    assert settings.camera_turn_probability == 0 and settings.time_scale_probability == 0.5
+    assert settings.mirror_probability == 0.5, "left-handed signing: every run already mirrors half the clips"
 
 
 # ---- changes of the camera, not the person ----
