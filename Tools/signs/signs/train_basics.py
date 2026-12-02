@@ -183,6 +183,18 @@ def score_clips(model: nn.Module, sources, references, device, batch_size: int =
         features, frame_mask = move_to_device([features, frame_mask], device)
         scores, unused_description = model(features, frame_mask)
         all_scores[clip_numbers.numpy()] = scores.float().cpu().numpy()
+    # Seen on the Studio (torch 2.7, MPS): one clip of a short last batch came back NaN on the GPU and fine on the CPU,
+    # which made the temperature fit run to its edge. Any such clip is scored again on the CPU.
+    broken = np.where(~np.isfinite(all_scores).all(axis=1))[0]
+    if len(broken) and device.type != "cpu":
+        import copy
+
+        cpu_model = copy.deepcopy(model).to("cpu").eval()
+        for start in range(0, len(broken), batch_size):
+            chosen = broken[start:start + batch_size]
+            features, frame_mask = zip(*[dataset[number][:2] for number in chosen])
+            scores, unused_description = cpu_model(torch.stack(features), torch.stack(frame_mask))
+            all_scores[chosen] = scores.float().numpy()
     return all_scores
 
 
