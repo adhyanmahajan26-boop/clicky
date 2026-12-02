@@ -101,4 +101,14 @@ struct SignBasicWordsTests {
         }
         #expect(conversation.question == "Hello?")
     }
+
+    @Test func theBrainIsToldWhatABasicGlossUsuallyMeansAtAComputer() {
+        let openLetter = SignedLine(tokens: [.word(guesses: Self.guesses([("open", 0.9)])), .word(guesses: Self.guesses([("letter", 0.9)]))])
+        #expect(openLetter.messageForBrain(language: .isl).contains("At a computer, \"letter\" usually means mail."))
+        let pushThat = SignedLine(tokens: [.word(guesses: Self.guesses([("push", 0.9)])), .word(guesses: Self.guesses([("that", 0.9)]))])
+        #expect(pushThat.messageForBrain(language: .asl).contains("At a computer, \"push\" usually means press."))
+        // Words that mean what they say get no note.
+        let hiThere = SignedLine(tokens: [.word(guesses: Self.guesses([("hi", 0.9)])), .word(guesses: Self.guesses([("open", 0.9)]))])
+        #expect(!hiThere.messageForBrain(language: .asl).contains("usually means"))
+    }
 }

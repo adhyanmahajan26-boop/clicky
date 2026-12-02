@@ -392,6 +392,16 @@ public struct SignedLine: Equatable, Sendable {
             guard !alternativeTexts.isEmpty else { continue }
             noteSentences.append("Word \(tokenIndex + 1) may also be: \(alternativeTexts.joined(separator: ", ")).")
         }
+        // A basic sign whose usual meaning at a computer differs from its gloss (SignBasicWords.swift): letter is
+        // mail, push is press, find and look are search, write is type.
+        let meaningsByLabel = language == .asl ? SignBasicWords.americanLabels : SignBasicWords.indianLabels
+        for token in tokens {
+            guard case .word(guesses: let guesses) = token, let label = guesses.max(by: { $0.probability < $1.probability })?.label,
+                  let meaning = meaningsByLabel[label] else { continue }
+            let gloss = SignWordNames.displayText(for: label)
+            guard meaning != gloss, !gloss.contains(meaning), !["good", "morning", "how", "are", "hello"].contains(meaning) else { continue }
+            noteSentences.append("At a computer, \"\(gloss)\" usually means \(meaning).")
+        }
         noteSentences.append("Read it as the most sensible meaning.")
         let wordsWithUnclearSigns = tokens.map { token in token.unclearDescription() ?? token.text }.filter { !$0.isEmpty }.joined(separator: " ")
         return "\(wordsWithUnclearSigns)\n\n(\(noteSentences.joined(separator: " ")))"
