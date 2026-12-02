@@ -27,7 +27,11 @@ public struct SignAskSettings: Equatable, Sendable {
     public var mostReadingsOffered: Int
     /// The pick row (SignGuessPicking.swift) shows at most this many guesses for the one unsure sign (under 2: no row).
     public var mostGuessesToPick: Int
-    /// A guess under this isn't shown in the pick row (an unsure word's top guess always is).
+    /// A guess under this isn't shown in the pick row (an unsure word's top guess always is). 0.05, from `sign-eval
+    /// ask` on the tuning sets (2 Dec 2026): against 0.12 the row shows on about twice as many asked clips and the
+    /// signed word is among its guesses about as often per row (PopSign test 76% vs 74%, INCLUDE 97% vs 95%), so the
+    /// right word is one pick away on 48% of asked PopSign clips instead of 28%. A row is only ever a question: nothing
+    /// goes on without a pick.
     public var leastGuessProbabilityToPick: Float
 
     public init(
@@ -36,7 +40,7 @@ public struct SignAskSettings: Equatable, Sendable {
         leastGuessProbabilityToOffer: Float = 0.12,
         mostReadingsOffered: Int = 3,
         mostGuessesToPick: Int = 3,
-        leastGuessProbabilityToPick: Float = 0.12
+        leastGuessProbabilityToPick: Float = 0.05
     ) {
         self.leastSureWordProbability = leastSureWordProbability
         self.leastGapToTheNextGuess = leastGapToTheNextGuess

@@ -73,7 +73,7 @@ struct SignGuessPickingTests {
         // Two unsure signs: the yes/no question offers whole readings instead.
         #expect(SignGuessPickRow.row(for: SignedLine(tokens: [Self.word(("open", 0.45), ("close", 0.3)), Self.word(("safari", 0.4), ("sarah", 0.35))])) == nil)
         // One guess worth showing: that is the yes/no question.
-        #expect(SignGuessPickRow.row(for: SignedLine(tokens: [Self.word(("open", 0.9)), Self.word(("safari", 0.4), ("sorry", 0.05))])) == nil)
+        #expect(SignGuessPickRow.row(for: SignedLine(tokens: [Self.word(("open", 0.9)), Self.word(("safari", 0.4), ("sorry", 0.04))])) == nil)
         // A row of fewer than two allowed.
         let oneGuessRow = SignAskSettings(mostGuessesToPick: 1)
         #expect(SignGuessPickRow.row(for: SignedLine(tokens: [Self.word(("safari", 0.4), ("sarah", 0.3))]), settings: oneGuessRow) == nil)

@@ -7,6 +7,9 @@
 //  go on at once (and how many of those right), how many would be asked about (and how often the signed word is among
 //  the readings offered, and first), and how many give nothing. For never-taught clips (label __never_taught__),
 //  anything sent at once is a wrong action; an ask is harmless (the person says no).
+//  A second table is the pick row (ClickyCore SignGuessPicking.swift) at the shipped gate, for a few least
+//  probabilities to show a guess: of the clips asked about, how often the row shows, how many guesses it shows, and
+//  how often the signed word is among them, and first. For never-taught clips, how often it shows at all.
 //
 
 import ClickyCore
@@ -20,6 +23,16 @@ struct AskGateTally {
     var askedRightFirst = 0
     var askedRightOffered = 0
     var nothing = 0
+}
+
+struct PickRowTally {
+    var clips = 0
+    var asked = 0
+    var askedRightOffered = 0
+    var rowShown = 0
+    var guessesShown = 0
+    var rowRightFirst = 0
+    var rowRightAmongShown = 0
 }
 
 func evaluateAskGate(options: EvaluationOptions, scorer: SignCoreMLScorer) throws {
@@ -39,6 +52,8 @@ func evaluateAskGate(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
         grid.append(("top 0.5 gap 0.25 offer \(offer)", SignAskSettings(leastSureWordProbability: 0.5, leastGapToTheNextGuess: 0.25, leastGuessProbabilityToOffer: offer)))
     }
     var tallies = [AskGateTally](repeating: AskGateTally(), count: grid.count)
+    let pickBars: [Float] = [0.05, 0.08, 0.12, 0.2]
+    var pickTallies = [PickRowTally](repeating: PickRowTally(), count: pickBars.count)
     for row in rows {
         let clipURL = clipsFolderURL.appendingPathComponent("\(row.clipID).npy")
         guard let frames = try? SignLandmarkClipFile.read(from: clipURL), !frames.isEmpty else { continue }
@@ -62,6 +77,18 @@ func evaluateAskGate(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
                 if offered.contains(expected) { tallies[index].askedRightOffered += 1 }
             }
         }
+        for (index, bar) in pickBars.enumerated() {
+            pickTallies[index].clips += 1
+            guard case .ask(let conversation) = SignedLineGate.decide(entries: entries, settings: SignAskSettings(leastGuessProbabilityToPick: bar)) else { continue }
+            pickTallies[index].asked += 1
+            if conversation.readings.contains(where: { comparableText($0.line.plainText) == expected }) { pickTallies[index].askedRightOffered += 1 }
+            guard let row = conversation.pickRow else { continue }
+            pickTallies[index].rowShown += 1
+            pickTallies[index].guessesShown += row.guesses.count
+            let shown = row.readings.map { comparableText($0.line.plainText) }
+            if shown.first == expected { pickTallies[index].rowRightFirst += 1 }
+            if shown.contains(expected) { pickTallies[index].rowRightAmongShown += 1 }
+        }
     }
     func share(_ count: Int, _ total: Int) -> String { total == 0 ? "-" : String(format: "%.1f", 100 * Double(count) / Double(total)) }
     print("setting\tclips\tsent%\tsent right%\tsent wrong%\tasked%\tasked, right first%\tasked, right offered%\tnothing%\tright in the end%")
@@ -72,5 +99,15 @@ func evaluateAskGate(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
                share(tally.sentAtOnce - tally.sentRight, tally.clips), share(tally.asked, tally.clips), share(tally.askedRightFirst, tally.clips),
                share(tally.askedRightOffered, tally.clips), share(tally.nothing, tally.clips),
                share(tally.sentRight + tally.askedRightOffered, tally.clips)].joined(separator: "\t"))
+    }
+    print("")
+    print("pick row: least to show\tclips\tasked%\trow shown, of asked%\trow shown, of all%\tguesses shown (mean)\trow right first, of rows%\trow right among shown, of rows%\trow right among shown, of asked%\tyes/no right offered, of asked%")
+    for (index, bar) in pickBars.enumerated() {
+        let tally = pickTallies[index]
+        let meanGuesses = tally.rowShown == 0 ? "-" : String(format: "%.2f", Double(tally.guessesShown) / Double(tally.rowShown))
+        print([String(format: "%.2f", bar), String(tally.clips), share(tally.asked, tally.clips), share(tally.rowShown, tally.asked),
+               share(tally.rowShown, tally.clips), meanGuesses, share(tally.rowRightFirst, tally.rowShown),
+               share(tally.rowRightAmongShown, tally.rowShown), share(tally.rowRightAmongShown, tally.asked),
+               share(tally.askedRightOffered, tally.asked)].joined(separator: "\t"))
     }
 }
