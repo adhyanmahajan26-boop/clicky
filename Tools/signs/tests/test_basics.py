@@ -87,3 +87,33 @@ def test_training_a_basics_model_fitting_its_bar_and_tracing_it(tmp_path):
     assert frame_count == 96 and output_names == ["scores", "description"]
     rows = train_basics.bar_table(str(tmp_path / "basics-full" / "checkpoint-best.pt"), "test", device_choice="cpu")
     assert len(rows) == 100 and rows[0]["bar"] == 0.0
+
+
+def test_extra_datasets_need_their_own_splits_and_are_trained_on(tmp_path):
+    import csv
+
+    from signs.landmarks import pack
+
+    data_folder = make_word_dataset(tmp_path / "data", clips_per_word_per_signer=2, signer_count=6, seed=4)
+    word_run = tmp_path / "words"
+    train_words.main(["--data", str(data_folder), "--output", str(word_run), "--epochs", "1", "--workers", "0",
+                      "--min-clips-per-word", "2", "--width", "32", "--device", "cpu", "--batch-size", "16"])
+    extra_folder = make_word_dataset(tmp_path / "extra", clips_per_word_per_signer=1, signer_count=4, seed=5)
+    arguments = ["train", "--start-from", str(word_run / "checkpoint-best.pt"), "--output", str(tmp_path / "basics"),
+                 "--mode", "head", "--epochs", "1", "--basic-labels", "circle,up", "--device", "cpu", "--batch-size", "8",
+                 "--extra-data", str(extra_folder)]
+    with pytest.raises(SystemExit):
+        train_basics.main(arguments)  # its rows have no split: a seed must not decide who is trained on
+    rows = list(csv.DictReader(open(extra_folder / "manifest.csv")))
+    for row in rows:
+        row["split"] = "val" if row["signer"] == rows[0]["signer"] else "train"
+    with open(extra_folder / "manifest.csv", "w", newline="") as manifest_file:
+        writer = csv.DictWriter(manifest_file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    pack(extra_folder)
+    train_basics.main(arguments)
+    checkpoint = load_checkpoint(tmp_path / "basics" / "checkpoint-last.pt")
+    assert checkpoint["data_folders"][-1] == str(extra_folder.resolve())
+    assert len(checkpoint["signer_splits"]) == 2
+    assert len(train_basics.bar_table(str(tmp_path / "basics" / "checkpoint-last.pt"), "val", device_choice="cpu")) == 100

@@ -117,6 +117,9 @@ class BasicsTrainingSettings:
     no_augment: bool = False
     person_changes: str = ""
     camera_changes: str = ""
+    # More packed datasets (comma-separated), every row with its own split filled (train or val): words they add are
+    # trained as basic words when listed in --basic-labels, else as "not basic".
+    extra_data: str = ""
 
 
 def parse_training_arguments(argument_list) -> BasicsTrainingSettings:
@@ -138,6 +141,8 @@ def parse_training_arguments(argument_list) -> BasicsTrainingSettings:
     parser.add_argument("--no-augment", action="store_true")
     parser.add_argument("--person-changes", default="")
     parser.add_argument("--camera-changes", default="")
+    parser.add_argument("--extra-data", default="",
+                        help="comma-separated packed datasets whose manifests fill every row's split (train or val)")
     return BasicsTrainingSettings(**vars(parser.parse_args(argument_list)))
 
 
@@ -166,10 +171,18 @@ def build_basics_model(start_checkpoint: dict, class_list: list[str]) -> SignWor
     return model
 
 
-def _references(start_checkpoint: dict, language: str):
-    sources = load_sources(start_checkpoint["data_folders"])
-    references, signer_splits = assign_splits(sources, start_checkpoint["seed"],
-                                              saved_signer_splits=start_checkpoint["signer_splits"], language=language)
+def _references(start_checkpoint: dict, language: str, extra_data_folders=()):
+    """Every clip of the checkpoint's datasets (and any extra ones) with the checkpoint's signer split. Extra datasets
+    must fill every row's split themselves: a row left empty would otherwise be split by a seed here, so it stops."""
+    extra_data_folders = [str(Path(folder).resolve()) for folder in extra_data_folders]
+    sources = load_sources(list(start_checkpoint["data_folders"]) + extra_data_folders)
+    for source, folder in zip(sources[len(start_checkpoint["data_folders"]):], extra_data_folders):
+        unsplit = [record.clip_id for record in source.clip_records if record.split.strip().lower() not in ("train", "val")]
+        if unsplit:
+            raise SystemExit(f"{folder}: {len(unsplit)} rows without a train or val split (e.g. {unsplit[0]})")
+    references, signer_splits = assign_splits(
+        sources, start_checkpoint["seed"],
+        saved_signer_splits=list(start_checkpoint["signer_splits"]) + [{} for _ in extra_data_folders], language=language)
     return sources, references, signer_splits
 
 
@@ -227,7 +240,11 @@ def train(argument_list=None) -> None:
                     [label for label in settings.basic_labels.split(",") if label] or basic_labels_from_swift(language))
     class_list = basics_class_list(basic_labels)
     start_word_labels = list(start_checkpoint["labels"])
-    sources, references, signer_splits = _references(start_checkpoint, language)
+    extra_data_folders = [] if resumed else [folder for folder in settings.extra_data.split(",") if folder]
+    if resumed:  # the resumed run's own datasets, the start model's first
+        start_checkpoint = {**start_checkpoint, "data_folders": resumed["data_folders"], "signer_splits": resumed["signer_splits"]}
+    sources, references, signer_splits = _references(start_checkpoint, language, extra_data_folders)
+    data_folders = list(start_checkpoint["data_folders"]) + [str(Path(folder).resolve()) for folder in extra_data_folders]
     # Only words the start model learned are trained on; any other word's clips are never-taught signs.
     mapping = class_number_by_label(class_list, start_word_labels)
     never_taught = sorted({reference.label for reference in references} - set(start_word_labels) - set(basic_labels))
@@ -328,7 +345,7 @@ def train(argument_list=None) -> None:
         checkpoint = {
             "task": TASK_NAME, "epoch": epoch, "labels": class_list,
             "encoder_settings": start_checkpoint["encoder_settings"], "frame_count": WORD_MODEL_FRAME_COUNT,
-            "data_folders": start_checkpoint["data_folders"], "signer_splits": signer_splits, "language": language,
+            "data_folders": data_folders, "signer_splits": signer_splits, "language": language,
             "seed": start_checkpoint["seed"], "settings": asdict(settings),
             "basics": {"basic_labels": sorted(basic_labels), "not_basic_label": NOT_BASIC_LABEL,
                        "start_from": str(Path(settings.start_from).resolve()) if not resumed else resumed["basics"]["start_from"],
