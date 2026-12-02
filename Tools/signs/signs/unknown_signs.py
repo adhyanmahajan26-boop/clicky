@@ -372,11 +372,13 @@ def fold_test_results(checkpoint_path: str, held_out_words: list[str], device_ch
 
 def run_folds(data_folder, language: str, output_folder, fold_count: int = 3, fraction: float = 0.1, seed: int = 0,
               epochs: int = 120, most_wrongly_answered: float = 0.10, device_choice: str = "auto",
-              person_changes: str = "", camera_changes: str = "", width: int | None = None) -> dict:
+              person_changes: str = "", camera_changes: str = "", width: int | None = None,
+              stage_count: int | None = None, head_count: int | None = None) -> dict:
     """Builds the held-out datasets, trains and calibrates one model per fold (skipping any already trained), pools the
     folds and picks the threshold. Writes and returns `<output>/folds.json`. `person_changes`: the same
     `--person-changes` the full model trains with, so the threshold comes from models trained the same way;
-    `camera_changes` likewise for `--camera-changes`, and `width` for `--width` (None: train_words' default)."""
+    `camera_changes` likewise for `--camera-changes`, and `width`, `stage_count`, `head_count` for `--width`,
+    `--stage-count`, `--head-count` (None: train_words' default)."""
     from . import calibrate, train_words
     from .landmarks import pack
 
@@ -401,7 +403,9 @@ def run_folds(data_folder, language: str, output_folder, fold_count: int = 3, fr
             train_words.main(["--data", str(fold_data), "--language", language, "--output", str(fold_run), "--epochs", str(epochs)]
                              + (["--person-changes", person_changes] if person_changes else [])
                              + (["--camera-changes", camera_changes] if camera_changes else [])
-                             + (["--width", str(width)] if width else []))
+                             + (["--width", str(width)] if width else [])
+                             + (["--stage-count", str(stage_count)] if stage_count else [])
+                             + (["--head-count", str(head_count)] if head_count else []))
         calibrate.main(["--checkpoint", str(fold_run / "checkpoint-best.pt"), "--source", "apple"])
         fold_results.append(fold_test_results(str(fold_run / "checkpoint-best.pt"), held_out, device_choice))
     thresholds = [round(step * 0.01, 2) for step in range(100)]
@@ -502,6 +506,8 @@ def main(argument_list=None) -> None:
     folds.add_argument("--person-changes", default="", help="the same --person-changes the full model trains with")
     folds.add_argument("--camera-changes", default="", help="the same --camera-changes the full model trains with")
     folds.add_argument("--width", type=int, default=None, help="the same --width the full model trains with")
+    folds.add_argument("--stage-count", type=int, default=None, help="the same --stage-count the full model trains with")
+    folds.add_argument("--head-count", type=int, default=None, help="the same --head-count the full model trains with")
     apply = commands.add_parser("apply", help="write the folds' threshold into a full model's calibration file")
     apply.add_argument("--checkpoint", required=True)
     apply.add_argument("--folds", required=True, help="folds.json from the folds command")
@@ -512,7 +518,8 @@ def main(argument_list=None) -> None:
     elif arguments.command == "folds":
         result = run_folds(arguments.data, arguments.language, arguments.output, arguments.folds, arguments.fraction,
                            arguments.seed, arguments.epochs, arguments.most_wrongly_answered, arguments.device,
-                           arguments.person_changes, arguments.camera_changes, arguments.width)
+                           arguments.person_changes, arguments.camera_changes, arguments.width,
+                           arguments.stage_count, arguments.head_count)
         print(f"{'threshold':>9}  {'taught answered':>15}  {'right when answered':>19}  {'never-taught answered':>21}")
         for row in result["rows"][::5]:
             print(f"{row['threshold']:9.2f}  {row['taught_answered']:15.1%}  {row['taught_right_when_answered']:19.1%}  {row['never_taught_wrongly_answered']:21.1%}")
