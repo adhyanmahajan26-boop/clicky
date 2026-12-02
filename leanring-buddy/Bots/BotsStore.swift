@@ -630,6 +630,8 @@ final class BotsStore: ObservableObject {
         // The owner tagged a bot: in this chat that only means "bring them in", which this bot does itself.
         let tagged = BotPrompts.mentioned(in: command ?? text, bots: reachable(from: bot))
         if !tagged.isEmpty { prompt += "\n\n(\(OwnerName.startingSentence(BotPrompts.ownerName)) tagged \(tagged.map(\.name).joined(separator: " and ")): message them with a [TELL:] line.)" }
+        // A line from Sign to text: how to read sign glosses, on this turn only (SignGuessAsker.swift's SignedLineBrainNotes).
+        prompt = SignedLineTurnNotes.prompt(prompt, withSection: SignedLineBrainNotes.take(forMessage: text))
         prompt = takeWaitingReports(for: bot) + ceoTurnNote(for: bot) + catchUp(botID, bot: bot, before: ownerMessageID) + prompt
         if bot.owner == nil { prompt = "(\(BotPrompts.screenHowTo))\n\n" + prompt }
         if let cancelled = cancelNote { prompt = "(\(cancelled))\n\n" + prompt }

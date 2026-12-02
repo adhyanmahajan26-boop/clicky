@@ -118,7 +118,7 @@ func applyReadingSetting(_ assignment: String, to settings: inout SignReadingSet
 }
 
 func parseOptions(arguments: [String]) -> EvaluationOptions {
-    guard let command = arguments.first, ["clips", "video", "stream", "framing"].contains(command) else { printUsageAndExit() }
+    guard let command = arguments.first, ["clips", "video", "stream", "framing", "ask"].contains(command) else { printUsageAndExit() }
     var videoPath: String?
     var manifestPath: String?
     var clipsFolderPath: String?
@@ -181,7 +181,7 @@ func parseOptions(arguments: [String]) -> EvaluationOptions {
         argumentIndex += 1
     }
     guard let modelsFolderPath, let language else { printUsageAndExit() }
-    if (command == "clips" || command == "stream" || command == "framing") && (manifestPath == nil || clipsFolderPath == nil) { printUsageAndExit() }
+    if (command == "clips" || command == "stream" || command == "framing" || command == "ask") && (manifestPath == nil || clipsFolderPath == nil) { printUsageAndExit() }
     if command == "video" && videoPath == nil { printUsageAndExit() }
     return EvaluationOptions(
         command: command,
@@ -559,6 +559,7 @@ do {
     case "clips": try evaluateClips(options: options, scorer: scorer)
     case "stream": try evaluateStreams(options: options, scorer: scorer)
     case "framing": try evaluateFraming(options: options)
+    case "ask": try evaluateAskGate(options: options, scorer: scorer)
     default: try evaluateVideo(options: options, scorer: scorer)
     }
 } catch {

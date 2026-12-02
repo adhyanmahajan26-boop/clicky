@@ -1134,7 +1134,9 @@ final class TheoCallSession: ObservableObject {
         let line = Line(who: .theo, text: "", isLive: true)
         lines.append(line)
         theoLineID = line.id
-        let note = pendingLanguageNote
+        // A line from Sign to text: how to read sign glosses, on this turn only (SignGuessAsker.swift's SignedLineBrainNotes).
+        let signedLineNote = ownerWords.flatMap(SignedLineBrainNotes.take(forMessage:)).map { "(\($0))\n\n" } ?? ""
+        let note = pendingLanguageNote + signedLineNote
         pendingLanguageNote = ""
         brain.send(note + text, images: images, onDelta: { [weak self] delta in
             guard let self, self.turnNumber == turn, self.replyInProgress else { return }
