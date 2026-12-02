@@ -10,7 +10,7 @@
 //  way the hand, thumb or index points), and a gesture is a shape held STILL for a moment, or a "squeeze" (an open
 //  hand held still, then closed to a fist where it is). Signing moves; a hand held still in one shape for a second,
 //  with no second hand in the picture, is rare while signing (measured on PopSign, INCLUDE, FSboard and the stranger
-//  sets with `quick-command-eval`; the numbers are in docs/HAND-QUICK-COMMANDS.md).
+//  sets with `quick-command-eval`; the numbers are in docs/SIGN-LANGUAGE.md, "Hand quick commands").
 //
 //  Pure: joints come in as numbers, so every rule is tested on made-up hands. The app's side (what each command does,
 //  through Vello's hands and their safety tiers) is leanring-buddy/HandSigns/HandQuickCommandRunner.swift.
@@ -299,7 +299,7 @@ public enum HandQuickCommand: String, CaseIterable, Codable, Sendable {
 
     /// The gesture each command starts with. Whole-hand shapes and the thumb go to the commands used most; one finger
     /// pointing goes to scrolling (pointing which way to go). Chosen from the false-trigger numbers measured on signing
-    /// (docs/HAND-QUICK-COMMANDS.md).
+    /// (docs/SIGN-LANGUAGE.md).
     public var defaultGesture: HandQuickGesture {
         switch self {
         case .click: return .squeeze
