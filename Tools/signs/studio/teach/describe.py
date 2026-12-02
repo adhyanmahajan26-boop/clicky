@@ -7,13 +7,18 @@ Run from Tools/signs with PYTHONPATH=. :
     python studio/teach/describe.py include  ~/sign-data/landmarks/include  ~/sign-data/access/teach/include.npz
     python studio/teach/describe.py strangers ~/sign-data/net-test         ~/sign-data/access/teach/strangers.npz
 
+To measure another ISL word model (same labels and width) pass its checkpoint, e.g. a retrain:
+
+    python studio/teach/describe.py include ~/sign-data/landmarks/include ~/sign-data/access/teach-cam-lb/include.npz \
+        --isl-checkpoint ~/sign-data/runs/words-isl-include-cam-lb/checkpoint-best.pt
+
 The output (never committed) holds clip ids, labels, signers and, per model (asl, isl), `<model>_probabilities`
 [N, words] and `<model>_descriptions` [N, width]. INCLUDE has no signer column; the signer comes from
 studio/include_signers (session -> signer letter; a session with no letter is "s<number>").
 """
+import argparse
 import csv
 import json
-import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -95,7 +100,17 @@ def dataset_rows(kind: str, folder: Path):
 
 
 def main():
-    kind, folder, output = sys.argv[1], Path(sys.argv[2]).expanduser(), Path(sys.argv[3]).expanduser()
+    parser = argparse.ArgumentParser(description="Score a dataset with both word models for the teach measurements.")
+    parser.add_argument("kind", choices=("popsign", "include", "strangers"))
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--isl-checkpoint", type=Path, default=MODELS["isl"],
+                        help="ISL word model checkpoint (default: the shipped words-isl-include)")
+    arguments = parser.parse_args()
+    kind, folder, output = arguments.kind, arguments.folder.expanduser(), arguments.output.expanduser()
+    models = {**MODELS, "isl": arguments.isl_checkpoint.expanduser()}
+    for name, checkpoint_path in models.items():
+        print(f"{name}: {checkpoint_path}")
     rows = dataset_rows(kind, folder)
     with ProcessPoolExecutor(max_workers=12) as pool:
         features = list(pool.map(clip_features, [row[:4] for row in rows], chunksize=64))
@@ -107,7 +122,7 @@ def main():
         "signers": np.array([rows[i][6] for i in kept]),
         "splits": np.array([rows[i][7] for i in kept]),
     }
-    for name, checkpoint_path in MODELS.items():
+    for name, checkpoint_path in models.items():
         scorer = WordScorer(checkpoint_path)
         probabilities, descriptions = scorer.score([features[i] for i in kept])
         saved[f"{name}_probabilities"] = probabilities.astype(np.float32)
