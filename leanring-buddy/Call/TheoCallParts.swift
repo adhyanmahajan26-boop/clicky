@@ -52,10 +52,12 @@ extension ConversationBrain {
 enum ConversationBrains {
     /// Claude Code's kept-open process when the model is Claude's and Claude Code is here; a turn-by-turn conversation
     /// on any other brain. `keepsHistory` false sends each message on its own (dictation clean-up needs no memory).
-    static func make(model: String, systemPrompt: String, promptFileName: String, effort: String? = nil, keepsHistory: Bool = true) -> ConversationBrain {
+    /// `tools`: Claude Code's own tools it may use without asking ("WebSearch"), none by default.
+    static func make(model: String, systemPrompt: String, promptFileName: String, effort: String? = nil, keepsHistory: Bool = true,
+                     tools: [String] = []) -> ConversationBrain {
         let brainModel = BrainModel(setting: model)
         if brainModel.isClaude {
-            return ClaudeConversation(model: brainModel.modelIdentifier, systemPrompt: systemPrompt, promptFileName: promptFileName, effort: effort)
+            return ClaudeConversation(model: brainModel.modelIdentifier, systemPrompt: systemPrompt, promptFileName: promptFileName, effort: effort, tools: tools)
         }
         return OneTurnConversation(model: brainModel, systemPrompt: systemPrompt, keepsHistory: keepsHistory)
     }
@@ -75,6 +77,7 @@ final class OneTurnConversation: ConversationBrain {
     private let model: BrainModel
     private let systemPrompt: String
     private let keepsHistory: Bool
+    private let maxOutputTokens: Int
     /// BrainCLIRunner and APIChat keep the earlier turns of one conversation under this id.
     private let conversationIdentifier = "conversation-\(UUID().uuidString.lowercased())"
     private var isStarted = false
@@ -86,10 +89,11 @@ final class OneTurnConversation: ConversationBrain {
     private var waiting: [WaitingTurn] = []
     var onEnded: ((String) -> Void)?
 
-    init(model: BrainModel, systemPrompt: String, keepsHistory: Bool) {
+    init(model: BrainModel, systemPrompt: String, keepsHistory: Bool, maxOutputTokens: Int = APIChat.roomForThinkingTokens) {
         self.model = model
         self.systemPrompt = systemPrompt
         self.keepsHistory = keepsHistory
+        self.maxOutputTokens = maxOutputTokens
     }
 
     var isRunning: Bool { isStarted }
@@ -124,13 +128,14 @@ final class OneTurnConversation: ConversationBrain {
         let model = model
         let systemPrompt = systemPrompt
         let sessionIdentifier = keepsHistory ? conversationIdentifier : nil
+        let maxOutputTokens = maxOutputTokens
         currentTask = Task { @MainActor [weak self] in
             let result: Result<String, Error>
             do {
                 // Room for a thinking model to think before it answers (an OpenAI-style server's own default can stop it first).
                 let finished = try await BrainCLIRunner.runTurn(model: model, systemPrompt: systemPrompt, contentBlocks: [.text(turn.text)] + turn.images,
                                                                 persistentSessionIdentifier: sessionIdentifier,
-                                                                maxOutputTokens: APIChat.roomForThinkingTokens,
+                                                                maxOutputTokens: maxOutputTokens,
                                                                 onTextChunk: { rawSoFar in
                     guard let self, !self.currentTurnWasInterrupted else { return }
                     // Never the thinking: APIChat already takes it out, and this catches any brain that writes it inline.
@@ -220,12 +225,14 @@ final class ClaudeConversation: ConversationBrain {
     var onEnded: ((String) -> Void)?
 
     /// `effort` nil keeps the model's own. Thinking is always off: nobody waits for it on a call or while dictating.
-    init(model: String, systemPrompt: String, promptFileName: String, effort: String? = nil) {
+    init(model: String, systemPrompt: String, promptFileName: String, effort: String? = nil, tools: [String] = []) {
         self.model = model
         self.systemPrompt = systemPrompt
         self.promptFileName = promptFileName
         self.effort = effort
+        self.tools = tools
     }
+    private let tools: [String]
 
     var isRunning: Bool { process?.isRunning == true }
 
@@ -239,6 +246,10 @@ final class ClaudeConversation: ConversationBrain {
         var arguments = ClaudeArgs(model: model, systemPromptFileURL: promptFile, effortLevel: effort).arguments
         if let settings = arguments.firstIndex(of: "--settings"), arguments.indices.contains(settings + 1) {
             arguments[settings + 1] = #"{"disableAllHooks":true,"alwaysThinkingEnabled":false}"#
+        }
+        if !tools.isEmpty, let toolsFlag = arguments.firstIndex(of: "--tools"), arguments.indices.contains(toolsFlag + 1) {
+            arguments[toolsFlag + 1] = tools.joined(separator: ",")
+            arguments += ["--allowedTools", tools.joined(separator: ",")]
         }
         var environment = ClaudeArgs.environment()
         environment["MAX_THINKING_TOKENS"] = "0"
@@ -520,6 +531,17 @@ final class SarvamCallEars: CallEars {
     private static let lateFinalSeconds = 8.0
     private var isStopped = false
     private static let sendBytes = 3200
+    /// In a Space: the socket closes after a minute of silence and opens again on sound (ClickyCore `SpaceListeningIdle`),
+    /// so a Space that's over or muted isn't paid for.
+    var closesWhenIdle = false
+    private var idle = SpaceListeningIdle()
+    /// When this session's socket was opened, for Sarvam's 30-minute limit and for the reconnect backoff.
+    private var sessionStartedAt = Date()
+    /// The last 1.5 s of audio, sent first to a new session so no words fall in the gap.
+    private var recentAudio = Data()
+    private static let recentAudioBytes = 48_000
+    /// How long the current socket has been up.
+    var livedSeconds: Double { Date().timeIntervalSince(sessionStartedAt) }
 
     /// `languageCode`: a Sarvam code, or "auto".
     init(apiKey: String, languageCode: String) {
@@ -536,6 +558,7 @@ final class SarvamCallEars: CallEars {
         usingRealtime = true
         name = "Sarvam realtime"
         hasBegun = false
+        sessionStartedAt = Date()
         let socket = SarvamSocket(request: SarvamWire.socketRequest(url, apiKey: apiKey))
         socket.onText = { [weak self] text in self?.handle(SarvamWire.parseRealtimeSTT(text)) }
         socket.onClose = { [weak self] reason in self?.closed(reason) }
@@ -607,10 +630,66 @@ final class SarvamCallEars: CallEars {
     }
 
     func feed(_ block: CallAudioBlock, isSpeech: Bool) {
+        // Stopped ears (the call ended, master OFF) never open Sarvam again, whatever audio still comes in.
+        guard !isStopped else { return }
+        if closesWhenIdle {
+            switch idle.feed(pcm: block.pcm16, levelDecibels: Double(block.levelDecibels), now: Date().timeIntervalSince1970) {
+            case .send:
+                break
+            case .skip:
+                return
+            case .close:
+                callLog("📞 Sarvam listening paused: a minute of silence")
+                pendingAudio.removeAll()
+                let closing = socket
+                socket = nil
+                closing?.onClose = nil
+                closing?.close()
+                return
+            case .reopen(let leadIn):
+                callLog("📞 Sarvam listening opened again: sound")
+                hasBegun = false
+                usingRealtime = true
+                connectRealtime()
+                var offset = 0
+                while offset < leadIn.count {
+                    let chunk = leadIn.subdata(in: offset..<min(offset + Self.sendBytes, leadIn.count))
+                    socket?.send(SarvamWire.realtimeAudio(chunk))
+                    offset += Self.sendBytes
+                }
+                return
+            }
+        }
+        recentAudio.append(block.pcm16)
+        if recentAudio.count > Self.recentAudioBytes { recentAudio.removeFirst(recentAudio.count - Self.recentAudioBytes) }
+        if usingRealtime, socket != nil, SarvamSessionRollover.shouldRollOver(sessionSeconds: livedSeconds, someoneIsSpeaking: isSpeech) {
+            rollOver()
+            return
+        }
         pendingAudio.append(block.pcm16)
         guard pendingAudio.count >= Self.sendBytes else { return }
         socket?.send(usingRealtime ? SarvamWire.realtimeAudio(pendingAudio) : SarvamWire.standardAudio(pendingAudio))
         pendingAudio.removeAll(keepingCapacity: true)
+    }
+
+    /// A new session before Sarvam's 30-minute limit: the last moments go to it first, and the old one is kept 3 s for any
+    /// words it still owes, then closed.
+    private func rollOver() {
+        guard !isStopped else { return }
+        let old = socket
+        old?.onClose = nil
+        callLog("📞 Sarvam listening: a new session before the 30-minute limit")
+        pendingAudio.removeAll()
+        connectRealtime()
+        var offset = 0
+        while offset < recentAudio.count {
+            socket?.send(SarvamWire.realtimeAudio(recentAudio.subdata(in: offset..<min(offset + Self.sendBytes, recentAudio.count))))
+            offset += Self.sendBytes
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            old?.close()
+        }
     }
 
     func speechEnded() {
@@ -667,9 +746,12 @@ final class SarvamCallVoice: CallVoice {
 
     private let audio: CallAudio
     private let apiKey: String
-    private let speaker: String
-    private let languageCode: String
-    private let pace: Double
+    private var speaker: String
+    private var languageCode: String
+    private var pace: Double
+    /// A cloned voice (a persona's): spoken over `/voices/clone/ws`, opened only when there's something to say. If it
+    /// fails before any sound, the voice goes back to `speaker` for good and says the same words.
+    private(set) var cloneVoiceID: String?
     private var codec = "linear16"
     private var socket: SarvamSocket?
     private var decoder = CallAudioDecoder(sampleRate: 24000)
@@ -680,6 +762,8 @@ final class SarvamCallVoice: CallVoice {
     private var piecesDone = 0
     private var unspoken: [String] = []
     private var quietTimer: Task<Void, Never>?
+    /// Shut down with its call (or master OFF): never opens Sarvam's voice again, not for a late line nor a reconnect.
+    private var isShutDown = false
 
     init(audio: CallAudio, apiKey: String, speaker: String, languageCode: String, pace: Double) {
         self.audio = audio
@@ -689,22 +773,65 @@ final class SarvamCallVoice: CallVoice {
         self.pace = pace
     }
 
+    /// Ready ahead of the first line. A cloned voice isn't opened ahead: it opens with the first line it says.
     func prepare() {
-        guard socket == nil, let url = SarvamWire.ttsURL() else { return }
+        guard cloneVoiceID == nil else { return }
+        open()
+    }
+
+    private func open() {
+        guard !isShutDown, socket == nil else { return }
+        let clone = cloneVoiceID
+        guard let url = clone == nil ? SarvamWire.ttsURL() : SarvamWire.cloneTTSURL() else { return }
         let socket = SarvamSocket(request: SarvamWire.socketRequest(url, apiKey: apiKey))
         socket.onText = { [weak self] text in self?.handle(SarvamWire.parseTTS(text)) }
         socket.onClose = { [weak self] reason in self?.closed(reason) }
         self.socket = socket
         decoder = CallAudioDecoder(sampleRate: 24000)
         socket.open(pingMessage: SarvamWire.ttsPing)
-        socket.send(SarvamWire.ttsConfig(speaker: speaker, languageCode: languageCode, pace: pace, codec: codec))
+        if let clone {
+            socket.send(SarvamWire.cloneTTSConfig(voiceID: clone, languageCode: languageCode, pace: pace, codec: codec))
+        } else {
+            socket.send(SarvamWire.ttsConfig(speaker: speaker, languageCode: languageCode, pace: pace, codec: codec))
+        }
+    }
+
+    /// A persona's voice: from its next line. A socket already open for the old voice is closed (none mid-turn).
+    func setVoice(speaker: String, cloneVoiceID: String?, languageCode: String, pace: Double) {
+        let changed = speaker != self.speaker || cloneVoiceID != self.cloneVoiceID || languageCode != self.languageCode || pace != self.pace
+        self.speaker = speaker
+        self.cloneVoiceID = cloneVoiceID
+        self.languageCode = languageCode
+        self.pace = pace
+        guard changed, !isTurnActive else { return }
+        socket?.onClose = nil
+        socket?.close()
+        socket = nil
+        prepare()
+    }
+
+    /// The cloned voice didn't work before making a sound: the stock speaker says the same words, and stays.
+    private func fallBackFromClone(_ message: String) -> Bool {
+        guard cloneVoiceID != nil, !gotAudio, !isShutDown else { return false }
+        callLog("📞 Sarvam voice: the cloned voice failed (\(message)), using \(speaker)")
+        cloneVoiceID = nil
+        let pieces = unspoken
+        socket?.onClose = nil
+        socket?.close()
+        socket = nil
+        open()
+        for piece in pieces {
+            socket?.send(SarvamWire.ttsText(piece))
+            socket?.send(SarvamWire.ttsFlush)
+        }
+        return true
     }
 
     func speak(_ text: String) {
         // Sarvam refuses a piece with no letters at all ("…", an emoji, a lone number) with "Text must contain at least one
         // character from the allowed languages", and that refusal used to end its voice for the rest of the turn.
         guard text.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return }
-        prepare()
+        open()
         if !isTurnActive {
             isTurnActive = true
             turnEnded = false
@@ -749,13 +876,14 @@ final class SarvamCallVoice: CallVoice {
                 let pieces = unspoken
                 socket?.close()
                 socket = nil
-                prepare()
+                open()
                 for piece in pieces {
                     socket?.send(SarvamWire.ttsText(piece))
                     socket?.send(SarvamWire.ttsFlush)
                 }
                 return
             }
+            if fallBackFromClone(message) { return }
             fail(message)
         case .other:
             break
@@ -794,6 +922,7 @@ final class SarvamCallVoice: CallVoice {
 
     private func closed(_ reason: String?) {
         socket = nil
+        if isTurnActive, fallBackFromClone(reason ?? "closed") { return }
         if isTurnActive { fail(reason ?? "Sarvam's voice closed.") }
     }
 
@@ -819,6 +948,7 @@ final class SarvamCallVoice: CallVoice {
     }
 
     func shutDown() {
+        isShutDown = true
         quietTimer?.cancel()
         isTurnActive = false
         socket?.close()

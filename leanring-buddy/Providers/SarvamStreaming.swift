@@ -29,6 +29,9 @@ enum SarvamWire {
         return parts?.url
     }
 
+    /// The cloned-voice socket (`/voices/clone/ws`): Bulbul's protocol with a saved `voice_id` in the config.
+    static func cloneTTSURL() -> URL? { URL(string: socketBase() + "/voices/clone/ws") }
+
     static func realtimeSTTURL(languageCode: String = "auto", mode: String = "codemix", model: String = "saaras:v4") -> URL? {
         var parts = URLComponents(string: socketBase() + "/speech-to-text-realtime/ws")
         parts?.queryItems = [URLQueryItem(name: "language_code", value: languageCode), URLQueryItem(name: "model", value: model),
@@ -65,6 +68,15 @@ enum SarvamWire {
         json(["type": "config", "data": [
             "speaker": speaker, "language_code": languageCode, "pace": SarvamClient.clampPace(pace),
             "min_buffer_size": 30, "max_chunk_length": 200, "output_audio_codec": codec, "speech_sample_rate": sampleRate,
+        ] as [String: Any]])
+    }
+
+    /// The config for a cloned voice (`voice_id`, svc-…). The language is the output's; Romanized Hindi is refused, so a
+    /// Hindi voice gets Devanagari like Bulbul does.
+    static func cloneTTSConfig(voiceID: String, languageCode: String, pace: Double, codec: String, sampleRate: Int = 24000) -> String {
+        json(["type": "config", "data": [
+            "voice_id": voiceID, "target_language_code": languageCode, "pace": SarvamClient.clampPace(pace),
+            "min_buffer_size": 30, "output_audio_codec": codec, "speech_sample_rate": sampleRate,
         ] as [String: Any]])
     }
 
@@ -171,7 +183,7 @@ final class SarvamSocket {
                     @unknown default: break
                     }
                 } catch {
-                    self?.closedByPeer(error.localizedDescription)
+                    self?.closedByPeer(error.localizedDescription + (self?.serverDetail() ?? ""))
                     return
                 }
             }
@@ -203,6 +215,16 @@ final class SarvamSocket {
         receiveLoop?.cancel()
         pingLoop?.cancel()
         task.cancel(with: .normalClosure, reason: nil)
+    }
+
+    /// What the server said when it refused or closed the socket (HTTP status of the upgrade, close code and reason), which
+    /// URLSession's own error ("Socket is not connected") hides.
+    private func serverDetail() -> String {
+        var parts: [String] = []
+        if let status = (task.response as? HTTPURLResponse)?.statusCode { parts.append("HTTP \(status)") }
+        if task.closeCode != .invalid { parts.append("close \(task.closeCode.rawValue)") }
+        if let reason = task.closeReason, let text = String(data: reason, encoding: .utf8), !text.isEmpty { parts.append(String(text.prefix(160))) }
+        return parts.isEmpty ? "" : " [" + parts.joined(separator: ", ") + "]"
     }
 
     private func closedByPeer(_ reason: String?) {

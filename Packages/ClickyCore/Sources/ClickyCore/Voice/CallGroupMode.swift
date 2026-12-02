@@ -96,22 +96,26 @@ public enum CallGroupMode {
     public struct HeardLine: Equatable, Sendable {
         public var isOwner: Bool
         public var text: String
+        /// The name read off the Space's screen for who said it, when Vello is in the Space on its own X account
+        /// (`CallOwnAccount`). Nil: someone whose name couldn't be read, labelled "Someone".
+        public var speaker: String?
 
-        public init(isOwner: Bool, text: String) {
+        public init(isOwner: Bool, text: String, speaker: String? = nil) {
             self.isOwner = isOwner
             self.text = text
+            self.speaker = speaker
         }
     }
 
     /// `lines` with `text` added: joined to the last line when the same voice is still talking.
-    public static func adding(_ text: String, isOwner: Bool, to lines: [HeardLine]) -> [HeardLine] {
+    public static func adding(_ text: String, isOwner: Bool, speaker: String? = nil, to lines: [HeardLine]) -> [HeardLine] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return lines }
         var lines = lines
-        if let last = lines.last, last.isOwner == isOwner {
+        if let last = lines.last, last.isOwner == isOwner, last.speaker == speaker {
             lines[lines.count - 1].text = last.text + " " + trimmed
         } else {
-            lines.append(HeardLine(isOwner: isOwner, text: trimmed))
+            lines.append(HeardLine(isOwner: isOwner, text: trimmed, speaker: speaker))
         }
         return lines
     }
@@ -124,7 +128,7 @@ public enum CallGroupMode {
     /// The lines as they're shown and saved: "Addy: …" and "Someone: …", one per line.
     public static func labelled(_ lines: [HeardLine], owner: String) -> String {
         let ownerWord = hasNoName(owner) ? "Owner" : owner
-        return lines.map { ($0.isOwner ? ownerWord : "Someone") + ": " + $0.text }.joined(separator: "\n")
+        return lines.map { ($0.isOwner ? ownerWord : ($0.speaker ?? "Someone")) + ": " + $0.text }.joined(separator: "\n")
     }
 
     /// Passes in a row after which Vello is nudged to join in. On the Air (24 Nov, build 202611242224) it let 60 turns in
@@ -199,5 +203,34 @@ public enum CallEarsReconnect {
     /// Whether to reconnect Sarvam now, given when it was last reconnected on this call.
     public static func reconnects(earlierReconnects: [Date], now: Date) -> Bool {
         earlierReconnects.filter { now.timeIntervalSince($0) < windowSeconds }.count < mostReconnects
+    }
+}
+
+/// Backing off when Sarvam's listening socket keeps failing (29 Nov: refused about 0.4 s after opening, reconnected at once
+/// some 300 times an hour, each a new session): waits of 1, 2, 5, 15 and then 60 s between tries, back to the start once a
+/// socket has stayed up for a minute.
+public struct SarvamListeningBackoff: Sendable {
+    public static let waits: [Double] = [1, 2, 5, 15, 60]
+    public static let stableSeconds = 60.0
+    public private(set) var failuresInARow = 0
+
+    public init() {}
+
+    /// The wait before the next try, after a socket that had been up `livedSeconds` failed.
+    public mutating func waitAfterFailure(livedSeconds: Double) -> Double {
+        if livedSeconds >= Self.stableSeconds { failuresInARow = 0 }
+        failuresInARow += 1
+        return Self.waits[min(failuresInARow - 1, Self.waits.count - 1)]
+    }
+}
+
+/// Sarvam ends a listening session at 1800 s. A new one is opened a little before that, in a quiet moment when there is one,
+/// and the old one is kept a few seconds for its last words, so there's no gap in hearing.
+public enum SarvamSessionRollover {
+    public static let quietRolloverSeconds = 1740.0
+    public static let latestRolloverSeconds = 1785.0
+
+    public static func shouldRollOver(sessionSeconds: Double, someoneIsSpeaking: Bool) -> Bool {
+        sessionSeconds >= latestRolloverSeconds || (sessionSeconds >= quietRolloverSeconds && !someoneIsSpeaking)
     }
 }
