@@ -35,7 +35,7 @@ import AppKit
 import ClickyCore
 
 @MainActor
-final class ActionTaskController {
+final class ActionTaskController: CompanionActivitySource {
     enum Phase: String {
         case executing
         case countdown
@@ -139,6 +139,34 @@ final class ActionTaskController {
 
     var isActive: Bool { task != nil }
     var isAwaitingConfirmation: Bool { task?.phase == .awaitingConfirmation }
+
+    // MARK: - The spark (CompanionActivitySource)
+
+    /// Every task (Pointer Assistant's, Vello's call steps, text-chat orders) spins the spark while it works or plans, and
+    /// not while a step waits for the owner's yes (ClickyCore `SparkWorkState`).
+    var onActivityChanged: (() -> Void)?
+    private var lastReportedSparkPhase: SparkActionTaskPhase = .none
+
+    var sparkPhase: SparkActionTaskPhase {
+        guard let task else { return .none }
+        switch task.phase {
+        case .executing: return .executing
+        case .countdown: return .countdown
+        case .awaitingConfirmation: return .awaitingConfirmation
+        case .waitingForModel: return .waitingForModel
+        }
+    }
+
+    var coordinatorIsThinking: Bool { SparkWorkState.actionTaskSpins(sparkPhase) }
+    var workers: [CompanionWorkerActivity] { [] }
+
+    /// Tells the companion only when the spark's phase really changed (no unchanged writes on every step line).
+    private func reportSparkPhaseIfChanged() {
+        let phase = sparkPhase
+        guard phase != lastReportedSparkPhase else { return }
+        lastReportedSparkPhase = phase
+        onActivityChanged?()
+    }
 
     init(companionManager: CompanionManager) {
         self.companionManager = companionManager
@@ -439,6 +467,9 @@ final class ActionTaskController {
             if decision.dropsReturn, case .key = step {
                 result = ActionPerformResult(.done(detail: "left unsent"))
             } else {
+                // The spark flies to what the step is about to use, then rides home the usual way (never the real pointer).
+                await flySparkToStepTarget(step, target: target, task: task)
+                if task.isCancelled || Task.isCancelled { return }
                 // A call's task draws nothing through Pointer Assistant's answer on screen.
                 let answerSession = task.callHooks != nil ? nil : (session ?? companionManager.currentAnswerSession)
                 result = await executor.perform(stepToRun, target: target, groundedTurn: groundedTurn, session: answerSession,
@@ -768,6 +799,40 @@ final class ActionTaskController {
 
     // MARK: - Ending
 
+    /// A click, typing or key step on a target with a frame on screen: the spark flies beside it first. Waits only as long
+    /// as the flight there takes (at most 1.3 s), and not at all when nothing flies.
+    private func flySparkToStepTarget(_ step: ActionStep, target: ResolvedActionTarget, task: ActiveTask) async {
+        guard let frame = Self.sparkFlightFrame(for: step, target: target) else { return }
+        let flightSeconds = companionManager.flySparkToStepTarget(rectCG: frame, label: Self.sparkFlightLabel(for: step, target: target))
+        guard flightSeconds > 0 else { return }
+        let endUptime = ProcessInfo.processInfo.systemUptime + flightSeconds
+        while ProcessInfo.processInfo.systemUptime < endUptime {
+            if task.isCancelled || Task.isCancelled { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// The frame the spark flies to for a step, or nil for steps that use nothing on screen.
+    static func sparkFlightFrame(for step: ActionStep, target: ResolvedActionTarget) -> CGRect? {
+        switch step {
+        case .click, .type, .key: break
+        default: return nil
+        }
+        // An element, not a whole window (a key's target can be the front window): beside a window says nothing.
+        guard let frame = target.frameCG, frame.width > 0, frame.height > 0,
+              frame.width <= sparkFlightLargestTargetSide, frame.height <= sparkFlightLargestTargetSide else { return nil }
+        return frame
+    }
+
+    static let sparkFlightLargestTargetSide: CGFloat = 600
+
+    static func sparkFlightLabel(for step: ActionStep, target: ResolvedActionTarget) -> String {
+        if let label = target.facts?.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+            return String(label.prefix(40))
+        }
+        return String(step.shortDescription.prefix(40))
+    }
+
     /// Stops the task now. `stopsSpeech`: also cut Clicky's narration and any answer in flight.
     func cancel(reason: String, stopsSpeech: Bool, speaksLine: Bool = true) {
         guard let task else { return }
@@ -794,6 +859,8 @@ final class ActionTaskController {
         confirmationExpiryTask?.cancel()
         task.currentStepText = nil
         publish(task)
+        // The spark never stays parked beside a step's target once the task is over (it hides the riding spark).
+        companionManager.endStepFlights()
         companionManager.agentsCenter.log(task.agentID, "finished: \(status.rawValue)\(line.map { " — \($0)" } ?? "")")
         companionManager.agentsCenter.finish(task.agentID, status: status, errorDescription: errorDescription)
         lastFinishedSummary = summary(of: task, status: status.rawValue)
@@ -816,6 +883,7 @@ final class ActionTaskController {
     // MARK: - Notch / dashboard
 
     private func publish(_ explicitTask: ActiveTask? = nil) {
+        reportSparkPhaseIfChanged()
         guard let publishedTask = explicitTask ?? task else { return }
         let stepLines = publishedTask.loop.records.map(\.displayLine)
         let currentStep = publishedTask.currentStepText
@@ -902,6 +970,11 @@ final class ActionTaskController {
                 let decision = target.refusal.map { ActionTierDecision(.refused, $0) } ?? ActionTierClassifier.classify(step, target: target.facts, context: context)
                 entry["tier"] = decision.tier.rawValue
                 entry["reason"] = decision.reason
+                // A dry run shows where the spark would fly, without waiting on the flight.
+                if decision.tier != .refused, let frame = Self.sparkFlightFrame(for: step, target: target) {
+                    let flightSeconds = companionManager.flySparkToStepTarget(rectCG: frame, label: Self.sparkFlightLabel(for: step, target: target))
+                    entry["sparkFlies"] = flightSeconds > 0
+                }
                 if let facts = target.facts {
                     entry["facts"] = ["bundle": facts.bundleIdentifier ?? NSNull(), "app": facts.applicationName ?? NSNull(), "window": facts.windowTitle ?? NSNull(),
                                       "role": facts.role ?? NSNull(), "subrole": facts.subrole ?? NSNull(), "groundingRole": facts.groundingRole?.rawValue ?? NSNull(),

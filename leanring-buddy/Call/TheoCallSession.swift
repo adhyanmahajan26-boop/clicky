@@ -253,9 +253,26 @@ final class TheoCallSession: ObservableObject {
         var voice = ""
     }
 
-    @Published private(set) var state: State = .connecting
+    @Published private(set) var state: State = .connecting {
+        didSet { if state != oldValue { reportSparkWork() } }
+    }
     @Published private(set) var lines: [Line] = []
-    @Published private(set) var isMuted = false
+    @Published private(set) var isMuted = false {
+        didSet { if isMuted != oldValue { reportSparkWork() } }
+    }
+    /// Screen captures in flight for Vello to look at ([LOOK], a task's look again, steps' first look): the spark spins.
+    private var screenCapturesInFlight = 0 {
+        didSet { if (screenCapturesInFlight > 0) != (oldValue > 0) { reportSparkWork() } }
+    }
+
+    /// Tells the spark what Vello's own call is doing (ClickyCore `SparkWorkState.callSpins`): it spins while Vello thinks
+    /// or looks, not while it speaks, is muted or the call ended.
+    private func reportSparkWork() {
+        guard isVellosOwnBot, let manager = CompanionManager.current else { return }
+        manager.callSparkActivity.update(SparkCallWork(isCallLive: state != .ended, isBrainThinking: state == .thinking,
+                                                       isLookingAtScreen: screenCapturesInFlight > 0, isSpeaking: state == .speaking,
+                                                       isMuted: isMuted))
+    }
     @Published private(set) var micLevel: CGFloat = 0
     @Published private(set) var problem: String?
     @Published private(set) var earsName = ""
@@ -403,6 +420,9 @@ final class TheoCallSession: ObservableObject {
 
     /// `openingWords`: what the owner said before the call began ("hey vello, …"), answered as the first turn.
     func start(openingWords: String = "") {
+        // A flight left set from before the call would hide the riding spark for the whole call.
+        if isVellosOwnBot { CompanionManager.current?.endStepFlights() }
+        reportSparkWork()
         // No App Nap or timer coalescing while someone is on the line, even with Theo in the background.
         liveActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Voice call with \(botName)")
         audio.onBlock = { [weak self] block in self?.handle(block) }
@@ -473,7 +493,11 @@ final class TheoCallSession: ObservableObject {
         state = .ended
         heldTurnTask?.cancel()
         screenTurnPump?.cancel()
-        if isVellosOwnBot { CompanionManager.current?.actionTaskController.endCallTask() }
+        if isVellosOwnBot {
+            CompanionManager.current?.actionTaskController.endCallTask()
+            CompanionManager.current?.endStepFlights()
+            screenCapturesInFlight = 0
+        }
         if let liveActivity { ProcessInfo.processInfo.endActivity(liveActivity) }
         liveActivity = nil
         ears?.stop()
@@ -1514,6 +1538,8 @@ final class TheoCallSession: ObservableObject {
     /// Assistant used). Kept as the screen the next block's numbers refer to.
     private func captureScreen() async -> GroundedTurn? {
         guard let manager = CompanionManager.current else { return nil }
+        screenCapturesInFlight += 1
+        defer { if screenCapturesInFlight > 0 { screenCapturesInFlight -= 1 } }
         do {
             let grounded = try await manager.groundingCoordinator.prepareTurn(keyUpDate: Date())
             lastShownScreen = grounded

@@ -450,6 +450,11 @@ final class DebugCommandInbox {
             }
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: ["handsFree": companionManager.isHandsFreeSessionActive], errorMessage: nil)
 
+        case "sparkStatus":
+            // What the spark under the pointer shows and why: overlay up, spinning, the sources asking for it, whether a
+            // flight target is set (it hides the riding spark), and where it last flew for a step.
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: companionManager.sparkStatusSnapshot(), errorMessage: nil)
+
         case "perfStatus":
             // Idle-CPU guard: per-second rates over the last 5 s of overlay /
             // notch body evaluations, cursor-loop ticks and state writes, plus
