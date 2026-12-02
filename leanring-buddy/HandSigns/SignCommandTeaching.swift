@@ -50,7 +50,7 @@ enum SignTaughtSignFiles {
 
 final class SignCommandTeacher: ObservableObject {
     /// What the Settings row says the matcher does, from the measurement (Tools/signs/studio/teach/teach2.py).
-    static let measuredLine = "Measured on signs the models never learned: with American signs set, 3 examples of each of 20 Indian signs (9 people) were read right 86 times in 100; with Indian signs set, 1 example of each of 20 American signs, 48 in 100. Either way under 1 in 10 signs you never taught was taken for one. Signs that look alike are offered as a question instead."
+    static let measuredLine = "Measured on signs the model never learned, signed in the language you have set: with Indian signs set, 5 signs taught 3 times each were read right 98 times in 100 (92 when taught once); with American signs set, 20 signs taught once, 68 in 100. Signs from the other language read worse (about 48 to 86 in 100). At most 6 in 100 signs you never taught were taken for one."
 
     @Published private(set) var storesByLanguage: [SignLanguage: SignTaughtSignStore] = [:]
     @Published private(set) var session: SignCommandTeachingSession?
