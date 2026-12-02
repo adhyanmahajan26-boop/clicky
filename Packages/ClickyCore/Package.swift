@@ -12,7 +12,8 @@ let package = Package(
         .executable(name: "sign-extract", targets: ["sign-extract"]),
         .executable(name: "sign-eval", targets: ["sign-eval"]),
         .executable(name: "quick-command-eval", targets: ["quick-command-eval"]),
-        .executable(name: "question-answer-eval", targets: ["question-answer-eval"])
+        .executable(name: "question-answer-eval", targets: ["question-answer-eval"]),
+        .executable(name: "signed-line-brain-check", targets: ["signed-line-brain-check"])
     ],
     dependencies: [
         // Whiteboard math rendering (MTMathImage). Pinned; see docs/v2/PENDING_LIVE_TESTS.md (P4).
@@ -38,6 +39,9 @@ let package = Package(
         // How often a waiting sign question would be answered by mistake (nod, shake, fingers, thumbs) while people sign:
         // `swift run -c release question-answer-eval --name popsign --manifest m.csv --clips <folder> --sample 2000`.
         .executableTarget(name: "question-answer-eval", dependencies: ["ClickyCore"]),
+        // Signed lines through a real brain outside the app (prompts out, replies in, steps classified, never run):
+        // `swift run signed-line-brain-check prompts <folder>`, then `… check <folder>`.
+        .executableTarget(name: "signed-line-brain-check", dependencies: ["ClickyCore"]),
         .testTarget(name: "ClickyCoreTests", dependencies: ["ClickyCore"], exclude: ["Fixtures", "Goldens"])
     ],
     swiftLanguageModes: [.v5]

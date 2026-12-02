@@ -34,6 +34,7 @@ struct HandSignSettingsSection: View {
     @State private var phrases = HandSignController.phrases
     @State private var signToTeach = ""
     @AppStorage(SignGuessAsker.answersWithHeadKey) private var answersWithHead = true
+    @AppStorage(SignGuessAsker.brainWordsTheGuessKey) private var brainWordsTheGuess = true
 
     var body: some View {
         TheoSection(title: "Hand signs", hint: "On this Mac only: the camera picture is read by Apple's hand tracking and never saved or sent. The camera stops while the screen is locked.") {
@@ -111,6 +112,12 @@ struct HandSignSettingsSection: View {
             SettingRow(title: "Answer with a nod or a shake",
                        detail: "When Vello asks what you signed: nod for yes, shake your head for no. A nod never approves sending, buying or deleting: those keep a thumbs up, a click or a key.") {
                 Toggle("Answer with a nod or a shake", isOn: $answersWithHead).toggleStyle(.switch).labelsHidden()
+                .pointerCursor()
+            }
+            RowDivider()
+            SettingRow(title: "Let Vello word its guess",
+                       detail: "When it isn't sure what you signed, Vello's helper brain turns the reader's guesses into one short line to ask you, like \"press that\" for push and that. It may only use words from the guesses, and nothing is sent until you say yes. Off: the reader's own guess is asked.") {
+                Toggle("Let Vello word its guess", isOn: $brainWordsTheGuess).toggleStyle(.switch).labelsHidden()
                 .pointerCursor()
             }
             RowDivider()

@@ -296,7 +296,9 @@ public struct SignGuessConversation: Equatable, Sendable {
 
     /// The line as it was read, before any reading was chosen.
     public let readLine: SignedLine
-    public let readings: [SignGuessReading]
+    public private(set) var readings: [SignGuessReading]
+    /// True once the first reading is Vello's brain's wording of the line (`askTheBrainsGuessFirst`).
+    public private(set) var firstReadingIsTheBrainsGuess = false
     /// The guesses to pick from for the line's one unsure sign; nil when the line has no such row.
     public let pickRow: SignGuessPickRow?
     public private(set) var offeredIndex = 0
@@ -315,6 +317,22 @@ public struct SignGuessConversation: Equatable, Sendable {
         self.readLine = readLine
         self.readings = readings
         pickRow = SignGuessPickRow.row(for: readLine, settings: settings, taughtSignPlaces: taughtSignPlaces, guessesByPlace: guessesByPlace)
+    }
+
+    /// Vello's brain worded the line (SignLineGuessPrompt, already checked to use only the signs' own words): it is asked
+    /// first and the local readings follow. Only before any answer, only for the yes/no question (a pick row is its own
+    /// question), and not when it reads the same as the local guess. Returns whether the question changed. Nothing is
+    /// sent without a yes, as for every reading.
+    public mutating func askTheBrainsGuessFirst(_ guessText: String) -> Bool {
+        guard phase == .asking, answers.isEmpty, offeredIndex == 0, pickRow == nil, !firstReadingIsTheBrainsGuess else { return false }
+        let words = guessText.split(separator: " ").map(String.init).filter { !$0.isEmpty }
+        guard !words.isEmpty else { return false }
+        let line = SignedLine(tokens: words.map { .word(guesses: [SignWordGuess(label: $0, probability: 1)]) })
+        guard line.plainText.lowercased() != readings.first?.text.lowercased() else { return false }
+        readings.removeAll { $0.text.lowercased() == line.plainText.lowercased() }
+        readings.insert(SignGuessReading(line: line, likelihoodNextToTheBest: 1), at: 0)
+        firstReadingIsTheBrainsGuess = true
+        return true
     }
 
     /// True while the question shows guesses to pick from.

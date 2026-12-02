@@ -693,6 +693,9 @@ final class HandSignController: ObservableObject {
         }, showLine: { [weak self] line in
             self?.lastLine = line
         })
+        // Vello's brain may word the line better from the options (ClickyCore SignLineGuessPrompt); the local guess
+        // shows meanwhile and stays if the brain is slow or its line uses words nobody signed.
+        SignGuessAsker.shared.askTheBrainToWordTheGuess(for: SignLineGuessRequest(conversation: conversation, language: language))
     }
 
     /// A line that is sure, or that the person said yes to, on to where it goes. A brain's turn for it carries the

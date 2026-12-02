@@ -204,6 +204,46 @@ final class SignGuessAsker: ObservableObject {
 
     /// Every way of answering starts again for a new question (or the next reading): only a movement or shape begun
     /// after it appeared answers it.
+    // MARK: Vello's brain words the guess
+
+    /// Settings › Accessibility › "Let Vello word its guess" (on unless switched off).
+    nonisolated static let brainWordsTheGuessKey = "v5.handSigns.brainWordsTheGuess"
+    nonisolated static var brainWordsTheGuess: Bool {
+        UserDefaults.standard.object(forKey: brainWordsTheGuessKey) as? Bool ?? true
+    }
+
+    /// Asks the helper brain (a small, fast turn) to word the unsure line from the reader's options
+    /// (ClickyCore SignLineGuessPrompt). When its line passes the check and the question is still unanswered, that line
+    /// is asked first; otherwise the local guess stays. Any answer reader's progress starts over, so a nod has to begin
+    /// after the new words show.
+    func askTheBrainToWordTheGuess(for request: SignLineGuessRequest) {
+        guard Self.brainWordsTheGuess, let askedLine = conversation?.readLine, conversation?.pickRow == nil else { return }
+        let turn = Task { () -> String? in
+            try? await CompanionWorkerRunner.makeWorkerClaudeCodeBridge().runTurn(
+                systemPromptFileName: "sign-line-guess-prompt.md", systemPrompt: SignLineGuessPrompt.systemPrompt,
+                contentBlocks: [.text(SignLineGuessPrompt.prompt(for: request))]).text
+        }
+        let timeout = Task {
+            try? await Task.sleep(nanoseconds: UInt64(SignLineGuessPrompt.waitSeconds * 1_000_000_000))
+            turn.cancel()
+        }
+        Task { @MainActor [weak self] in
+            let reply = await turn.value
+            timeout.cancel()
+            guard let self, let reply, var conversation = self.conversation, conversation.readLine == askedLine else { return }
+            switch SignLineGuessPrompt.outcome(of: reply, for: request) {
+            case .brainGuess(let guessText):
+                guard conversation.askTheBrainsGuessFirst(guessText) else { return }
+                self.conversation = conversation
+                self.resetAnswerReaders()
+                self.thumbsHoldProgress = 0
+                NSLog("Vello: sign question worded by the brain: \(guessText)")
+            case .keepLocalGuess(let reason):
+                NSLog("Vello: kept the local sign guess (\(reason))")
+            }
+        }
+    }
+
     private func resetAnswerReaders() {
         answerHands = SignAnswerHandReader()
         headGestures = SignHeadGestureReader()
