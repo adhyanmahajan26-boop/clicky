@@ -126,7 +126,7 @@ struct HandSignPanelView: View {
                 spellingArea
             }
             if controller.mode == .signs {
-                signsArea
+                SignCommandTeachingSwitch(teacher: controller.commandTeacher, readingArea: signsArea)
             }
             Text(controller.lastLine.isEmpty ? " " : controller.lastLine)
                 .font(.system(size: modeHasATextArea ? 12 : 18, weight: .semibold))
@@ -207,7 +207,7 @@ struct HandSignPanelView: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain).pointerCursor()
-            .help("Opens Settings › Accessibility")
+            .help("Teach 20 commands here on the panel, 3 signs each")
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
