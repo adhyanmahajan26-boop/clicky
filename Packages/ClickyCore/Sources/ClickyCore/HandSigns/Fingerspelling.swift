@@ -628,6 +628,15 @@ public enum SpelledTextDestination: String, CaseIterable, Codable, Sendable {
         case .frontApp: return "Typed where the cursor is, such as Cursor's chat box."
         }
     }
+
+    /// Where Sign to text sends its line. A saved choice always wins; with none, the place that talks to Vello and uses
+    /// the screen (`.pointerAssistant`, "Vello on a call") when Pointer Assistant is on, since that's where signed
+    /// requests can be acted on, else Vello's chat. `savedRawValue` is `v5.handSigns.signs.destination` as saved, nil
+    /// when nothing is; a value this build doesn't know counts as no choice.
+    public static func signsStartingDestination(savedRawValue: String?, pointerAssistantIsOn: Bool) -> SpelledTextDestination {
+        if let savedDestination = savedRawValue.flatMap(SpelledTextDestination.init(rawValue:)) { return savedDestination }
+        return pointerAssistantIsOn ? .pointerAssistant : .vello
+    }
 }
 
 /// Where text from Spell to text or Sign to text actually goes, given which products are on. Only Pointer Assistant

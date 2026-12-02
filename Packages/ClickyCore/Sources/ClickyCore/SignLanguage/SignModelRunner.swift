@@ -180,6 +180,12 @@ public final class SignModelRunner {
     /// Runs the model on one input. `features` must be `frameCount × 117` values and `mask` `frameCount` values.
     /// Returns `scores` flattened (row-major) and its shape.
     public func scores(features: [Float], mask: [Float]) throws -> (values: [Float], shape: [Int]) {
+        try output(named: Self.scoresOutputName, features: features, mask: mask)
+    }
+
+    /// Runs the model on one input and returns one of its outputs flattened (row-major) with its shape: `scores`, or
+    /// a word model's `description` (the pooled vector before its classifier, which taught signs are matched on).
+    public func output(named outputName: String, features: [Float], mask: [Float]) throws -> (values: [Float], shape: [Int]) {
         guard features.count == frameCount * SignFeatures.featureCount, mask.count == frameCount else {
             throw SignModelError("\(name) needs \(frameCount) frames; got \(mask.count)")
         }
@@ -195,8 +201,8 @@ public final class SignModelRunner {
             Self.maskInputName: MLFeatureValue(multiArray: maskArray)
         ])
         let outputs = try model.prediction(from: inputs)
-        guard let scoresArray = outputs.featureValue(for: Self.scoresOutputName)?.multiArrayValue else {
-            throw SignModelError("\(name) gave no \(Self.scoresOutputName)")
+        guard let scoresArray = outputs.featureValue(for: outputName)?.multiArrayValue else {
+            throw SignModelError("\(name) gave no \(outputName)")
         }
         return (Self.flatValues(of: scoresArray), scoresArray.shape.map { $0.intValue })
     }

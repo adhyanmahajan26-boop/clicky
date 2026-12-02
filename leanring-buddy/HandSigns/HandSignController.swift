@@ -6,7 +6,7 @@
 //  (HandSignCamera), ClickyCore's HandSignClassifier reads each frame's shape, HandSignHoldTracker
 //  makes a held sign count once, and this does what it means (HandSignActions):
 //
-//  - Control Pointer Assistant: open palm starts a hands-free session (it listens, you talk, it answers),
+//  - Hand shortcuts (`.control`): open palm starts a hands-free session (it listens, you talk, it answers),
 //    fist is Escape, thumbs up / down answer the step waiting for a yes, one finger up asks what's on
 //    screen, and the other signs say their phrase.
 //  - Speak for me: every sign is said out loud as its phrase (the owner's own words, Settings) and
@@ -45,6 +45,10 @@ final class HandSignController: ObservableObject {
         static let signsLanguage = "v5.handSigns.signs.language"
         static let signsDestination = "v5.handSigns.signs.destination"
         static let signsAutoSendSeconds = "v5.handSigns.signs.autoSendSeconds"
+        /// Set once the person closes the panel's first-run tips (how to sit and sign), so they don't come back.
+        static let firstRunTipsDismissed = "v5.handSigns.firstRunTipsDismissed"
+        /// Type to speak's saved phrases, a JSON array of strings (ClickyCore `SpokenPhraseBook`).
+        static let typeToSpeakPhrases = "v5.handSigns.typeToSpeak.phrases"
     }
 
     /// Sign to text sends the line by itself once the hands have rested this long, unless the owner chose otherwise.
@@ -60,10 +64,18 @@ final class HandSignController: ObservableObject {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.signsLanguage) }
     }
 
+    /// Nobody chose: Vello on a call (it sees the screen and can act) while Pointer Assistant is on, else Vello's chat.
     static var savedSignsDestination: SpelledTextDestination {
-        get { UserDefaults.standard.string(forKey: Keys.signsDestination).flatMap(SpelledTextDestination.init(rawValue:)) ?? .vello }
+        get {
+            SpelledTextDestination.signsStartingDestination(
+                savedRawValue: UserDefaults.standard.string(forKey: Keys.signsDestination),
+                pointerAssistantIsOn: TheoProducts.isOn(.clicky)
+            )
+        }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.signsDestination) }
     }
+
+    static var signsDestinationWasChosen: Bool { UserDefaults.standard.string(forKey: Keys.signsDestination) != nil }
 
     /// 0 is off: the line waits for Send.
     static var savedSignsAutoSendSeconds: Double {
@@ -88,14 +100,21 @@ final class HandSignController: ObservableObject {
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: Keys.enabled) }
 
+    /// Nobody chose: Sign to text. Only the person's own pick writes the key (the `mode` didSet, from Settings or the
+    /// panel), so this default is never saved for them and a later change of default reaches them too.
     static var savedMode: HandSignMode {
-        get { UserDefaults.standard.string(forKey: Keys.mode).flatMap(HandSignMode.init(rawValue:)) ?? .control }
+        get { HandSignMode.startingMode(savedRawValue: UserDefaults.standard.string(forKey: Keys.mode)) }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.mode) }
     }
 
     static var phrases: [HandSign: String] {
         get { HandSignPhrases.decode(UserDefaults.standard.string(forKey: Keys.phrases)) }
         set { UserDefaults.standard.set(HandSignPhrases.encode(newValue), forKey: Keys.phrases) }
+    }
+
+    static var spokenPhraseBook: SpokenPhraseBook {
+        get { SpokenPhraseBook.decode(UserDefaults.standard.string(forKey: Keys.typeToSpeakPhrases)) }
+        set { UserDefaults.standard.set(newValue.encode(), forKey: Keys.typeToSpeakPhrases) }
     }
 
     static var showsCameraPicture: Bool {
@@ -105,6 +124,9 @@ final class HandSignController: ObservableObject {
 
     /// The camera is on and reading.
     @Published private(set) var isRunning = false
+    /// The Accessibility mode switch as saved, published so Settings follows the panel's close button and spoken
+    /// commands ("stop hand signs") as well as its own switch.
+    @Published private(set) var isSwitchedOn = HandSignController.isEnabled
     /// A hand is in the picture right now.
     @Published private(set) var handIsVisible = false
     /// The sign the current frame shows, before it's been held long enough.
@@ -116,6 +138,9 @@ final class HandSignController: ObservableObject {
     @Published private(set) var lastLine = ""
     /// Why the camera isn't on, in words for the owner.
     @Published private(set) var problem: String?
+    /// What to change about the camera picture in the sign modes (move back, more light), nil when it's fine.
+    @Published private(set) var cameraAdvice: SignCameraAdvice?
+    private var cameraFramingAdvisor = SignCameraFramingAdvisor()
     @Published var mode: HandSignMode = HandSignController.savedMode {
         didSet {
             guard mode != oldValue else { return }
@@ -160,6 +185,10 @@ final class HandSignController: ObservableObject {
         didSet { Self.savedDestination = destination }
     }
     @Published private(set) var taughtSigns: TaughtSignBook = HandSignController.savedTaughtSigns
+    /// Sign to text's taught signs and the "Teach Vello your commands" walk-through (SignCommandTeaching.swift).
+    let commandTeacher = SignCommandTeacher()
+    /// Hand quick commands (HandQuickCommandRunner.swift): easy one-hand gestures for clicking, scrolling, yes, stop….
+    private(set) lazy var quickCommands = HandQuickCommandRunner(controller: self)
     /// While teaching: the sign being taught and how many examples were taken.
     @Published private(set) var teachingLabel: String?
     @Published private(set) var teachingExamplesTaken = 0
@@ -177,8 +206,13 @@ final class HandSignController: ObservableObject {
         }
     }
     @Published var signsDestination: SpelledTextDestination = HandSignController.savedSignsDestination {
-        didSet { Self.savedSignsDestination = signsDestination }
+        didSet {
+            // Following the default (Pointer Assistant turned on or off since launch) is not a choice, so it isn't saved.
+            guard !isFollowingUnchosenSignsDestination else { return }
+            Self.savedSignsDestination = signsDestination
+        }
     }
+    private var isFollowingUnchosenSignsDestination = false
     @Published var signsAutoSendSeconds: Double = HandSignController.savedSignsAutoSendSeconds {
         didSet {
             Self.savedSignsAutoSendSeconds = signsAutoSendSeconds
@@ -196,6 +230,9 @@ final class HandSignController: ObservableObject {
     /// What the models are (or aren't), once loaded for the chosen language; nil while loading.
     @Published private(set) var signModelsLoad: SignModelLoadResult?
     @Published private(set) var isLoadingSignModels = false
+
+    /// The panel's first-run tips (sit so your shoulders show, one sign at a time, rest between signs), until closed.
+    @Published private(set) var showsFirstRunTips = !UserDefaults.standard.bool(forKey: Keys.firstRunTipsDismissed)
 
     let camera = HandSignCamera()
     private weak var companionManager: CompanionManager?
@@ -242,6 +279,7 @@ final class HandSignController: ObservableObject {
     /// The Settings switch.
     func setEnabled(_ isOn: Bool) {
         UserDefaults.standard.set(isOn, forKey: Keys.enabled)
+        isSwitchedOn = isOn
         if isOn {
             Task { await turnOn() }
         } else {
@@ -250,6 +288,7 @@ final class HandSignController: ObservableObject {
     }
 
     func turnOn() async {
+        followUnchosenSignsDestination()
         guard !mode.needsPointerAssistant || TheoProducts.isOn(.clicky) else {
             problem = Self.pointerAssistantIsOffProblem
             return
@@ -285,6 +324,28 @@ final class HandSignController: ObservableObject {
         panelController.show()
     }
 
+    /// With no saved Sign to text destination, the default depends on whether Pointer Assistant is on, which can change
+    /// after launch: catch up with it, without saving it as the person's choice.
+    private func followUnchosenSignsDestination() {
+        guard !Self.signsDestinationWasChosen else { return }
+        let defaultDestination = Self.savedSignsDestination
+        guard signsDestination != defaultDestination else { return }
+        isFollowingUnchosenSignsDestination = true
+        signsDestination = defaultDestination
+        isFollowingUnchosenSignsDestination = false
+    }
+
+    /// The first-run tips' close button: they stay closed in this profile.
+    func dismissFirstRunTips() {
+        UserDefaults.standard.set(true, forKey: Keys.firstRunTipsDismissed)
+        showsFirstRunTips = false
+    }
+
+    /// "Teach Vello your commands" on the first-run tips: the walk-through on the panel (SignCommandTeaching.swift).
+    func openCommandTeaching() {
+        startCommandTeaching()
+    }
+
     static let pointerAssistantIsOffProblem = "Pointer Assistant is off. Turn it on in Settings › Products (Spell to text and Sign to text work without it)."
 
     private static func startingLine(for mode: HandSignMode) -> String {
@@ -302,6 +363,8 @@ final class HandSignController: ObservableObject {
         holdTracker.reset()
         spellingSession.reset()
         stopTeaching()
+        commandTeacher.stop()
+        quickCommands.reset()
         seenSpellingLabel = nil
         handIsVisible = false
         seenSign = nil
@@ -329,7 +392,7 @@ final class HandSignController: ObservableObject {
             return
         }
         let handPose = handPoses.first
-        let sign = handPose.flatMap(HandSignClassifier.classify)
+        let sign = observeQuickCommandsInHandShortcuts(handPoses, sign: handPose.flatMap(HandSignClassifier.classify), at: now)
         if handIsVisible != (handPose != nil) { handIsVisible = handPose != nil }
         if seenSign != sign { seenSign = sign }
         let firedSign = holdTracker.observe(sign, at: now)
@@ -383,10 +446,12 @@ final class HandSignController: ObservableObject {
         case .vello:
             BotsStore.shared.send(SpelledTextMessage.forVello(text), command: text, to: "theo")
             lastLine = "To Vello: \(text)"
+            showVelloChatAnswerOnThePanel(sentAt: Date())
         case .pointerAssistant where SpelledTextRouting.goesToVelloCall(target, velloIsOn: TheoProducts.isOn(.theo)):
             // Vello on a call sees the screen and does it, the same as if it had been said.
             TheoCallController.start(activates: false, openingWords: SpelledTextMessage.forVello(text))
             lastLine = "To Vello on the call: \(text)"
+            showCallAnswerOnThePanel()
         case .pointerAssistant:
             companionManager?.sendTranscriptToClaudeWithScreenshot(transcript: text)
             lastLine = "To Pointer Assistant: \(text)"
@@ -453,7 +518,17 @@ final class HandSignController: ObservableObject {
     private func resetSignReading() {
         signReader = Self.makeSignReader(language: signLanguage)
         recentSignFrameTimes = []
+        cameraFramingAdvisor.reset()
+        if cameraAdvice != nil { cameraAdvice = nil }
         publishSignState(at: nil)
+    }
+
+    /// Feeds the camera advisor and shows its line when it changes.
+    private func adviseOnCameraFraming(_ frame: SignLandmarkFrame, at frameTime: Double, pictureWidth: Int, pictureHeight: Int) {
+        cameraFramingAdvisor.pictureWidth = Float(pictureWidth)
+        cameraFramingAdvisor.pictureHeight = Float(pictureHeight)
+        let advice = cameraFramingAdvisor.observe(frame, at: frameTime)
+        if advice != cameraAdvice { cameraAdvice = advice }
     }
 
     private func handleSignFrame(_ frame: SignLandmarkFrame, at frameTime: Double, pictureWidth: Int, pictureHeight: Int) {
@@ -463,6 +538,7 @@ final class HandSignController: ObservableObject {
             return
         }
         guard mode == .signs else { return }
+        adviseOnCameraFraming(frame, at: frameTime, pictureWidth: pictureWidth, pictureHeight: pictureHeight)
         let handIsInThePicture = SignFeatures.handIsSeen(in: frame, side: .right) || SignFeatures.handIsSeen(in: frame, side: .left)
         if handIsVisible != handIsInThePicture { handIsVisible = handIsInThePicture }
         recentSignFrameTimes.append(frameTime)
@@ -476,11 +552,28 @@ final class HandSignController: ObservableObject {
     /// One frame into the reader, from the camera or `signsFeed`. A sign that ended goes to the models off the main
     /// thread; its words land on the line in order when they come back.
     private func observeSignFrame(_ frame: SignLandmarkFrame, at frameTime: Double) {
+        // While Sign to text asks yes or no, a held thumbs up or down answers it; nothing is read as a sign.
+        if SignGuessAsker.shared.takesFrame(frame, at: frameTime, pictureWidth: Int(signReader.pictureWidth), pictureHeight: Int(signReader.pictureHeight)) {
+            quickCommands.framesWentElsewhere()
+            return
+        }
         let events = signReader.observe(frame, at: frameTime)
         for event in events {
             handleSignEvent(event)
         }
+        observeQuickCommandsInSignToText(frame, at: frameTime, pictureWidth: signReader.pictureWidth, pictureHeight: signReader.pictureHeight)
         publishSignState(at: frameTime)
+    }
+
+    /// A hand quick command fired in Sign to text: what the reader made of its gesture comes off the line.
+    func dropSignsMadeByQuickCommand(since startTime: Double) {
+        signReader.dropSignsMade(since: startTime)
+        publishSignState(at: signReader.lastFrameTime)
+    }
+
+    /// A hand quick command's line on the panel.
+    func showQuickCommandLine(_ line: String) {
+        lastLine = line
     }
 
     private func handleSignEvent(_ event: SignLiveEvent) {
@@ -490,7 +583,9 @@ final class HandSignController: ObservableObject {
         case .tooShortToCount:
             break
         case .readingNeeded(let job):
-            signScoringWorker.read(job, settings: signReader.readingSettings) { [weak self] outcome in
+            signScoringWorker.read(job, settings: signReader.readingSettings,
+                                   taughtSigns: commandTeacher.readingMatcher(for: signLanguage),
+                                   keepsTaughtSignQuery: commandTeacher.isTakingExamples) { [weak self] outcome in
                 MainActor.assumeIsolated { self?.finishSignReading(outcome) }
             }
         case .read(let entry):
@@ -503,6 +598,11 @@ final class HandSignController: ObservableObject {
     }
 
     private func finishSignReading(_ outcome: SignStretchOutcome) {
+        if let keptAsExample = commandTeacher.takeExampleIfTeaching(outcome, language: signLanguage) {
+            _ = signReader.finishReading(keptAsExample)  // while teaching, nothing goes on the line
+            publishSignState(at: signReader.lastFrameTime)
+            return
+        }
         for event in signReader.finishReading(outcome) {
             handleSignEvent(event)
         }
@@ -538,7 +638,9 @@ final class HandSignController: ObservableObject {
 
     /// Sends the line to the chosen place and starts a new one. Vello and Pointer Assistant get the words with a note
     /// on how they were read (signing order, alternatives for unsure signs); the app in front gets the words only.
+    /// A line the reader wasn't sure of goes nowhere yet: the panel asks about it first (`askAboutTheUnsureLine`).
     func sendSignedLine() {
+        followUnchosenSignsDestination()
         // Decided before the line is taken, so words that can't go anywhere stay on the line.
         let target: SpelledTextDestination
         switch SpelledTextRouting.route(chosen: signsDestination, velloIsOn: TheoProducts.isOn(.theo), pointerAssistantIsOn: TheoProducts.isOn(.clicky)) {
@@ -548,21 +650,62 @@ final class HandSignController: ObservableObject {
             lastLine = message
             return
         }
-        guard let signedLine = signReader.takeLineForSending() else {
+        // The gate (ClickyCore SignGuessAsking.swift) is the only way on: a sure line goes now, an unsure one is asked about.
+        switch SignedLineGate.decide(entries: signReader.entries) {
+        case .nothingToSend:
             lastLine = "Nothing signed yet."
             publishSignState(at: signReader.lastFrameTime)
+        case .ask(let conversation):
+            askAboutTheUnsureLine(conversation, sendingTo: target)
+        case .send(let sureLine):
+            _ = signReader.takeLineForSending()
+            publishSignState(at: signReader.lastFrameTime)
+            deliverSignedLine(SignedLineDelivery(line: sureLine, language: signLanguage, confirmedByYes: false), to: target)
+        }
+    }
+
+    /// Guess and ask (SignGuessAsker.swift): the reader wasn't sure of the line, so it leaves the line (it can't be
+    /// sent twice) and the panel asks about its best reading; only a yes sends a reading on.
+    private func askAboutTheUnsureLine(_ conversation: SignGuessConversation, sendingTo target: SpelledTextDestination) {
+        let entriesAskedAbout = signReader.entries
+        let signsRead = entriesAskedAbout.map(SignCorrection.SignRead.init(entry:))
+        let language = signLanguage
+        if signReader.takeLineForSending() == nil { signReader.clear() }
+        publishSignState(at: signReader.lastFrameTime)
+        lastLine = "Did you mean: \(conversation.question ?? "")"
+        SignGuessAsker.shared.ask(conversation, language: language, signsRead: signsRead, sendConfirmedReading: { [weak self] confirmedReading in
+            guard let self else { return }
+            // What the person confirmed teaches the taught signs it chose (SignCommandTeaching.swift).
+            for example in SignedLineGate.taughtExamplesConfirmed(by: confirmedReading, entries: entriesAskedAbout) {
+                self.commandTeacher.addCorrection(label: example.label, query: example.query, language: language)
+            }
+            self.deliverSignedLine(SignedLineDelivery(line: confirmedReading.line, language: language, confirmedByYes: true), to: target)
+        }, showLine: { [weak self] line in
+            self?.lastLine = line
+        })
+    }
+
+    /// A line that is sure, or that the person said yes to, on to where it goes. A brain's turn for it carries the
+    /// signed-line section (`SignedLineBrainNotes`).
+    private func deliverSignedLine(_ delivery: SignedLineDelivery, to target: SpelledTextDestination) {
+        let plainText = delivery.plainText
+        let messageForBrain = delivery.messageForBrain
+        if SignStandInTrial.takes(delivery, to: target) {
+            lastLine = "To the stand-in brain: \(plainText)"
+            recentSignedLines.append((plainText, "standInBrain", Date()))
             return
         }
-        publishSignState(at: signReader.lastFrameTime)
-        let plainText = signedLine.plainText
-        let messageForBrain = signedLine.messageForBrain(language: signLanguage)
         switch target {
         case .vello:
+            SignedLineBrainNotes.expect(delivery, place: .velloChat)
             BotsStore.shared.send(messageForBrain, command: plainText, to: "theo")
             lastLine = "To Vello: \(plainText)"
+            showVelloChatAnswerOnThePanel(sentAt: Date())
         case .pointerAssistant where SpelledTextRouting.goesToVelloCall(target, velloIsOn: TheoProducts.isOn(.theo)):
+            SignedLineBrainNotes.expect(delivery, place: .seesTheScreen)
             TheoCallController.start(activates: false, openingWords: messageForBrain)
             lastLine = "To Vello on the call: \(plainText)"
+            showCallAnswerOnThePanel()
         case .pointerAssistant:
             companionManager?.sendTranscriptToClaudeWithScreenshot(transcript: messageForBrain)
             lastLine = "To Pointer Assistant: \(plainText)"
@@ -804,6 +947,72 @@ final class HandSignController: ObservableObject {
         }
     }
 
+    // MARK: - Vello's answer on the panel
+
+    /// For someone who can't hear: Vello's answer to the line just sent, as words on the panel's last line (ClickyCore
+    /// `VelloAnswerOnPanel`), not only in a chat window they may not have open or a voice they can't hear. Follows
+    /// the answer until the next line is sent.
+    private var velloAnswerWatcher: AnyCancellable?
+
+    private func showVelloChatAnswerOnThePanel(sentAt: Date) {
+        velloAnswerWatcher = BotsStore.shared.$conversations
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] conversations in
+                guard let answer = conversations["theo"]?.messages.last(where: { $0.author == "theo" && $0.at >= sentAt }),
+                      let answerLine = VelloAnswerOnPanel.line(answerText: answer.text) else { return }
+                self?.lastLine = answerLine
+            }
+    }
+
+    private func showCallAnswerOnThePanel() {
+        velloAnswerWatcher = nil
+        // The call's session is made in `start`, or a moment later once the microphone is allowed: look on the next turn.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let session = TheoCallController.session else { return }
+            let linesAlreadyThere = session.lines.count
+            let botName = session.botName
+            self.velloAnswerWatcher = session.$lines
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] lines in
+                    guard lines.count > linesAlreadyThere,
+                          let answer = lines.dropFirst(linesAlreadyThere).last(where: { $0.who == .theo && !$0.text.isEmpty }),
+                          let answerLine = VelloAnswerOnPanel.line(answerText: answer.text, speakerName: botName) else { return }
+                    self?.lastLine = answerLine
+                }
+        }
+    }
+
+    // MARK: - Type to speak
+
+    /// Type to speak (Settings › Accessibility): a typed line or a saved phrase is said out loud the way Speak for me
+    /// says a sign's phrase, and shown big on the hand sign panel while it's up so the person across the desk can read
+    /// it too. Works with Accessibility mode off. Returns false when there was nothing to say.
+    @discardableResult
+    func speakTypedWords(_ typedText: String) -> Bool {
+        guard let wordsToSay = TypedSpeech.wordsToSay(typedText) else { return false }
+        let line = run(.speak(wordsToSay))
+        if !line.isEmpty { lastLine = line }
+        return !line.isEmpty
+    }
+
+    // MARK: - Spoken commands
+
+    /// "start sign to text", "stop hand signs" (ClickyCore `AccessibilityVoiceCommand`), from Pointer Assistant's
+    /// push-to-talk, wake word or hands-free words. Returns what to show and say back.
+    func perform(_ voiceCommand: AccessibilityVoiceCommand) -> String {
+        switch voiceCommand {
+        case .turnOn(let chosenMode):
+            if let chosenMode { mode = chosenMode }
+            let wasAlreadyOn = isSwitchedOn
+            if !wasAlreadyOn { setEnabled(true) }
+            return wasAlreadyOn ? "\(mode.displayName) is on." : "Turning on \(mode.displayName)."
+        case .turnOff:
+            guard isSwitchedOn else { return "Accessibility mode is already off." }
+            setEnabled(false)
+            return "Accessibility mode is off."
+        }
+    }
+
     // MARK: - Lock and sleep
 
     private func observeLockAndSleep() {
@@ -955,6 +1164,7 @@ final class HandSignController: ObservableObject {
             "lastLine": lastLine,
             "problem": problem.map { $0 as Any } ?? NSNull(),
             "showsCameraPicture": showsCameraPicture,
+            "firstRunTipsShown": showsFirstRunTips,
             "signs": signsStatusSnapshot(),
             "spell": [
                 "islLetterModel": islLetterModelSummary.map { $0 as Any } ?? NSNull(),

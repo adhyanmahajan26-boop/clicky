@@ -563,7 +563,7 @@ struct ClickySettingsContent: View {
                 }
             }
             TheoSection(title: "Hand signs", hint: nil) {
-                SettingRow(title: "Hand signs moved to Accessibility", detail: "Sign to text, Spell to text, Speak for me and Control are all there now.") {
+                SettingRow(title: "Hand signs moved to Accessibility", detail: "Sign to text, Spell to text, Speak for me and Hand shortcuts are all there now.") {
                     Button("Open Accessibility") { TheoSettingsWindowController.show(section: .accessibility) }
                         .buttonStyle(.theo(.secondary, .small))
                         .pointerCursor()

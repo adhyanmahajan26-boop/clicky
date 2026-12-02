@@ -521,6 +521,27 @@ final class DebugCommandInbox {
                     return
                 }
                 handSignController.signsDestination = destination
+            case "quickCommand":
+                // Hand quick commands, test profile only: {action: quickCommand, name: "click"} fires one as if its gesture
+                // had been seen, in dry run (decided and reported, tier and all; nothing clicked, pressed, sent or stopped).
+                // {action: quickCommand} with no name answers the quick commands' state.
+                guard TheoProfile.isTest else {
+                    reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "handSigns quickCommand only runs in a test profile (--profile test)")
+                    return
+                }
+                guard let commandName = commandObject["name"] as? String else {
+                    reply(commandIdentifier: commandIdentifier, isSuccess: true, result: handSignController.quickCommands.statusSnapshot(), errorMessage: nil)
+                    return
+                }
+                guard let quickCommand = HandQuickCommand(rawValue: commandName) else {
+                    let commandNames = HandQuickCommand.allCases.map(\.rawValue).joined(separator: " | ")
+                    reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "handSigns quickCommand needs \"name\": \(commandNames)")
+                    return
+                }
+                var quickCommandResult = handSignController.quickCommands.fireForTest(quickCommand)
+                quickCommandResult["state"] = handSignController.quickCommands.statusSnapshot()
+                reply(commandIdentifier: commandIdentifier, isSuccess: true, result: quickCommandResult, errorMessage: nil)
+                return
             case "signsState":
                 // Loads the models first when they haven't been, so the answer says what was found.
                 handSignController.prepareSignReading()
@@ -543,6 +564,14 @@ final class DebugCommandInbox {
                     seconds: (commandObject["seconds"] as? NSNumber)?.doubleValue ?? 1.0
                 )
                 reply(commandIdentifier: commandIdentifier, isSuccess: feedProblem == nil, result: feedResult, errorMessage: feedProblem)
+                return
+            case "signsSend", "signsAnswer", "signsPick", "signsAsk", "signsTrial":
+                // Guess and ask (SignGuessAsker.swift): send the line (test profile), answer the yes/no question
+                // {answer: yes|no|signAgain, way?}, pick a guess from its row {index: 0-2, way?}, the question's state, or
+                // {on} the stand-in brain trial (test profile).
+                SignGuessAsker.debugAction(commandObject["action"] as? String ?? "signsAsk", commandObject, controller: handSignController) { [weak self] askResult, askProblem in
+                    self?.reply(commandIdentifier: commandIdentifier, isSuccess: askProblem == nil, result: askResult, errorMessage: askProblem)
+                }
                 return
             case "signsFeed":
                 // Test profile only: it drives the live reader the camera drives, and the owner's line must never get made-up signs.

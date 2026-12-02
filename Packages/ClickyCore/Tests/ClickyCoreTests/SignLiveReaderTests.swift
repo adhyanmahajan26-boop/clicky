@@ -25,6 +25,10 @@ struct SignLiveReaderTests {
         /// When set, the spelling model reads these letters; otherwise it reads only blanks.
         var spelledLetters: String?
 
+        /// When set, a stretch with more real frames than this gets flat scores (the word model unsure of it as a whole,
+        /// as of a run of signs).
+        var unsureAboveRealFrameCount: Int?
+
         private(set) var realFrameCountsShownToTheWordModel: [Int] = []
         private(set) var spellingModelRuns = 0
 
@@ -60,6 +64,7 @@ struct SignLiveReaderTests {
             let realFrameCount = Int(mask.reduce(0, +))
             realFrameCountsShownToTheWordModel.append(realFrameCount)
             var scores = [Float](repeating: 0, count: wordLabels.count)
+            if let unsureAboveRealFrameCount, realFrameCount > unsureAboveRealFrameCount { return scores }
             // Feature 84 is the right wrist's place across, from the shoulders' middle, in body sizes.
             let rightWristAcross = features[SignFeatures.rightWristFeaturesStart]
             let chosenWord = rightWristAcross < 0 ? wordWhenWristIsLeftOfMiddle : wordWhenWristIsRightOfMiddle
@@ -101,7 +106,7 @@ struct SignLiveReaderTests {
     /// Shoulders at y 0.45, 0.2 apart (the rest line is at 0.75) and, when `wristX` is given, a right hand with
     /// every joint seen, raised, its wrist at that x. Its fingertips bob 0.04 on odd frames, as a signing hand moves
     /// (the stretch finder ignores a hand lying still); the wrist stays put.
-    private static func frame(wristX: Float?, frameNumber: Int = 0) -> SignLandmarkFrame {
+    private static func frame(wristX: Float?, frameNumber: Int = 0, still: Bool = false) -> SignLandmarkFrame {
         var frame = SignLandmarkFrame()
         frame[SignBodyPoint.leftShoulder] = SignLandmarkPoint(x: 0.6, y: 0.45, confidence: 0.9)
         frame[SignBodyPoint.rightShoulder] = SignLandmarkPoint(x: 0.4, y: 0.45, confidence: 0.9)
@@ -109,7 +114,7 @@ struct SignLiveReaderTests {
             let fingertips: Set<HandJoint> = [.thumbTip, .indexTip, .middleTip, .ringTip, .littleTip]
             for (jointNumber, joint) in HandJoint.allCases.enumerated() {
                 let offset = Float(jointNumber) * 0.002
-                let bob: Float = fingertips.contains(joint) && frameNumber % 2 == 1 ? 0.04 : 0
+                let bob: Float = fingertips.contains(joint) && frameNumber % 2 == 1 && !still ? 0.04 : 0
                 frame.setHandJoint(side: .right, joint: joint, point: SignLandmarkPoint(x: wristX + offset, y: raisedWristY - offset - bob, confidence: 0.9))
             }
         }
@@ -120,10 +125,13 @@ struct SignLiveReaderTests {
     private struct FramePlanPart {
         let wristX: Float?
         let count: Int
+        var still = false
     }
 
     private static func rest(_ count: Int) -> FramePlanPart { FramePlanPart(wristX: nil, count: count) }
     private static func sign(at wristX: Float, _ count: Int) -> FramePlanPart { FramePlanPart(wristX: wristX, count: count) }
+    /// The hand held without moving for a moment (a sign's start or end).
+    private static func pause(at wristX: Float, _ count: Int) -> FramePlanPart { FramePlanPart(wristX: wristX, count: count, still: true) }
 
     /// Feeds the plan at `framesPerSecond`, from frame number `firstFrameNumber`, reading each stretch at once.
     @discardableResult
@@ -139,7 +147,7 @@ struct SignLiveReaderTests {
         for part in plan {
             for _ in 0..<part.count {
                 let time = Double(frameNumber) / framesPerSecond
-                events += reader.observeAndReadNow(frame(wristX: part.wristX, frameNumber: frameNumber), at: time, scoring: scoring)
+                events += reader.observeAndReadNow(frame(wristX: part.wristX, frameNumber: frameNumber, still: part.still), at: time, scoring: scoring)
                 frameNumber += 1
             }
         }
@@ -174,12 +182,90 @@ struct SignLiveReaderTests {
         #expect(reader.readingsInProgress == 0)
     }
 
+    // MARK: Runs of signs without rest
+
+    /// Two made-up signs one after the other with no rest: signing left of the middle, a moment's pause, a moment's
+    /// pause right of it, signing there.
+    private static let runOfTwoSigns: [FramePlanPart] = [
+        rest(15), sign(at: leftOfMiddleWristX, 30), pause(at: leftOfMiddleWristX, 6), pause(at: rightOfMiddleWristX, 6),
+        sign(at: rightOfMiddleWristX, 30), rest(30)
+    ]
+
+    private static func job(_ plan: [FramePlanPart]) -> SignStretchJob {
+        var frames: [SignLandmarkFrame] = []
+        for part in plan where part.wristX != nil {
+            for _ in 0..<part.count {
+                frames.append(frame(wristX: part.wristX, frameNumber: frames.count, still: part.still))
+            }
+        }
+        return SignStretchJob(readerIdentifier: UUID(), sequenceNumber: 0, frames: frames,
+                              frameTimes: frames.indices.map { Double($0) / 30 }, pictureWidth: 0, pictureHeight: 0)
+    }
+
+    /// A made-up word model unsure of anything longer than one made-up sign, as the real one is of a run.
+    private static func scorerUnsureOfRuns() -> FakeSignScorer {
+        let scorer = FakeSignScorer()
+        scorer.unsureAboveRealFrameCount = 45
+        return scorer
+    }
+
+    @Test func aRunOfTwoSignsWithoutRestIsReadAsTwoWordsEachWithItsOwnTimes() {
+        var reader = Self.newReader()
+        let scorer = Self.scorerUnsureOfRuns()
+        let fed = Self.feed(Self.runOfTwoSigns, into: &reader, scoring: scorer)
+        let entries = Self.readEntries(fed.events)
+        #expect(entries.map(\.displayText) == ["hello", "thank you"])
+        #expect(entries.map(\.kind) == [.word, .word])
+        #expect(reader.line.plainText == "hello thank you")
+        if entries.count == 2 {
+            #expect(entries[0].endTime <= entries[1].startTime)
+            #expect(entries[0].startTime < 1.0)
+            #expect(entries[1].endTime > 2.0)
+        }
+    }
+
+    @Test func aLoneSignIsNotCutIntoPieces() {
+        let outcome = SignLiveReader.read(Self.job([Self.sign(at: Self.leftOfMiddleWristX, 60)]), scoring: FakeSignScorer(), settings: SignReadingSettings())
+        #expect(outcome.runSigns.isEmpty)
+        #expect(outcome.token?.text == "hello")
+    }
+
+    @Test func aStretchReadAsOneSureWordIsNotCutIntoPieces() {
+        // The same run, but the word model is sure of it as a whole: that word stands.
+        let outcome = SignLiveReader.read(Self.job(Self.runOfTwoSigns), scoring: FakeSignScorer(), settings: SignReadingSettings())
+        #expect(outcome.runSigns.isEmpty)
+        #expect(outcome.token?.text == "hello")
+    }
+
+    @Test func whileTeachingARunIsNeverCutIntoPieces() {
+        let job = Self.job(Self.runOfTwoSigns)
+        let scorer = Self.scorerUnsureOfRuns()
+        #expect(SignLiveReader.read(job, scoring: scorer, settings: SignReadingSettings()).runSigns.count == 2)
+        let teaching = SignLiveReader.read(job, scoring: scorer, settings: SignReadingSettings(), keepsTaughtSignQuery: true)
+        #expect(teaching.runSigns.isEmpty)
+    }
+
+    @Test func withRunsTurnedOffARunIsOneStretch() {
+        var settings = SignReadingSettings()
+        settings.readsRunsOfSigns = false
+        let outcome = SignLiveReader.read(Self.job(Self.runOfTwoSigns), scoring: Self.scorerUnsureOfRuns(), settings: settings)
+        #expect(outcome.runSigns.isEmpty)
+    }
+
+    @Test func theSentenceModelsReadingOfARunWinsOverTheWordModels() {
+        let scorer = Self.scorerUnsureOfRuns()
+        scorer.sentenceWordsRead = [("i", 0.97), ("go", 0.95)]
+        let outcome = SignLiveReader.read(Self.job(Self.runOfTwoSigns), scoring: scorer, settings: SignReadingSettings())
+        #expect(outcome.runSigns.isEmpty)
+        #expect(outcome.sentenceTokens.map(\.text) == ["i", "go"])
+    }
+
     // MARK: The sentence model
 
     @Test func aRunOfTwoOrMoreSignsIsReadByTheSentenceModelWordByWord() {
         var reader = Self.newReader()
         let scorer = FakeSignScorer()
-        scorer.sentenceWordsRead = [("i", 0.9), ("go", 0.8), ("school", 0.3)]
+        scorer.sentenceWordsRead = [("i", 0.97), ("go", 0.95), ("school", 0.3)]
         let fed = Self.feed([Self.rest(15), Self.sign(at: Self.leftOfMiddleWristX, 30), Self.rest(30)], into: &reader, scoring: scorer)
 
         let entries = Self.readEntries(fed.events)
@@ -194,6 +280,24 @@ struct SignLiveReaderTests {
         #expect(abs((unclearGuesses.first?.probability ?? 0) - 0.3) < 1e-3)
         #expect(reader.line.plainText == "i go")
         #expect(scorer.sentenceModelRuns == 1)
+    }
+
+    @Test func aSentenceWordUnderTheNeverTaughtBarIsAnUnsureSignThatKeepsItsGuess() {
+        // 0.9 was a counted word under the old 0.7 bar; under the 0.93 bar fitted on never-taught validation streams it
+        // is an unsure sign whose guess guess-and-ask can still offer.
+        #expect(SignReadingSettings().leastSentenceWordConfidence == 0.93)
+        var reader = Self.newReader()
+        let scorer = FakeSignScorer()
+        scorer.sentenceWordsRead = [("i", 0.97), ("go", 0.9)]
+        let fed = Self.feed([Self.rest(15), Self.sign(at: Self.leftOfMiddleWristX, 30), Self.rest(30)], into: &reader, scoring: scorer)
+        let entries = Self.readEntries(fed.events)
+        #expect(entries.map(\.kind) == [.word, .unclear])
+        guard case .unclear(guesses: let unclearGuesses)? = entries.last?.token else {
+            Issue.record("expected the word under the bar to be unclear")
+            return
+        }
+        #expect(unclearGuesses.map(\.label) == ["go"])
+        #expect(reader.line.plainText == "i")
     }
 
     @Test func oneSignOrNoneFromTheSentenceModelLeavesTheWordModelsAnswer() {
@@ -407,6 +511,51 @@ struct SignLiveReaderTests {
         #expect(reader.finishReading(SignLiveReader.read(job, scoring: FakeSignScorer(), settings: reader.readingSettings)).isEmpty)
         #expect(reader.entries.isEmpty)
         #expect(reader.readingsInProgress == 0)
+    }
+
+    @Test func aHandQuickCommandTakesTheSignsItsGestureMadeOffTheLine() {
+        var reader = Self.newReader()
+        let scorer = FakeSignScorer()
+        Self.feed([
+            Self.rest(15),
+            Self.sign(at: Self.leftOfMiddleWristX, 30),
+            Self.rest(25),
+            Self.sign(at: Self.rightOfMiddleWristX, 30),
+            Self.rest(30)
+        ], into: &reader, scoring: scorer)
+        #expect(reader.entries.map { $0.displayText } == ["hello", "thank you"])
+        // The second "sign" was the hand going into a quick command's gesture (frame 70 on; its stretch, lead-in and all,
+        // starts at frame 64).
+        #expect(reader.dropSignsMade(since: 2.0) == 1)
+        #expect(reader.entries.map { $0.displayText } == ["hello"])
+    }
+
+    @Test func aHandQuickCommandDropsItsGesturesReadingStillOut() {
+        var reader = Self.newReader()
+        var jobs: [SignStretchJob] = []
+        var frameNumber = 0
+        for part in [Self.rest(15), Self.sign(at: Self.leftOfMiddleWristX, 30), Self.rest(25), Self.sign(at: Self.rightOfMiddleWristX, 30), Self.rest(30)] {
+            for _ in 0..<part.count {
+                for event in reader.observe(Self.frame(wristX: part.wristX, frameNumber: frameNumber), at: Double(frameNumber) / 30) {
+                    if case .readingNeeded(let job) = event { jobs.append(job) }
+                }
+                frameNumber += 1
+            }
+        }
+        guard jobs.count == 2 else {
+            Issue.record("expected two jobs")
+            return
+        }
+        reader.dropSignsMade(since: 2.0)
+        let scorer = FakeSignScorer()
+        let landed = Self.readEntries(reader.finishReading(SignLiveReader.read(jobs[0], scoring: scorer, settings: reader.readingSettings))
+            + reader.finishReading(SignLiveReader.read(jobs[1], scoring: scorer, settings: reader.readingSettings)))
+        // The sign made before the gesture stays; the gesture's own reading never lands.
+        #expect(landed.map { $0.displayText } == ["hello"])
+        #expect(reader.readingsInProgress == 0)
+        // A sign made after the gesture is read as usual.
+        Self.feed([Self.sign(at: Self.leftOfMiddleWristX, 30), Self.rest(30)], into: &reader, scoring: scorer, firstFrameNumber: frameNumber)
+        #expect(reader.entries.map { $0.displayText } == ["hello", "hello"])
     }
 
     @Test func aSlowCameraGivesTheSameWordAsAThirtyFrameOne() {

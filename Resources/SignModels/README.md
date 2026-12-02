@@ -8,7 +8,7 @@ docs/SIGN-LANGUAGE.md for what the numbers mean and what these models can't read
 
 | Model | From | Size | Measured |
 | --- | --- | --- | --- |
-| SignWordsISL | INCLUDE (CC BY 4.0) word run, epoch 54, weights fae24d3434d98e07; `.reading.json` threshold 0.95 from held-out words | 5.6 MB | INCLUDE test, 815 clips through `sign-eval clips`: 78.9% answered, 98.4% right when answered |
+| SignWordsISL | INCLUDE (CC BY 4.0) word run `words-isl-include-cam-lb` (December 2026): trained with laptop-style crops, held sign ends, bursts of lost frames and hips/elbows/body wrists hidden, so it reads without the lower body a laptop can't see; 2,849,827 parameters; `.reading.json` threshold 0.95 from held-out words (never-taught wrongly answered 8.4%) | 5.6 MB | INCLUDE test, 815 clips through `sign-eval clips`: 76.4% right overall (was 77.7%); laptop head-and-chest crops 45.6-63.7% (were 3.3-8.0%); bursts of lost frames 61.3% (was 57.1%) |
 | SignSentencesISL | INCLUDE built sentences (v2) | 5.9 MB | `sign-eval stream`, 200 built streams of 2-5 INCLUDE test clips: 7.5% word error rate |
 | SignSpellISL | ISL alphabet photos (two Mendeley sets, CC BY 4.0) | 0.2 MB | 15 of 25 letters on an unseen signer (ISLAN signer 6) |
 | SignWordsASL | PopSign ASL v2.1 sweep 1 (CC BY 4.0): 562 signs, 24 train / 4 val / 8 test clips each, participants split by PopSign; epoch 64, weights e1e37f75a2e5b06d; `.reading.json` threshold 0.95 from held-out words | 5.7 MB | PopSign's 10 test signers (never seen), 4,477 clips: 76.4% right whole-clip (Python); as the app reads them (both ASL models, threshold on) 45.3% answered and 92.1% right when answered |

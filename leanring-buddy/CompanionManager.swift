@@ -1764,6 +1764,18 @@ final class CompanionManager: ObservableObject {
             turnOptions.onTurnFinished?(nil, nil)
             return
         }
+        // "start sign to text", "stop hand signs": Accessibility mode by voice, for someone who can't use their hands
+        // (ClickyCore AccessibilityVoiceCommand; whole words only, so a question about sign language still gets asked).
+        if turnOptions.extraUserText == nil, turnOptions.forcedModeHint == nil,
+           let accessibilityVoiceCommand = AccessibilityVoiceCommand.parse(transcript) {
+            let replyLine = handSignController.perform(accessibilityVoiceCommand)
+            showHandsFreeStatusMessage(replyLine)
+            if turnOptions.speaksResponse {
+                Task { try? await speechOutputClient.speakText(replyLine) }
+            }
+            turnOptions.onTurnFinished?(nil, nil)
+            return
+        }
         // P7: "stop listening" / "start listening" switch the wake word (push-to-talk or a wake turn).
         if turnOptions.extraUserText == nil, let wakeListeningCommand = WakeListeningCommand.parse(transcript) {
             performWakeListeningCommand(wakeListeningCommand, speaks: turnOptions.speaksResponse)
@@ -2153,6 +2165,14 @@ final class CompanionManager: ObservableObject {
     /// Debug inbox: the newest history entry, and Esc as if pressed.
     var lastHistoryEntryForDebug: String? { conversationHistory.last?.assistantResponse }
     func handleEscapeKeyPressedForDebug() { handleEscapeKeyPressed() }
+    /// Vello is speaking, thinking or doing steps: a fist held up to the camera only counts as stop then (otherwise a
+    /// fist is part of signing).
+    var hasSomethingAFistCanStop: Bool {
+        speechOutputClient.isPlaying || (speechOutputClient.activeCoordinator?.isSpeaking ?? false)
+            || voiceState == .processing || voiceState == .responding
+            || actionTaskController.isActive
+    }
+
     /// A fist held up to the camera (hand signs): the same stop as Escape.
     func stopEverythingLikeEscape() {
         // Vello's steps on a call stop too (the Escape key stops them by itself, as any key press does; a fist doesn't).

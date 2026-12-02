@@ -19,7 +19,10 @@ struct AccessibilitySettingsContent: View {
 
     var body: some View {
         if let manager {
-            HandSignSettingsSection(controller: manager.handSignController)
+            VStack(alignment: .leading, spacing: 22) {
+                HandSignSettingsSection(controller: manager.handSignController)
+                TypeToSpeakSettingsSection(controller: manager.handSignController)
+            }
         } else {
             Text("Accessibility settings appear once Vello has started.").font(TheoType.body).foregroundColor(DS.Colors.textSecondary)
         }
@@ -28,15 +31,14 @@ struct AccessibilitySettingsContent: View {
 
 struct HandSignSettingsSection: View {
     @ObservedObject var controller: HandSignController
-    @State private var isOn = HandSignController.isEnabled
     @State private var phrases = HandSignController.phrases
     @State private var signToTeach = ""
 
     var body: some View {
         TheoSection(title: "Hand signs", hint: "On this Mac only: the camera picture is read by Apple's hand tracking and never saved or sent. The camera stops while the screen is locked.") {
             SettingRow(title: "Accessibility mode", detail: controller.problem ?? "Reads hand signs on the camera. Opens the camera and a small panel; hold a sign still for about a second.") {
-                Toggle("Accessibility mode", isOn: Binding(get: { isOn }, set: { value in
-                    isOn = value
+                // Follows the controller, so the panel's close button and "stop hand signs" said aloud show here too.
+                Toggle("Accessibility mode", isOn: Binding(get: { controller.isSwitchedOn }, set: { value in
                     controller.setEnabled(value)
                 })).toggleStyle(.switch).labelsHidden()
                 .pointerCursor()
@@ -65,7 +67,7 @@ struct HandSignSettingsSection: View {
             }
             RowDivider()
             SettingRow(title: "Spell to text: send to", detail: controller.destination.detail) {
-                Picker("Send to", selection: $controller.destination) {
+                Picker("Spell to text: send to", selection: $controller.destination) {
                     ForEach(SpelledTextDestination.allCases, id: \.self) { destination in Text(Self.destinationName(destination)).tag(destination) }
                 }
                 .labelsHidden().frame(width: 220)
@@ -85,7 +87,7 @@ struct HandSignSettingsSection: View {
             }
             RowDivider()
             SettingRow(title: "Sign to text: send to", detail: controller.signsDestination.detail) {
-                Picker("Send to", selection: $controller.signsDestination) {
+                Picker("Sign to text: send to", selection: $controller.signsDestination) {
                     ForEach(SpelledTextDestination.allCases, id: \.self) { destination in Text(Self.destinationName(destination)).tag(destination) }
                 }
                 .labelsHidden().frame(width: 220)
@@ -101,7 +103,13 @@ struct HandSignSettingsSection: View {
                 }
                 .pointerCursor()
                 .help("How long your hands rest before the line sends by itself")
+                .accessibilityLabel("Sign to text: send by itself")
+                .accessibilityValue(controller.signsAutoSendSeconds <= 0 ? "Off" : String(format: "After %.1f seconds", controller.signsAutoSendSeconds))
             }
+            RowDivider()
+            HandQuickCommandsSettingsRows(runner: controller.quickCommands)
+            RowDivider()
+            SignTaughtCommandsSettingsRows(controller: controller, teacher: controller.commandTeacher)
             RowDivider()
             teachRow
             ForEach(controller.taughtSigns.signs, id: \.label) { taughtSign in
@@ -125,9 +133,9 @@ struct HandSignSettingsSection: View {
     static func signsHonestLine(for language: SignLanguage) -> String {
         switch language {
         case .isl:
-            return "Reads 261 ISL signs and short runs of them. For new people signing the same signs it gets about 7 in 10 right; signs from other regions often differ. Expect it to show ? often."
+            return "Reads 261 ISL signs and short runs of them. For new people signing the same signs it gets about 7 in 10 right, but on dictionary videos of other signers only about 1 in 6; signs from other regions often differ. When it isn't sure it asks before sending. Signs you teach it read much better."
         case .asl:
-            return "Reads 562 ASL signs, one at a time, and finger-spelling. On people it never saw it answers a little under half of signs and is right on about 9 in 10 of those, and gets about 9 in 10 finger-spelled letters right. Expect it to show ? often."
+            return "Reads 562 ASL signs and finger-spelling. On people it never saw, filmed on phones, it answers a little under half of signs and is right on about 9 in 10 of those; on dictionary videos of other signers only about 1 in 8. About 9 in 10 finger-spelled letters are right. When it isn't sure it asks before sending. Signs you teach it read much better."
         }
     }
 
@@ -159,6 +167,7 @@ struct HandSignSettingsSection: View {
                 TextField("Letter or word", text: $signToTeach)
                     .theoField().frame(width: 140)
                     .onSubmit { controller.startTeaching(label: signToTeach) }
+                    .accessibilityLabel("Letter or word to teach")
                 Button(controller.teachingLabel == nil ? "Teach" : "Stop") {
                     if controller.teachingLabel == nil {
                         controller.startTeaching(label: signToTeach)
@@ -176,6 +185,7 @@ struct HandSignSettingsSection: View {
         HStack(spacing: 12) {
             Text(taughtSign.label.count == 1 ? taughtSign.label.uppercased() : "★")
                 .font(.system(size: 16, weight: .bold)).frame(width: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(taughtSign.label).font(TheoType.body).foregroundColor(DS.Colors.textPrimary)
                 Text("\(taughtSign.handCount == 2 ? "Two hands" : "One hand"), shown \(taughtSign.examples.count) times")
@@ -185,13 +195,14 @@ struct HandSignSettingsSection: View {
             Button("Forget") { controller.forgetTaughtSign(label: taughtSign.label) }
                 .pointerCursor()
                 .help("Forget this taught sign")
+                .accessibilityLabel("Forget the taught sign \(taughtSign.label)")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
     }
 
     private func signRow(_ sign: HandSign) -> some View {
         HStack(spacing: 12) {
-            Text(sign.emoji).font(.system(size: 20)).frame(width: 28)
+            Text(sign.emoji).font(.system(size: 20)).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(sign.displayName).font(TheoType.body).foregroundColor(DS.Colors.textPrimary)
                 Text(controlModeWords(for: sign)).font(TheoType.caption).foregroundColor(DS.Colors.textTertiary)
@@ -203,18 +214,19 @@ struct HandSignSettingsSection: View {
             }))
             .theoField().frame(width: 200)
             .help("What Speak for me says for this sign. Leave it empty to say nothing.")
+            .accessibilityLabel("What Speak for me says for \(sign.displayName)")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
     }
 
-    /// What the sign does in Control, beside its phrase.
+    /// What the sign does in Hand shortcuts (`.control`), beside its phrase.
     private func controlModeWords(for sign: HandSign) -> String {
         switch HandSignActions.action(for: sign, mode: .control, phrases: phrases) {
-        case .startListening: return "Control: starts a call with Vello, talk to it"
-        case .stopEverything: return "Control: stop, like Esc"
-        case .answer(let yes): return yes ? "Control: yes to what it's asking" : "Control: no to what it's asking"
-        case .ask: return "Control: asks what's on your screen"
-        case .speak: return "Control and Speak for me: says the phrase"
+        case .startListening: return "Hand shortcuts: starts a call with Vello, talk to it"
+        case .stopEverything: return "Hand shortcuts: stop, like Esc"
+        case .answer(let yes): return yes ? "Hand shortcuts: yes to what it's asking" : "Hand shortcuts: no to what it's asking"
+        case .ask: return "Hand shortcuts: asks what's on your screen"
+        case .speak: return "Hand shortcuts and Speak for me: says the phrase"
         case .nothing: return "Says nothing"
         }
     }

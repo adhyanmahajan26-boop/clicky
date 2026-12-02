@@ -6,7 +6,9 @@
 //  frames. Signing happens with the hands up in front of the body; between signs the hands drop to rest, below
 //  the chest, or lie still (on a desk, in the lap). So a stretch starts once a raised wrist has been moving for a
 //  couple of frames, and ends once no wrist has been raised and moving for a short while. Each stretch is then read
-//  on its own (SignFeatures, the models, SignReading).
+//  on its own (SignFeatures, the models, SignReading). A sign held still at its end keeps only a short part of the
+//  hold, and a stretch in which Vision never saw a hand (only the body pose's wrist moving, as hands drop to rest after
+//  a held sign) is not a sign.
 //
 //  A wrist is the hand's own wrist when Vision saw the hand, else the body pose's wrist on that side: in a fast sign
 //  Vision finds the whole hand in only a few frames, but the body pose keeps the wrist all through.
@@ -45,6 +47,17 @@ public struct SignStretchSettings: Equatable, Sendable {
     /// because finger-spelling moves the fingers while the wrist stays nearly put.
     public var stillSeconds: Double
     public var stillDistanceInShoulderWidths: Double
+    /// A pose held still at the end of a stretch (a beginner holding the last sign before the hands drop) is kept for
+    /// at most this long: the rest of the hold is left out, so the models see the sign as it was made rather than a
+    /// second of frozen hands. Held still means every hand point stays within `heldDistanceInShoulderWidths` of where
+    /// it is at the end. 0 or less keeps the whole hold. 0.15 s and 0.08 shoulder widths: tuned on sign-eval's "hold"
+    /// variants (PopSign sample, stranger tuning sets) with the plain sets unchanged; 0.3 s gave back less.
+    public var longestHeldEndSeconds: Double
+    public var heldDistanceInShoulderWidths: Double
+    /// A stretch in which Vision never saw a hand while it was raised (only the body pose's wrist moved, as when hands
+    /// drop to rest after a held sign) is not a sign and is dropped: the reader cuts every stretch to its frames with a
+    /// hand, so such a stretch could only ever be read as an unclear sign.
+    public var needsASeenHand: Bool
 
     public init(
         restLineBelowShouldersInShoulderWidths: Double = 1.5,
@@ -55,7 +68,10 @@ public struct SignStretchSettings: Equatable, Sendable {
         shortestStretchSeconds: Double = 0.25,
         longestStretchSeconds: Double = 12,
         stillSeconds: Double = 1.0,
-        stillDistanceInShoulderWidths: Double = 0.15
+        stillDistanceInShoulderWidths: Double = 0.15,
+        longestHeldEndSeconds: Double = 0.15,
+        heldDistanceInShoulderWidths: Double = 0.08,
+        needsASeenHand: Bool = true
     ) {
         self.restLineBelowShouldersInShoulderWidths = restLineBelowShouldersInShoulderWidths
         self.framesToStart = framesToStart
@@ -66,6 +82,9 @@ public struct SignStretchSettings: Equatable, Sendable {
         self.longestStretchSeconds = longestStretchSeconds
         self.stillSeconds = stillSeconds
         self.stillDistanceInShoulderWidths = stillDistanceInShoulderWidths
+        self.longestHeldEndSeconds = longestHeldEndSeconds
+        self.heldDistanceInShoulderWidths = heldDistanceInShoulderWidths
+        self.needsASeenHand = needsASeenHand
     }
 }
 
@@ -222,11 +241,19 @@ public struct SignStretchFinder: Sendable {
     // MARK: Private
 
     private mutating func finishStretch() -> SignStretchEvent {
-        // Keep up to `leadOutFrames` after the last raised frame, not the whole resting gap.
-        let lastKeptFrameIndex = min(lastRaisedFrameIndex + leadOutFrameCount, stretchFrames.count - 1)
+        // Keep up to `leadOutFrames` after the last raised frame, not the whole resting gap, and at most
+        // `longestHeldEndSeconds` of a pose held still at the end.
+        var lastKeptFrameIndex = min(lastRaisedFrameIndex + leadOutFrameCount, stretchFrames.count - 1)
+        lastKeptFrameIndex = lastFrameIndexKeepingAShortHold(endingAt: lastKeptFrameIndex)
+        let raisedFramesHaveASeenHand = stretchFrames[firstRaisedFrameIndex...max(firstRaisedFrameIndex, lastRaisedFrameIndex)]
+            .contains { timedFrame in
+                timedFrame.hasARaisedHand
+                    && (SignFeatures.handIsSeen(in: timedFrame.frame, side: .right) || SignFeatures.handIsSeen(in: timedFrame.frame, side: .left))
+            }
         let keptFrames = Array(stretchFrames[0...lastKeptFrameIndex])
         // The frames after the kept part were hands at rest: they can be the next stretch's lead-in.
         let leftoverFrames = Array(stretchFrames[(lastKeptFrameIndex + 1)...])
+        // Measured before a held end is cut short: a sign made with little movement is still a sign, not a blip.
         let raisedSeconds = stretchFrames[lastRaisedFrameIndex].time - stretchFrames[firstRaisedFrameIndex].time
 
         stretchFrames = []
@@ -237,9 +264,46 @@ public struct SignStretchFinder: Sendable {
         recentIdleFrames = Array(leftoverFrames.suffix(idleFrameCapacity))
 
         guard raisedSeconds >= settings.shortestStretchSeconds, let lastKeptFrame = keptFrames.last else { return .droppedTooShort }
+        guard raisedFramesHaveASeenHand || !settings.needsASeenHand else { return .droppedTooShort }
 
         lastStretchEndTime = lastKeptFrame.time
         return .ended(SignStretch(frames: keptFrames.map { $0.frame }, frameTimes: keptFrames.map { $0.time }))
+    }
+
+    /// The last frame to keep so a pose held still at the end of the stretch lasts at most `longestHeldEndSeconds`:
+    /// going back from `endIndex`, the hold is every frame whose hand points (each side seen at the end: the hand's
+    /// wrist and fingertips, else the body pose's wrist) all stay within `heldDistanceInShoulderWidths` of where they
+    /// are at `endIndex`. Never earlier than the stretch's first raised frame.
+    private func lastFrameIndexKeepingAShortHold(endingAt endIndex: Int) -> Int {
+        guard settings.longestHeldEndSeconds > 0, endIndex > firstRaisedFrameIndex else { return endIndex }
+        let endFrame = stretchFrames[endIndex].frame
+        let endPlacesBySide = SignSide.allCases.compactMap { side in handPlaces(in: endFrame, side: side).map { (side, $0) } }
+        guard !endPlacesBySide.isEmpty else { return endIndex }
+        let heldDistance = settings.heldDistanceInShoulderWidths * (lastKnownShoulderWidth ?? 0.2)
+        var holdStartIndex = endIndex
+        while holdStartIndex - 1 >= firstRaisedFrameIndex {
+            let earlierFrame = stretchFrames[holdStartIndex - 1].frame
+            let isStillHeld = endPlacesBySide.allSatisfy { side, endPlaces in
+                guard let places = handPlaces(in: earlierFrame, side: side), places.count == endPlaces.count else { return false }
+                return zip(places, endPlaces).allSatisfy { pictureDistance($0, $1) <= heldDistance }
+            }
+            guard isStillHeld else { break }
+            holdStartIndex -= 1
+        }
+        let latestTimeKept = stretchFrames[holdStartIndex].time + settings.longestHeldEndSeconds
+        var lastKeptIndex = holdStartIndex
+        while lastKeptIndex + 1 <= endIndex && stretchFrames[lastKeptIndex + 1].time <= latestTimeKept {
+            lastKeptIndex += 1
+        }
+        return lastKeptIndex
+    }
+
+    /// The distance between two picture points in picture heights (x counts width / height times more when known).
+    private func pictureDistance(_ firstPoint: SignPicturePoint, _ secondPoint: SignPicturePoint) -> Double {
+        let pictureWidthOverHeight = (pictureWidth > 0 && pictureHeight > 0) ? pictureWidth / pictureHeight : 1.0
+        let horizontalDistance = Double(firstPoint.x - secondPoint.x) * pictureWidthOverHeight
+        let verticalDistance = Double(firstPoint.y - secondPoint.y)
+        return (horizontalDistance * horizontalDistance + verticalDistance * verticalDistance).squareRoot()
     }
 
     /// The rest line is `shoulder midpoint y + restLineBelowShouldersInShoulderWidths × shoulder width`, the width

@@ -72,6 +72,8 @@ class WordTrainingSettings:
     no_augment: bool = False
     # Person changes to add to the usual augmentations (AugmentSettings.with_person_changes).
     person_changes: str = ""
+    # Camera changes to add to the usual augmentations (AugmentSettings.with_camera_changes).
+    camera_changes: str = ""
 
 
 def parse_arguments(argument_list=None) -> WordTrainingSettings:
@@ -102,6 +104,11 @@ def parse_arguments(argument_list=None) -> WordTrainingSettings:
     argument_parser.add_argument(
         "--person-changes", default="",
         help="comma-separated: bones, hand_turn, perspective, time_warp (changes of the person, not the sign)",
+    )
+    argument_parser.add_argument(
+        "--camera-changes", default="",
+        help="comma-separated: framing, hold, gaps, lower_body (a laptop or phone camera at arm's length, a sign held "
+        "at its end, a dim camera's lost frames, hips / elbows / body wrists out of the picture)",
     )
     return WordTrainingSettings(**vars(argument_parser.parse_args(argument_list)))
 
@@ -195,6 +202,8 @@ def main(argument_list=None) -> None:
     augment_settings = None if settings.no_augment else AugmentSettings()
     if augment_settings is not None and settings.person_changes:
         augment_settings = augment_settings.with_person_changes([name for name in settings.person_changes.split(",") if name])
+    if augment_settings is not None and settings.camera_changes:
+        augment_settings = augment_settings.with_camera_changes([name for name in settings.camera_changes.split(",") if name])
     training_dataset = WordClipDataset(sources, training_references, word_list, augment_settings, settings.seed)
     validation_dataset = WordClipDataset(sources, validation_references, word_list, None, settings.seed)
 

@@ -227,6 +227,59 @@ struct SignStretchesTests {
         #expect(endedEvent.map { $0.frameNumber <= latestEndFrame } == true)
     }
 
+    @Test func aSignHeldStillAtTheEndIsKeptOnlyForTheLongestHeldTimeAndStartsNothingNew() {
+        // A beginner's sign: a second of signing, the last pose held without moving for 2.5 s, then the hands drop
+        // out of view. The stretch keeps at most `longestHeldEndSeconds` of the hold, and the hold starts no second sign.
+        var settings = SignStretchSettings()
+        settings.longestHeldEndSeconds = 0.3
+        var finder = SignStretchFinder(settings: settings)
+        var frames: [SignLandmarkFrame] = (0..<10).map { Self.frame(number: $0, wristY: Self.restingWristY) }
+        frames += (10..<42).map { Self.frame(number: $0, wristY: Self.raisedWristY) }
+        frames += (42..<122).map { Self.frame(number: $0, wristY: Self.raisedWristY, stillHand: true) }
+        frames += (122..<200).map { Self.frame(number: $0, wristY: nil) }
+        let observedEvents = Self.feedFrames(frames, into: &finder)
+        let endedStretches = observedEvents.compactMap { Self.endedStretch($0) }
+        #expect(endedStretches.count == 1)
+        #expect(observedEvents.filter { $0.event == .started }.count == 1)
+        let lastKeptFrameNumber = endedStretches.first?.frames.last.map { Self.frameNumber(of: $0) }
+        // The hold starts at frame 42; 0.3 s is 9.6 frames at 32 a second.
+        #expect(lastKeptFrameNumber.map { $0 >= 42 && $0 <= 51 } == true)
+        #expect(endedStretches.first?.frames.first.map { Self.frameNumber(of: $0) <= 10 } == true)
+    }
+
+    @Test func withoutALongestHeldTimeTheHoldIsKeptUntilTheHandCountsAsStill() {
+        var settings = SignStretchSettings()
+        settings.longestHeldEndSeconds = 0
+        var finder = SignStretchFinder(settings: settings)
+        var frames: [SignLandmarkFrame] = (0..<10).map { Self.frame(number: $0, wristY: Self.restingWristY) }
+        frames += (10..<42).map { Self.frame(number: $0, wristY: Self.raisedWristY) }
+        frames += (42..<122).map { Self.frame(number: $0, wristY: Self.raisedWristY, stillHand: true) }
+        let observedEvents = Self.feedFrames(frames, into: &finder)
+        let lastKeptFrameNumber = observedEvents.compactMap { Self.endedStretch($0) }.first?.frames.last.map { Self.frameNumber(of: $0) }
+        // Still for `stillSeconds` (32 frames) after the last moving frame, plus the lead-out.
+        #expect(lastKeptFrameNumber.map { $0 >= 70 } == true)
+    }
+
+    @Test func aStretchWhereVisionNeverSawAHandIsDroppedWhenAHandIsNeeded() {
+        // Only the body pose's wrist moves above the rest line (hands dropping after a held sign, out of Vision's view).
+        var frames: [SignLandmarkFrame] = (0..<10).map { Self.bodyFrame(number: $0, bodyWrist: (0.45, 0.9)) }
+        for frameNumber in 10..<42 {
+            frames.append(Self.bodyFrame(number: frameNumber, bodyWrist: (frameNumber % 6 < 3 ? 0.40 : 0.52, 0.6)))
+        }
+        frames += (42..<80).map { Self.bodyFrame(number: $0, bodyWrist: (0.45, 0.9)) }
+
+        var settings = SignStretchSettings()
+        settings.needsASeenHand = true
+        var finderNeedingAHand = SignStretchFinder(settings: settings)
+        let eventsNeedingAHand = Self.feedFrames(frames, into: &finderNeedingAHand)
+        #expect(eventsNeedingAHand.contains { $0.event == .droppedTooShort })
+        #expect(eventsNeedingAHand.compactMap { Self.endedStretch($0) }.isEmpty)
+
+        settings.needsASeenHand = false
+        var finderNotNeedingAHand = SignStretchFinder(settings: settings)
+        #expect(Self.feedFrames(frames, into: &finderNotNeedingAHand).compactMap { Self.endedStretch($0) }.count == 1)
+    }
+
     @Test func isInStretchFollowsTheStretch() {
         var finder = SignStretchFinder()
         _ = Self.feed(Self.repeated(nil, 10) + Self.repeated(Self.raisedWristY, 1), into: &finder)

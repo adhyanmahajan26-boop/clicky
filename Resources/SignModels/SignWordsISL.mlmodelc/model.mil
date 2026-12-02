@@ -120,7 +120,7 @@ program(1.0)
             tensor<int32, [1]> var_149_strides_0 = const()[name = tensor<string, []>("op_149_strides_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, [1]> var_149_dilations_0 = const()[name = tensor<string, []>("op_149_dilations_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, []> var_149_groups_0 = const()[name = tensor<string, []>("op_149_groups_0"), val = tensor<int32, []>(1)];
-            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_0_0_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_0_0_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[0x1.c8cp-2, 0x1.0bcp-1, 0x1.79cp-2, 0x1.e9cp-5, -0x1.068p-1]]])];
+            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_0_0_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_0_0_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[0x1.6e4p-2, 0x1.66p-2, 0x1.a54p-2, 0x1.3d8p-4, -0x1.b18p-2]]])];
             tensor<fp16, [1, 1, 512]> var_149_cast_fp16 = conv(dilations = var_149_dilations_0, groups = var_149_groups_0, pad = var_149_pad_0, pad_type = var_149_pad_type_0, strides = var_149_strides_0, weight = word_model_encoder_stages_0_0_channel_attention_channel_convolution_weight_to_fp16, x = input_17_cast_fp16)[name = tensor<string, []>("op_149_cast_fp16")];
             tensor<fp16, [1, 1, 512]> var_150_cast_fp16 = sigmoid(x = var_149_cast_fp16)[name = tensor<string, []>("op_150_cast_fp16")];
             tensor<fp16, [1, 96, 512]> input_19_cast_fp16 = mul(x = sequence_1_cast_fp16, y = var_150_cast_fp16)[name = tensor<string, []>("input_19_cast_fp16")];
@@ -163,7 +163,7 @@ program(1.0)
             tensor<int32, [1]> var_200_strides_0 = const()[name = tensor<string, []>("op_200_strides_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, [1]> var_200_dilations_0 = const()[name = tensor<string, []>("op_200_dilations_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, []> var_200_groups_0 = const()[name = tensor<string, []>("op_200_groups_0"), val = tensor<int32, []>(1)];
-            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_0_1_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_0_1_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[-0x1.4p-2, 0x1.1ep-3, 0x1.1cp-1, 0x1.694p-2, -0x1.248p-1]]])];
+            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_0_1_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_0_1_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[-0x1.53p-2, 0x1.ap-3, 0x1.0bp-1, 0x1.908p-2, -0x1.fecp-2]]])];
             tensor<fp16, [1, 1, 512]> var_200_cast_fp16 = conv(dilations = var_200_dilations_0, groups = var_200_groups_0, pad = var_200_pad_0, pad_type = var_200_pad_type_0, strides = var_200_strides_0, weight = word_model_encoder_stages_0_1_channel_attention_channel_convolution_weight_to_fp16, x = input_31_cast_fp16)[name = tensor<string, []>("op_200_cast_fp16")];
             tensor<fp16, [1, 1, 512]> var_201_cast_fp16 = sigmoid(x = var_200_cast_fp16)[name = tensor<string, []>("op_201_cast_fp16")];
             tensor<fp16, [1, 96, 512]> input_33_cast_fp16 = mul(x = sequence_3_cast_fp16, y = var_201_cast_fp16)[name = tensor<string, []>("input_33_cast_fp16")];
@@ -206,7 +206,7 @@ program(1.0)
             tensor<int32, [1]> var_251_strides_0 = const()[name = tensor<string, []>("op_251_strides_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, [1]> var_251_dilations_0 = const()[name = tensor<string, []>("op_251_dilations_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, []> var_251_groups_0 = const()[name = tensor<string, []>("op_251_groups_0"), val = tensor<int32, []>(1)];
-            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_0_2_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_0_2_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[0x1.6cp-2, -0x1.22p-1, 0x1.6d4p-2, 0x1.a9p-2, 0x1.1ep-2]]])];
+            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_0_2_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_0_2_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[0x1.c48p-2, -0x1.1f4p-1, 0x1.d5cp-2, 0x1.808p-2, 0x1.428p-2]]])];
             tensor<fp16, [1, 1, 512]> var_251_cast_fp16 = conv(dilations = var_251_dilations_0, groups = var_251_groups_0, pad = var_251_pad_0, pad_type = var_251_pad_type_0, strides = var_251_strides_0, weight = word_model_encoder_stages_0_2_channel_attention_channel_convolution_weight_to_fp16, x = input_45_cast_fp16)[name = tensor<string, []>("op_251_cast_fp16")];
             tensor<fp16, [1, 1, 512]> var_252_cast_fp16 = sigmoid(x = var_251_cast_fp16)[name = tensor<string, []>("op_252_cast_fp16")];
             tensor<fp16, [1, 96, 512]> input_47_cast_fp16 = mul(x = sequence_5_cast_fp16, y = var_252_cast_fp16)[name = tensor<string, []>("input_47_cast_fp16")];
@@ -311,7 +311,7 @@ program(1.0)
             tensor<int32, [1]> var_371_strides_0 = const()[name = tensor<string, []>("op_371_strides_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, [1]> var_371_dilations_0 = const()[name = tensor<string, []>("op_371_dilations_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, []> var_371_groups_0 = const()[name = tensor<string, []>("op_371_groups_0"), val = tensor<int32, []>(1)];
-            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_1_0_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_1_0_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[-0x1.39cp-2, -0x1.88cp-1, -0x1.d7p-2, 0x1.d98p-2, 0x1.b2p-4]]])];
+            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_1_0_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_1_0_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[-0x1.7d8p-2, -0x1.9f4p-1, -0x1.8b4p-2, 0x1.fe8p-2, 0x1.048p-3]]])];
             tensor<fp16, [1, 1, 512]> var_371_cast_fp16 = conv(dilations = var_371_dilations_0, groups = var_371_groups_0, pad = var_371_pad_0, pad_type = var_371_pad_type_0, strides = var_371_strides_0, weight = word_model_encoder_stages_1_0_channel_attention_channel_convolution_weight_to_fp16, x = input_79_cast_fp16)[name = tensor<string, []>("op_371_cast_fp16")];
             tensor<fp16, [1, 1, 512]> var_372_cast_fp16 = sigmoid(x = var_371_cast_fp16)[name = tensor<string, []>("op_372_cast_fp16")];
             tensor<fp16, [1, 96, 512]> input_81_cast_fp16 = mul(x = sequence_9_cast_fp16, y = var_372_cast_fp16)[name = tensor<string, []>("input_81_cast_fp16")];
@@ -354,7 +354,7 @@ program(1.0)
             tensor<int32, [1]> var_422_strides_0 = const()[name = tensor<string, []>("op_422_strides_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, [1]> var_422_dilations_0 = const()[name = tensor<string, []>("op_422_dilations_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, []> var_422_groups_0 = const()[name = tensor<string, []>("op_422_groups_0"), val = tensor<int32, []>(1)];
-            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_1_1_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_1_1_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[-0x1.298p-1, 0x1.a7cp-3, -0x1.d2p-2, 0x1.45cp-1, 0x1.c2p-4]]])];
+            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_1_1_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_1_1_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[-0x1.424p-1, 0x1.f8cp-3, -0x1.b74p-2, 0x1.53cp-1, 0x1.88p-3]]])];
             tensor<fp16, [1, 1, 512]> var_422_cast_fp16 = conv(dilations = var_422_dilations_0, groups = var_422_groups_0, pad = var_422_pad_0, pad_type = var_422_pad_type_0, strides = var_422_strides_0, weight = word_model_encoder_stages_1_1_channel_attention_channel_convolution_weight_to_fp16, x = input_93_cast_fp16)[name = tensor<string, []>("op_422_cast_fp16")];
             tensor<fp16, [1, 1, 512]> var_423_cast_fp16 = sigmoid(x = var_422_cast_fp16)[name = tensor<string, []>("op_423_cast_fp16")];
             tensor<fp16, [1, 96, 512]> input_95_cast_fp16 = mul(x = sequence_11_cast_fp16, y = var_423_cast_fp16)[name = tensor<string, []>("input_95_cast_fp16")];
@@ -397,7 +397,7 @@ program(1.0)
             tensor<int32, [1]> var_473_strides_0 = const()[name = tensor<string, []>("op_473_strides_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, [1]> var_473_dilations_0 = const()[name = tensor<string, []>("op_473_dilations_0"), val = tensor<int32, [1]>([1])];
             tensor<int32, []> var_473_groups_0 = const()[name = tensor<string, []>("op_473_groups_0"), val = tensor<int32, []>(1)];
-            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_1_2_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_1_2_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[0x1.a48p-2, -0x1.6fcp-1, -0x1.cf4p-2, -0x1.254p-1, 0x1.1e8p-2]]])];
+            tensor<fp16, [1, 1, 5]> word_model_encoder_stages_1_2_channel_attention_channel_convolution_weight_to_fp16 = const()[name = tensor<string, []>("word_model_encoder_stages_1_2_channel_attention_channel_convolution_weight_to_fp16"), val = tensor<fp16, [1, 1, 5]>([[[0x1.824p-2, -0x1.614p-1, -0x1.c18p-2, -0x1.068p-1, 0x1.0f8p-2]]])];
             tensor<fp16, [1, 1, 512]> var_473_cast_fp16 = conv(dilations = var_473_dilations_0, groups = var_473_groups_0, pad = var_473_pad_0, pad_type = var_473_pad_type_0, strides = var_473_strides_0, weight = word_model_encoder_stages_1_2_channel_attention_channel_convolution_weight_to_fp16, x = input_107_cast_fp16)[name = tensor<string, []>("op_473_cast_fp16")];
             tensor<fp16, [1, 1, 512]> var_474_cast_fp16 = sigmoid(x = var_473_cast_fp16)[name = tensor<string, []>("op_474_cast_fp16")];
             tensor<fp16, [1, 96, 512]> input_109_cast_fp16 = mul(x = sequence_13_cast_fp16, y = var_474_cast_fp16)[name = tensor<string, []>("input_109_cast_fp16")];
@@ -474,7 +474,7 @@ program(1.0)
             tensor<fp16, [261, 256]> word_model_classifier_weight_to_fp16 = const()[name = tensor<string, []>("word_model_classifier_weight_to_fp16"), val = tensor<fp16, [261, 256]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(5571584)))];
             tensor<fp16, [261]> word_model_classifier_bias_to_fp16 = const()[name = tensor<string, []>("word_model_classifier_bias_to_fp16"), val = tensor<fp16, [261]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(5705280)))];
             tensor<fp16, [1, 261]> linear_21_cast_fp16 = linear(bias = word_model_classifier_bias_to_fp16, weight = word_model_classifier_weight_to_fp16, x = description)[name = tensor<string, []>("linear_21_cast_fp16")];
-            tensor<fp16, []> _inversed_575_y_0_to_fp16 = const()[name = tensor<string, []>("_inversed_575_y_0_to_fp16"), val = tensor<fp16, []>(0x1.1p+0)];
+            tensor<fp16, []> _inversed_575_y_0_to_fp16 = const()[name = tensor<string, []>("_inversed_575_y_0_to_fp16"), val = tensor<fp16, []>(0x1.0b4p+0)];
             tensor<fp16, [1, 261]> scores = mul(x = linear_21_cast_fp16, y = _inversed_575_y_0_to_fp16)[name = tensor<string, []>("_inversed_575_cast_fp16")];
         } -> (scores, description);
 }

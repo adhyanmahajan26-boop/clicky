@@ -8,8 +8,10 @@
 //  person being talked to can read it too. In Spell to text it shows the letters spelled so far, with
 //  Space, Delete, Clear and Send buttons. In Sign to text it shows the line as it builds (each word, a
 //  finger-spelled word spelled out, a soft "?" for a sign it wasn't sure of), whether a sign is being made,
-//  the countdown before the line sends by itself, Undo, Clear and Send, and the ASL / ISL choice. Bottom
-//  right of the main screen; drag it anywhere. It never takes focus. The close button turns hand signs off.
+//  the countdown before the line sends by itself, Undo, Clear and Send, and the ASL / ISL choice. Until they're
+//  closed, first-run tips sit at the top: how to sit and sign, and a way to teach Vello your own commands. The mode
+//  buttons show in every mode, so nobody is stuck in one. Bottom right of the main screen; drag it anywhere. It
+//  never takes focus. The close button turns hand signs off.
 //
 
 import AppKit
@@ -23,6 +25,7 @@ final class HandSignPanelController {
     private var panel: NSPanel?
     private var pictureSwitchObserver: AnyCancellable?
     private var modeObserver: AnyCancellable?
+    private var firstRunTipsObserver: AnyCancellable?
     static let width: CGFloat = 272
     static let heightWithPicture: CGFloat = 352
     static let heightWithoutPicture: CGFloat = 176
@@ -30,6 +33,8 @@ final class HandSignPanelController {
     static let extraHeightForSpelling: CGFloat = 76
     /// Sign to text adds the language choice, the signed line and its buttons.
     static let extraHeightForSigns: CGFloat = 112
+    /// The first-run tips: three short lines, the teach button, and the gap above the next row.
+    static let extraHeightForFirstRunTips: CGFloat = 132
     private static let screenEdgeGap: CGFloat = 20
 
     init(controller: HandSignController) {
@@ -52,11 +57,15 @@ final class HandSignPanelController {
         modeObserver = controller.$mode.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.fitHeight(animated: true)
         }
+        firstRunTipsObserver = controller.$showsFirstRunTips.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.fitHeight(animated: true)
+        }
     }
 
     func hide() {
         pictureSwitchObserver = nil
         modeObserver = nil
+        firstRunTipsObserver = nil
         panel?.orderOut(nil)
     }
 
@@ -70,7 +79,9 @@ final class HandSignPanelController {
         case .signs: extraHeight = Self.extraHeightForSigns
         case .control, .speakForMe: extraHeight = 0
         }
-        let height = pictureHeight + extraHeight
+        let tipsHeight = controller.showsFirstRunTips ? Self.extraHeightForFirstRunTips : 0
+        let quickCommandsHeight = controller.quickCommands.isActive(in: controller.mode) ? HandQuickCommandsStrip.height : 0
+        let height = pictureHeight + extraHeight + tipsHeight + quickCommandsHeight
         var frame = panel.frame
         frame.origin.y += frame.height - height
         frame.size = NSSize(width: Self.width, height: height)
@@ -78,7 +89,8 @@ final class HandSignPanelController {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.heightWithPicture),
+        // Takes the keyboard only while Sign to text asks yes or no (Return / Escape answer it).
+        let panel = SignAnswerKeyPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.heightWithPicture),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -103,18 +115,25 @@ struct HandSignPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+            if controller.showsFirstRunTips {
+                firstRunTips
+            }
             if controller.showsCameraPicture {
                 cameraPicture
             } else {
                 statusLine
+            }
+            if let cameraAdvice = controller.cameraAdvice {
+                cameraAdviceLine(cameraAdvice)
             }
             modePicker
             if controller.mode == .spell {
                 spellingArea
             }
             if controller.mode == .signs {
-                signsArea
+                SignCommandTeachingSwitch(teacher: controller.commandTeacher, readingArea: signsArea)
             }
+            HandQuickCommandsStrip(runner: controller.quickCommands, mode: controller.mode)
             Text(controller.lastLine.isEmpty ? " " : controller.lastLine)
                 .font(.system(size: modeHasATextArea ? 12 : 18, weight: .semibold))
                 .foregroundColor(modeHasATextArea ? .white.opacity(0.7) : .white)
@@ -136,9 +155,10 @@ struct HandSignPanelView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("🖐").font(.system(size: 14))
+            Text("🖐").font(.system(size: 14)).accessibilityHidden(true)
             Text("Hand signs").font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
             Circle().fill(controller.isRunning ? Color.green : Color.gray).frame(width: 6, height: 6)
+                .accessibilityElement().accessibilityLabel(controller.isRunning ? "Camera on" : "Camera off")
             Spacer(minLength: 4)
             Button {
                 controller.showsCameraPicture.toggle()
@@ -149,6 +169,7 @@ struct HandSignPanelView: View {
             }
             .buttonStyle(.plain).pointerCursor()
             .help(controller.showsCameraPicture ? "Hide the camera picture (signs still work)" : "Show the camera picture")
+            .accessibilityLabel(controller.showsCameraPicture ? "Hide the camera picture" : "Show the camera picture")
             Button {
                 controller.switchOffFromPanel()
             } label: {
@@ -157,7 +178,72 @@ struct HandSignPanelView: View {
             }
             .buttonStyle(.plain).pointerCursor()
             .help("Turn hand signs off")
+            .accessibilityLabel("Turn hand signs off")
         }
+    }
+
+    /// Shown until closed (per profile): how to sit and sign so the camera reads it, and where to teach Vello your own
+    /// commands.
+    private var firstRunTips: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Self.firstRunTipLines, id: \.self) { tipLine in
+                        Text(tipLine)
+                            .font(TheoType.caption)
+                            .foregroundColor(.white.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button {
+                    controller.dismissFirstRunTips()
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.7))
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).pointerCursor()
+                .help("Hide these tips")
+                .accessibilityLabel("Hide these tips")
+            }
+            Button {
+                controller.openCommandTeaching()
+            } label: {
+                Text("Teach Vello your commands")
+                    .font(TheoType.label).foregroundColor(.black)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain).pointerCursor()
+            .help("Teach 20 commands here on the panel, 3 signs each")
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.08)))
+    }
+
+    static let firstRunTipLines = [
+        "Sit about an arm's length back, so the camera sees your hands down to your waist.",
+        "Tilt the screen down a little if your hands leave the picture.",
+        "Sign one sign at a time.",
+        "Rest your hands between signs."
+    ]
+
+    /// What to change about the camera picture (SignCameraFramingAdvisor): move back, more light, and the like.
+    private func cameraAdviceLine(_ advice: SignCameraAdvice) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "camera.viewfinder").font(.system(size: 12, weight: .semibold)).foregroundColor(Self.ringColor)
+            Text(advice.line)
+                .font(TheoType.caption)
+                .foregroundColor(.white)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Self.ringColor.opacity(0.18)))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Camera: \(advice.line)")
     }
 
     private var cameraPicture: some View {
@@ -188,6 +274,9 @@ struct HandSignPanelView: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(Capsule().fill(Color.black.opacity(0.55)))
+        // VoiceOver reads the words, not the emoji in the ring.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chipWords)
     }
 
     private var chipSymbol: String {
@@ -298,6 +387,8 @@ struct HandSignPanelView: View {
                 .help("Send to \(controller.signsDestination.displayName)")
             }
         }
+        // When the reader wasn't sure, its best guess as a yes/no question covers the line (SignGuessAsker.swift).
+        .overlay { SignGuessQuestionView(asker: SignGuessAsker.shared) }
     }
 
     /// "Experimental" beside Sign to text and ISL letters: shown to work only for the signers they learned from.
@@ -324,6 +415,8 @@ struct HandSignPanelView: View {
         }
         .buttonStyle(.plain).pointerCursor()
         .help("Read \(language.fullName)")
+        .accessibilityLabel(language.fullName)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
     /// A dot that lights while a sign is being made, and the words for it.
@@ -336,6 +429,7 @@ struct HandSignPanelView: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundColor(.white.opacity(0.7))
         }
+        .accessibilityElement(children: .combine)
     }
 
     /// Each word as a chip, newest on the right, scrolled so the newest shows.
@@ -387,6 +481,7 @@ struct HandSignPanelView: View {
                 .padding(.horizontal, 9).padding(.vertical, 3)
                 .background(Capsule().strokeBorder(Color.white.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                 .help("A sign I wasn't sure of. It won't be sent.")
+                .accessibilityLabel("Unclear sign")
         }
     }
 
@@ -436,6 +531,8 @@ struct HandSignPanelView: View {
                 }
                 .buttonStyle(.plain).pointerCursor()
                 .help(mode.detail)
+                .accessibilityLabel(mode.displayName)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
     }

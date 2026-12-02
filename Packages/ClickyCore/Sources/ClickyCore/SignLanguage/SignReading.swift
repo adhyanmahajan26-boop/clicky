@@ -109,8 +109,18 @@ public struct SignReadingSettings: Equatable, Sendable {
     public static let leastUnclearGuessProbabilityToMention: Float = 0.3
 
     /// A word the sentence model reads in a run of signs counts only at this confidence (the highest probability its
-    /// rows reached); under it the word becomes an unclear sign. 0.7 is the lowest where 95% of the words it lets through were right on INCLUDE's validation streams (150 streams, 2–5 signs, no rests).
-    public var leastSentenceWordConfidence: Float = 0.7
+    /// rows reached); under it the word becomes an unclear sign that keeps the word as its guess, so guess-and-ask and
+    /// the pick-a-guess row can still offer it. 0.93 is the lowest bar where signs the model never learned get a word
+    /// on at most 10% of signs in streams of validation data only, on each of 3 seeds (PopSign validation clips read
+    /// as ISL, 100 streams a seed: 0.9 gave 8.1/9.3/13.1%, 0.93 gave 6.1/4.9/8.5%). It was 0.7, chosen only for
+    /// word accuracy, and never-taught streams then got a word on 35-91% of signs. Cost on INCLUDE's validation
+    /// streams: word error rate 7.8% -> 16.4%, and 97.1% of the words read are right (2 Dec 2026).
+    public var leastSentenceWordConfidence: Float = 0.93
+
+    /// A stretch the sentence model didn't read as a run is searched for a run of signs by the word model
+    /// (SignRuns.swift), with these numbers.
+    public var readsRunsOfSigns: Bool = true
+    public var runs: SignRunSettings = SignRunSettings()
 
     public init(
         leastWordProbability: Float = 0.25,
