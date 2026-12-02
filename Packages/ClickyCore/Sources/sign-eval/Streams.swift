@@ -131,8 +131,10 @@ private func glide(from last: SignLandmarkFrame, to first: SignLandmarkFrame, co
 func evaluateStreams(options: EvaluationOptions, scorer: SignCoreMLScorer) throws {
     let allRows = try readManifest(path: options.manifestPath!)
     let wordSet = Set(scorer.wordLabels)
+    // --never-taught: streams of signs the models never learned (any label), where every word read is a wrong answer.
     let rows = allRows.filter { row in
-        row.language.lowercased() == options.language.rawValue && (options.split == nil || row.split == options.split) && wordSet.contains(row.label)
+        row.language.lowercased() == options.language.rawValue && (options.split == nil || row.split == options.split)
+            && (options.buildsNeverTaughtStreams || wordSet.contains(row.label))
     }
     guard rows.count >= 5 else { throw EvaluationError("fewer than 5 clips to build streams from") }
     let clipsFolderURL = URL(fileURLWithPath: (options.clipsFolderPath! as NSString).expandingTildeInPath, isDirectory: true)
@@ -143,9 +145,11 @@ func evaluateStreams(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
     var wordsRead = 0
     var wordsReadRight = 0
     var unclearSigns = 0
+    var signsAnsweredWithAWord = 0
     var editsBySignCount: [Int: (words: Int, wordPipeline: Int, streams: Int)] = [:]
     var examples: [String] = []
     let glideFrameCount = 6
+    let startTime = Date()
 
     for streamNumber in 0..<options.streamCount {
         let signCount = Int.random(in: 2...5, using: &random)
@@ -155,6 +159,7 @@ func evaluateStreams(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
         let widthOverHeight = Float(pictureWidth > 0 && pictureHeight > 0 ? pictureWidth / pictureHeight : 1)
 
         var stream: [SignLandmarkFrame] = []
+        var signStartFrames: [Int] = []
         var firstPlacement: (centreX: Float, centreY: Float, width: Float)?
         for row in chosenRows {
             guard let clipFrames = try? SignLandmarkClipFile.read(from: clipsFolderURL.appendingPathComponent("\(row.clipID).npy")) else { continue }
@@ -170,6 +175,7 @@ func evaluateStreams(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
             if let lastFrame = stream.last, let firstFrame = signFrames.first {
                 stream += glide(from: lastFrame, to: firstFrame, count: glideFrameCount)
             }
+            signStartFrames.append(stream.count)
             stream += signFrames
         }
         let signedWords = chosenRows.map { comparableText(SignWordNames.displayText(for: $0.label)) }
@@ -191,6 +197,24 @@ func evaluateStreams(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
         bySignCount.wordPipeline += wordPipelineEditCount
         bySignCount.streams += 1
         editsBySignCount[signCount] = bySignCount
+        // Signs during which some word went on the line (by time): for never-taught streams, the wrong-answer rate counted
+        // per sign as clips counts it per clip.
+        let signEndFrames = Array(signStartFrames.dropFirst()) + [stream.count]
+        for (signStart, signEnd) in zip(signStartFrames, signEndFrames) {
+            let signStartTime = Double(signStart) / framesPerSecond, signEndTime = Double(signEnd) / framesPerSecond
+            let hasAWord = entries.contains { entry in
+                entry.kind != .unclear && min(entry.endTime, signEndTime) - max(entry.startTime, signStartTime) > 0
+            }
+            if hasAWord { signsAnsweredWithAWord += 1 }
+        }
+        if options.showsStreamTimes {
+            // Where each signed clip starts, and each entry read with its times and top probability.
+            let signedTimes = zip(signedWords, signStartFrames).map { String(format: "%@@%.2f", $0, Double($1) / framesPerSecond) }
+            let readTimes = entries.map { entry in
+                String(format: "%@[%.2f-%.2f %.3f]", entry.displayText, entry.startTime, entry.endTime, entry.wordGuesses.first?.probability ?? 0)
+            }
+            print("stream \(streamNumber): signed \(signedTimes.joined(separator: " ")) (ends \(String(format: "%.2f", Double(stream.count) / framesPerSecond)))\n  read \(readTimes.joined(separator: " "))")
+        }
         if streamNumber < 8 {
             examples.append("signed: \(signedWords.joined(separator: " "))\n  read:   \(wordPipelineWords.joined(separator: " "))")
         }
@@ -200,10 +224,16 @@ func evaluateStreams(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
     print("streams: \(options.streamCount) of 2–5 \(options.split ?? "") clips each (seed \(options.seed)), \(signedWordTotal) signed words")
     print("word error rate (\(scorer.sentenceModel != nil ? "sentence model for runs, word model for lone signs" : "word model on each stretch")): \(rate(wordPipelineEdits, signedWordTotal))")
     print("words read \(wordsRead), right (in order) \(wordsReadRight) = \(rate(wordsReadRight, wordsRead)) of those read; unclear signs \(unclearSigns)")
+    print("signed words read right: \(rate(wordsReadRight, signedWordTotal)); wrong words read: \(wordsRead - wordsReadRight) = \(rate(wordsRead - wordsReadRight, signedWordTotal)) of signed words")
+    print(String(format: "time: %.1f s (%.2f s a stream)", Date().timeIntervalSince(startTime), Date().timeIntervalSince(startTime) / Double(max(options.streamCount, 1))))
     for signCount in editsBySignCount.keys.sorted() {
         let counts = editsBySignCount[signCount]!
         print("  \(signCount) signs (\(counts.streams) streams): \(rate(counts.wordPipeline, counts.words))")
     }
     print("")
+    if options.buildsNeverTaughtStreams {
+        // Each signed sign had no right answer: words read per sign signed is the wrong-answer rate.
+        print("never-taught wrong answers: \(wordsRead) words read for \(signedWordTotal) never-taught signs = \(rate(wordsRead, signedWordTotal)); signs with a word read during them \(signsAnsweredWithAWord) = \(rate(signsAnsweredWithAWord, signedWordTotal))")
+    }
     for example in examples { print(example) }
 }

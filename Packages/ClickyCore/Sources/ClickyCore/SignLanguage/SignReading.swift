@@ -112,6 +112,11 @@ public struct SignReadingSettings: Equatable, Sendable {
     /// rows reached); under it the word becomes an unclear sign. 0.7 is the lowest where 95% of the words it lets through were right on INCLUDE's validation streams (150 streams, 2–5 signs, no rests).
     public var leastSentenceWordConfidence: Float = 0.7
 
+    /// A stretch the sentence model didn't read as a run is searched for a run of signs by the word model
+    /// (SignRuns.swift), with these numbers.
+    public var readsRunsOfSigns: Bool = true
+    public var runs: SignRunSettings = SignRunSettings()
+
     public init(
         leastWordProbability: Float = 0.25,
         leastSpellingConfidence: Float = 0.85,

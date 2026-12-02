@@ -12,7 +12,9 @@
 //
 //  sign-eval stream --manifest … --clips … --models … --language asl|isl [--split test] [--streams 200] [--seed 1]
 //      2 to 5 clips joined end to end with a short glide and no rest, read as one stream (Streams.swift): word error
-//      rate of the reading the app does.
+//      rate of the reading the app does. --never-taught builds the streams from clips of any label (give it a
+//      manifest of signs the models never learned, e.g. another language's clips) and prints the share of signs read
+//      as some word, all of them wrong.
 //
 //  Both clips and stream read as the app does: when the models folder has a sentence model (SignSentencesASL|ISL), a
 //  stretch it reads as two or more signs takes its words, else the word model's answer stands. --no-sentence-model
@@ -40,7 +42,7 @@ func printUsageAndExit() -> Never {
     usage: sign-eval clips --manifest <manifest.csv> --clips <folder of .npy> --models <folder> --language asl|isl [--split test] [--whole-clip] [--limit N]
            sign-eval video <file> --models <folder> --language asl|isl
            sign-eval stream --manifest <manifest.csv> --clips <folder> --models <folder> --language asl|isl [--split test]
-                            [--streams 200] [--seed 1]
+                            [--streams 200] [--seed 1] [--never-taught] [--show-times]
            (clips and stream use the sentence model when the folder has one: --no-sentence-model leaves it out,
             --least-sentence-confidence 0.5 sets when its words count)
     """)
@@ -72,6 +74,11 @@ struct EvaluationOptions {
     /// `--stretches <file>`: clips also writes one line per stretch read (times, kind, text, the spelling model's guess
     /// and confidence, the top word's probability), to see where a clip was cut.
     var stretchesOutputPath: String?
+    /// `stream --never-taught`: streams built from clips of any label (signs the models never learned), and the share
+    /// of signed signs read as some word is printed (every such word is wrong).
+    var buildsNeverTaughtStreams = false
+    /// `stream --show-times`: every stream's signed words with where they start, and what was read with its times.
+    var showsStreamTimes = false
 }
 
 /// Sets one stretch-finding number by name, as `--stretch` gives it. Unknown names stop the run.
@@ -91,6 +98,9 @@ func applyStretchSetting(_ assignment: String, to settings: inout SignStretchSet
     case "longestStretchSeconds": settings.longestStretchSeconds = value
     case "stillSeconds": settings.stillSeconds = value
     case "stillDistanceInShoulderWidths": settings.stillDistanceInShoulderWidths = value
+    case "longestHeldEndSeconds": settings.longestHeldEndSeconds = value
+    case "heldDistanceInShoulderWidths": settings.heldDistanceInShoulderWidths = value
+    case "needsASeenHand": settings.needsASeenHand = value != 0
     default:
         print("unknown stretch setting \(parts[0])")
         exit(2)
@@ -111,6 +121,15 @@ func applyReadingSetting(_ assignment: String, to settings: inout SignReadingSet
     case "mostSpellingWristTravelInBodySizes": settings.mostSpellingWristTravelInBodySizes = value
     case "mostShareOfFramesWithTheOtherHand": settings.mostShareOfFramesWithTheOtherHand = value
     case "shortestSpellingSeconds": settings.shortestSpellingSeconds = value
+    case "readsRunsOfSigns": settings.readsRunsOfSigns = value != 0
+    case "runs.shortestStretchToSplitSeconds": settings.runs.shortestStretchToSplitSeconds = value
+    case "runs.shortestSignSeconds": settings.runs.shortestSignSeconds = value
+    case "runs.longestSignSeconds": settings.runs.longestSignSeconds = value
+    case "runs.speedSmoothingFrames": settings.runs.speedSmoothingFrames = Int(value)
+    case "runs.fewestFramesBetweenCuts": settings.runs.fewestFramesBetweenCuts = Int(value)
+    case "runs.mostCutPlaces": settings.runs.mostCutPlaces = Int(value)
+    case "runs.looksForARunInAStretchReadAsAWord": settings.runs.looksForARunInAStretchReadAsAWord = value != 0
+    case "runs.leastPieceProbability": settings.runs.leastPieceProbability = Float(value)
     default:
         print("unknown reading setting \(parts[0])")
         exit(2)
@@ -136,6 +155,8 @@ func parseOptions(arguments: [String]) -> EvaluationOptions {
     /// `--stretches <file>`: clips also writes one line per stretch read (times, kind, text, the spelling model's guess
     /// and confidence, the top word's probability), to see where a clip was cut.
     var stretchesOutputPath: String?
+    var buildsNeverTaughtStreams = false
+    var showsStreamTimes = false
     var argumentIndex = 1
     func nextValue() -> String {
         argumentIndex += 1
@@ -162,6 +183,8 @@ func parseOptions(arguments: [String]) -> EvaluationOptions {
             guard let parsedSeed = UInt64(nextValue()) else { printUsageAndExit() }
             seed = parsedSeed
         case "--no-sentence-model": usesSentenceModel = false
+        case "--never-taught": buildsNeverTaughtStreams = true
+        case "--show-times": showsStreamTimes = true
         case "--reads": readsOutputPath = nextValue()
         case "--stretches": stretchesOutputPath = nextValue()
         case "--least-sentence-confidence":
@@ -199,7 +222,9 @@ func parseOptions(arguments: [String]) -> EvaluationOptions {
         usesSentenceModel: usesSentenceModel,
         readingSettings: readingSettings,
         readsOutputPath: readsOutputPath,
-        stretchesOutputPath: stretchesOutputPath
+        stretchesOutputPath: stretchesOutputPath,
+        buildsNeverTaughtStreams: buildsNeverTaughtStreams,
+        showsStreamTimes: showsStreamTimes
     )
 }
 
@@ -354,21 +379,23 @@ func frameTimesBeside(clipURL: URL) -> [Double]? {
     return times.isEmpty ? nil : times
 }
 
-/// The whole clip as one sign, with no stretch finding (how training measures).
+/// The whole clip as one sign, with no stretch finding (how training measures). `frameTimes`, when given (one per
+/// frame), are the camera's own uneven times, so the reader's frame-rate step sees them as the camera gave them.
 func readWholeClip(
     frames: [SignLandmarkFrame],
     framesPerSecond: Double,
     pictureWidth: Double,
     pictureHeight: Double,
     language: SignLanguage,
-    scorer: SignCoreMLScorer
+    scorer: SignCoreMLScorer,
+    frameTimes: [Double]? = nil
 ) -> [SignLiveLineEntry] {
     let readerIdentifier = UUID()
     let job = SignStretchJob(
         readerIdentifier: readerIdentifier,
         sequenceNumber: 0,
         frames: frames,
-        frameTimes: frames.indices.map { Double($0) / framesPerSecond },
+        frameTimes: frameTimes.flatMap { $0.count == frames.count ? $0 : nil } ?? frames.indices.map { Double($0) / framesPerSecond },
         pictureWidth: pictureWidth,
         pictureHeight: pictureHeight
     )
@@ -410,7 +437,7 @@ func evaluateClips(options: EvaluationOptions, scorer: SignCoreMLScorer) throws 
         // A dataset without a rate is taken as 30 a second, the rate the models read.
         let framesPerSecond = row.framesPerSecond > 0 ? row.framesPerSecond : SignFrameRate.modelFramesPerSecond
         let entries = options.readsWholeClip
-            ? readWholeClip(frames: frames, framesPerSecond: framesPerSecond, pictureWidth: row.width, pictureHeight: row.height, language: options.language, scorer: scorer)
+            ? readWholeClip(frames: frames, framesPerSecond: framesPerSecond, pictureWidth: row.width, pictureHeight: row.height, language: options.language, scorer: scorer, frameTimes: frameTimesBeside(clipURL: clipURL))
             : readClipLikeTheCamera(frames: frames, framesPerSecond: framesPerSecond, pictureWidth: row.width, pictureHeight: row.height, language: options.language, scorer: scorer, stretchSettings: options.stretchSettings, readingSettings: options.readingSettings, frameTimes: frameTimesBeside(clipURL: clipURL))
 
         let line = SignedLine(tokens: entries.compactMap { $0.token })
