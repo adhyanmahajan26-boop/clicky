@@ -1,8 +1,8 @@
 {
  "leastWordProbability": 0.95,
- "rightWhenAnsweredOnValidation": 0.9672727272727273,
- "answeredOnValidation": 0.792507204610951,
- "temperature": 0.9411147156173816,
+ "rightWhenAnsweredOnValidation": 0.966789667896679,
+ "answeredOnValidation": 0.7809798270893372,
+ "temperature": 0.9579449404880642,
  "leastWordProbabilityChosenFrom": {
   "rule": "lowest top-probability threshold where never-taught signs are wrongly answered at most 10% of the time",
   "folds": 3,
@@ -10,9 +10,9 @@
   "seed": 0,
   "testTaughtClips": 2190,
   "testNeverTaughtClips": 251,
-  "neverTaughtWronglyAnswered": 0.08764940239043825,
-  "taughtAnswered": 0.8022831050228311,
-  "taughtRightWhenAnswered": 0.9908935685828116,
+  "neverTaughtWronglyAnswered": 0.08366533864541832,
+  "taughtAnswered": 0.7885844748858447,
+  "taughtRightWhenAnswered": 0.9907353792704111,
   "reached": true
  }
 }
