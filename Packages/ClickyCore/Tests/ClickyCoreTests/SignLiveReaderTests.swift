@@ -254,7 +254,7 @@ struct SignLiveReaderTests {
 
     @Test func theSentenceModelsReadingOfARunWinsOverTheWordModels() {
         let scorer = Self.scorerUnsureOfRuns()
-        scorer.sentenceWordsRead = [("i", 0.9), ("go", 0.8)]
+        scorer.sentenceWordsRead = [("i", 0.97), ("go", 0.95)]
         let outcome = SignLiveReader.read(Self.job(Self.runOfTwoSigns), scoring: scorer, settings: SignReadingSettings())
         #expect(outcome.runSigns.isEmpty)
         #expect(outcome.sentenceTokens.map(\.text) == ["i", "go"])
@@ -265,7 +265,7 @@ struct SignLiveReaderTests {
     @Test func aRunOfTwoOrMoreSignsIsReadByTheSentenceModelWordByWord() {
         var reader = Self.newReader()
         let scorer = FakeSignScorer()
-        scorer.sentenceWordsRead = [("i", 0.9), ("go", 0.8), ("school", 0.3)]
+        scorer.sentenceWordsRead = [("i", 0.97), ("go", 0.95), ("school", 0.3)]
         let fed = Self.feed([Self.rest(15), Self.sign(at: Self.leftOfMiddleWristX, 30), Self.rest(30)], into: &reader, scoring: scorer)
 
         let entries = Self.readEntries(fed.events)
@@ -280,6 +280,24 @@ struct SignLiveReaderTests {
         #expect(abs((unclearGuesses.first?.probability ?? 0) - 0.3) < 1e-3)
         #expect(reader.line.plainText == "i go")
         #expect(scorer.sentenceModelRuns == 1)
+    }
+
+    @Test func aSentenceWordUnderTheNeverTaughtBarIsAnUnsureSignThatKeepsItsGuess() {
+        // 0.9 was a counted word under the old 0.7 bar; under the 0.93 bar fitted on never-taught validation streams it
+        // is an unsure sign whose guess guess-and-ask can still offer.
+        #expect(SignReadingSettings().leastSentenceWordConfidence == 0.93)
+        var reader = Self.newReader()
+        let scorer = FakeSignScorer()
+        scorer.sentenceWordsRead = [("i", 0.97), ("go", 0.9)]
+        let fed = Self.feed([Self.rest(15), Self.sign(at: Self.leftOfMiddleWristX, 30), Self.rest(30)], into: &reader, scoring: scorer)
+        let entries = Self.readEntries(fed.events)
+        #expect(entries.map(\.kind) == [.word, .unclear])
+        guard case .unclear(guesses: let unclearGuesses)? = entries.last?.token else {
+            Issue.record("expected the word under the bar to be unclear")
+            return
+        }
+        #expect(unclearGuesses.map(\.label) == ["go"])
+        #expect(reader.line.plainText == "i")
     }
 
     @Test func oneSignOrNoneFromTheSentenceModelLeavesTheWordModelsAnswer() {
