@@ -128,6 +128,9 @@ final class HandSignController: ObservableObject {
     @Published private(set) var lastLine = ""
     /// Why the camera isn't on, in words for the owner.
     @Published private(set) var problem: String?
+    /// What to change about the camera picture in the sign modes (move back, more light), nil when it's fine.
+    @Published private(set) var cameraAdvice: SignCameraAdvice?
+    private var cameraFramingAdvisor = SignCameraFramingAdvisor()
     @Published var mode: HandSignMode = HandSignController.savedMode {
         didSet {
             guard mode != oldValue else { return }
@@ -497,7 +500,17 @@ final class HandSignController: ObservableObject {
     private func resetSignReading() {
         signReader = Self.makeSignReader(language: signLanguage)
         recentSignFrameTimes = []
+        cameraFramingAdvisor.reset()
+        if cameraAdvice != nil { cameraAdvice = nil }
         publishSignState(at: nil)
+    }
+
+    /// Feeds the camera advisor and shows its line when it changes.
+    private func adviseOnCameraFraming(_ frame: SignLandmarkFrame, at frameTime: Double, pictureWidth: Int, pictureHeight: Int) {
+        cameraFramingAdvisor.pictureWidth = Float(pictureWidth)
+        cameraFramingAdvisor.pictureHeight = Float(pictureHeight)
+        let advice = cameraFramingAdvisor.observe(frame, at: frameTime)
+        if advice != cameraAdvice { cameraAdvice = advice }
     }
 
     private func handleSignFrame(_ frame: SignLandmarkFrame, at frameTime: Double, pictureWidth: Int, pictureHeight: Int) {
@@ -507,6 +520,7 @@ final class HandSignController: ObservableObject {
             return
         }
         guard mode == .signs else { return }
+        adviseOnCameraFraming(frame, at: frameTime, pictureWidth: pictureWidth, pictureHeight: pictureHeight)
         let handIsInThePicture = SignFeatures.handIsSeen(in: frame, side: .right) || SignFeatures.handIsSeen(in: frame, side: .left)
         if handIsVisible != handIsInThePicture { handIsVisible = handIsInThePicture }
         recentSignFrameTimes.append(frameTime)
