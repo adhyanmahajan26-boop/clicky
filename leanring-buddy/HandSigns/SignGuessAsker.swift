@@ -6,7 +6,7 @@
 //  `SignedLineGate`), nothing is sent: the hand sign panel shows the best reading as a question ("Open safari?") with
 //  Yes and No. When one sign alone was in doubt and it has two or more plausible words (ClickyCore
 //  `SignGuessPickRow`), the question shows those words instead as up to three numbered guesses to pick from: a click,
-//  keys 1 / 2 / 3, Return or a thumbs up held (the first guess) send that line; Escape, a thumbs down held or Sign
+//  keys 1-4, 1-4 fingers held up, Return or a thumbs up held (the first guess) send that line; Escape, a thumbs down held or Sign
 //  again send nothing. The person answers by clicking, with Return (yes) or Escape (no) while the question shows, or by
 //  holding thumbs up (yes) or thumbs down (no) to the camera. Yes sends that reading on, marked as confirmed; No offers
 //  the next reading, and after the last one the panel says to sign it again. Each answer is kept as a correction in
@@ -34,8 +34,13 @@ final class SignGuessAsker: ObservableObject {
     /// 0–1 while a thumbs up or down is being held, for the panel.
     @Published private(set) var thumbsHoldProgress: Double = 0
     @Published private(set) var thumbsSeen: HandSign?
+    /// A nod or shake being seen right now, and 1–4 fingers being held, for the panel's small signs.
+    @Published private(set) var headGestureSeen: SignHeadGesture?
+    @Published private(set) var fingersHeld: Int?
 
     private var language: SignLanguage = .asl
+    private var headGestures = SignHeadGestureReader()
+    private var fingerCounts = SignFingerCountReader()
     private var signsRead: [SignCorrection.SignRead] = []
     private var sendConfirmedReading: ((SignGuessReading) -> Void)?
     private var showLine: ((String) -> Void)?
@@ -63,7 +68,7 @@ final class SignGuessAsker: ObservableObject {
         self.signsRead = signsRead
         self.sendConfirmedReading = sendConfirmedReading
         self.showLine = showLine
-        answerHands = SignAnswerHandReader()
+        resetAnswerReaders()
         thumbsHoldProgress = 0
         thumbsSeen = nil
         takeTheKeyboard()
@@ -87,7 +92,7 @@ final class SignGuessAsker: ObservableObject {
                offeredIndex: pickRow == nil ? offeredIndex : 0, pickedFrom: pickRow?.guessTexts)
     }
 
-    /// A guess picked from the row (a click, keys 1 / 2 / 3, or the debug inbox): its line goes on, confirmed.
+    /// A guess picked from the row (a click, keys 1-4, 1-4 fingers held up, or the debug inbox): its line goes on, confirmed.
     func pick(_ guessIndex: Int, way: SignGuessAnswerWay) {
         guard var conversation, conversation.isPicking, let pickRow = conversation.pickRow, pickRow.readings.indices.contains(guessIndex) else { return }
         let outcome = conversation.pick(guessIndex)
@@ -104,7 +109,7 @@ final class SignGuessAsker: ObservableObject {
                                       offeredIndex: offeredIndex, answer: answer, answeredBy: way, pickedFrom: pickedFrom))
         recentAnswers.append((answer, way, offeredText, Date()))
         if recentAnswers.count > 20 { recentAnswers.removeFirst(recentAnswers.count - 20) }
-        answerHands = SignAnswerHandReader()
+        resetAnswerReaders()
         thumbsHoldProgress = 0
         switch outcome {
         case .send:
@@ -128,12 +133,123 @@ final class SignGuessAsker: ObservableObject {
     /// signs. True when the frame was taken.
     func takesFrame(_ frame: SignLandmarkFrame, at frameTime: Double, pictureWidth: Int, pictureHeight: Int) -> Bool {
         guard isAsking else { return false }
-        let answer = answerHands.observe(frame: frame, at: frameTime, pictureWidth: Double(pictureWidth), pictureHeight: Double(pictureHeight))
+        let width = Double(pictureWidth), height = Double(pictureHeight)
+        let answer = answerHands.observe(frame: frame, at: frameTime, pictureWidth: width, pictureHeight: height)
         let progress = answerHands.holdProgress(at: frameTime)
         if abs(progress - thumbsHoldProgress) > 0.02 || (progress == 0) != (thumbsHoldProgress == 0) { thumbsHoldProgress = progress }
         if thumbsSeen != answerHands.seenSign { thumbsSeen = answerHands.seenSign }
-        if let answer { self.answer(answer, way: .thumbs) }
+        if let answer {
+            self.answer(answer, way: .thumbs)
+            return true
+        }
+        // 1–4 fingers held up pick that option while the pick row shows.
+        if let pickRow = conversation?.isPicking == true ? conversation?.pickRow : nil {
+            let picked = fingerCounts.observe(frame: frame, at: frameTime, pictureWidth: width, pictureHeight: height, mostOptions: pickRow.guesses.count)
+            if fingersHeld != fingerCounts.countBeingHeld { fingersHeld = fingerCounts.countBeingHeld }
+            if let picked {
+                pick(picked - 1, way: .fingers)
+                return true
+            }
+        }
+        // A nod is yes, a shake no (what was signed is never a confirm-tier step, so a nod may answer it).
+        if Self.answersWithHead {
+            let gesture = headGestures.observe(frame: frame, at: frameTime, pictureWidth: width, pictureHeight: height)
+            if headGestureSeen != headGestures.gestureBeingSeen { headGestureSeen = headGestures.gestureBeingSeen }
+            switch gesture {
+            case .nod? where SignQuestionAnswerRules.nodMayApprove(.whatWasSigned): self.answer(.yes, way: .head)
+            case .shake?: self.answer(.no, way: .head)
+            default: break
+            }
+        }
         return true
+    }
+
+    /// Settings › Accessibility › "Answer with a nod or a shake" (on unless switched off).
+    nonisolated static let answersWithHeadKey = "v5.handSigns.answerWithHead"
+    nonisolated static var answersWithHead: Bool {
+        UserDefaults.standard.object(forKey: answersWithHeadKey) as? Bool ?? true
+    }
+
+    /// Test profile (`handSigns {action: signsHead}`): a head track, 30 places a second, fed to the question as the
+    /// camera would; a nod answers yes and a shake no, as from the camera.
+    func feedHeadTrack(_ track: [SignHeadPlace]) -> [String: Any] {
+        var reader = SignHeadGestureReader()
+        for (index, place) in track.enumerated() {
+            guard let gesture = reader.observe(place, at: Double(index) / 30) else { continue }
+            switch gesture {
+            case .nod where SignQuestionAnswerRules.nodMayApprove(.whatWasSigned): answer(.yes, way: .head)
+            case .shake: answer(.no, way: .head)
+            default: break
+            }
+            return ["gesture": gesture.rawValue, "atFrame": index]
+        }
+        return ["gesture": NSNull()]
+    }
+
+    /// Test profile (`handSigns {action: signsFingers}`): `count` fingers held still for `seconds`, after a moment with
+    /// none, fed to the pick row.
+    func feedFingerCount(_ count: Int, seconds: Double) -> [String: Any] {
+        guard let pickRow = conversation?.isPicking == true ? conversation?.pickRow : nil else { return ["picked": NSNull(), "reason": "no pick row"] }
+        var reader = SignFingerCountReader()
+        let noneFrames = 20
+        for index in 0..<(noneFrames + Int(seconds * 30)) {
+            let held: Int? = index < noneFrames ? nil : count
+            if let picked = reader.observe(count: held, at: Double(index) / 30, mostOptions: pickRow.guesses.count) {
+                pick(picked - 1, way: .fingers)
+                return ["picked": picked]
+            }
+        }
+        return ["picked": NSNull()]
+    }
+
+    /// Every way of answering starts again for a new question (or the next reading): only a movement or shape begun
+    /// after it appeared answers it.
+    // MARK: Vello's brain words the guess
+
+    /// Settings › Accessibility › "Let Vello word its guess" (on unless switched off).
+    nonisolated static let brainWordsTheGuessKey = "v5.handSigns.brainWordsTheGuess"
+    nonisolated static var brainWordsTheGuess: Bool {
+        UserDefaults.standard.object(forKey: brainWordsTheGuessKey) as? Bool ?? true
+    }
+
+    /// Asks the helper brain (a small, fast turn) to word the unsure line from the reader's options
+    /// (ClickyCore SignLineGuessPrompt). When its line passes the check and the question is still unanswered, that line
+    /// is asked first; otherwise the local guess stays. Any answer reader's progress starts over, so a nod has to begin
+    /// after the new words show.
+    func askTheBrainToWordTheGuess(for request: SignLineGuessRequest) {
+        guard Self.brainWordsTheGuess, let askedLine = conversation?.readLine, conversation?.pickRow == nil else { return }
+        let turn = Task { () -> String? in
+            try? await CompanionWorkerRunner.makeWorkerClaudeCodeBridge().runTurn(
+                systemPromptFileName: "sign-line-guess-prompt.md", systemPrompt: SignLineGuessPrompt.systemPrompt,
+                contentBlocks: [.text(SignLineGuessPrompt.prompt(for: request))]).text
+        }
+        let timeout = Task {
+            try? await Task.sleep(nanoseconds: UInt64(SignLineGuessPrompt.waitSeconds * 1_000_000_000))
+            turn.cancel()
+        }
+        Task { @MainActor [weak self] in
+            let reply = await turn.value
+            timeout.cancel()
+            guard let self, let reply, var conversation = self.conversation, conversation.readLine == askedLine else { return }
+            switch SignLineGuessPrompt.outcome(of: reply, for: request) {
+            case .brainGuess(let guessText):
+                guard conversation.askTheBrainsGuessFirst(guessText) else { return }
+                self.conversation = conversation
+                self.resetAnswerReaders()
+                self.thumbsHoldProgress = 0
+                NSLog("Vello: sign question worded by the brain: \(guessText)")
+            case .keepLocalGuess(let reason):
+                NSLog("Vello: kept the local sign guess (\(reason))")
+            }
+        }
+    }
+
+    private func resetAnswerReaders() {
+        answerHands = SignAnswerHandReader()
+        headGestures = SignHeadGestureReader()
+        fingerCounts = SignFingerCountReader()
+        headGestureSeen = nil
+        fingersHeld = nil
     }
 
     private func finish(line: String?) {
@@ -143,6 +259,8 @@ final class SignGuessAsker: ObservableObject {
         sendConfirmedReading = nil
         thumbsHoldProgress = 0
         thumbsSeen = nil
+        headGestureSeen = nil
+        fingersHeld = nil
         giveBackTheKeyboard()
         if let line { showLine?(line) }
         showLine = nil
@@ -249,6 +367,36 @@ final class SignGuessAsker: ObservableObject {
                 result["newStandInTurns"] = Array(SignStandInTrial.turns.dropFirst(turnsBefore))
                 reply(result, nil)
             }
+        case "signsHead", "signsFingers":
+            // Test profile: a made-up head track ({track: [{down, across}], 30 a second, head sizes from the shoulders})
+            // or a finger count held ({count, seconds}) fed to the question as if from the camera.
+            guard TheoProfile.isTest else { return reply(nil, "handSigns \(action) only runs in a test profile (--profile test)") }
+            guard asker.isAsking else { return reply(nil, "no question is showing") }
+            let turnsBefore = SignStandInTrial.turns.count
+            let fed: [String: Any]
+            if action == "signsHead" {
+                let track = (commandObject["track"] as? [[String: Any]] ?? []).map { point in
+                    SignHeadPlace(down: (point["down"] as? NSNumber)?.doubleValue ?? 0, across: (point["across"] as? NSNumber)?.doubleValue ?? 0)
+                }
+                fed = asker.feedHeadTrack(track)
+            } else {
+                fed = asker.feedFingerCount(commandObject["count"] as? Int ?? 0, seconds: (commandObject["seconds"] as? NSNumber)?.doubleValue ?? 1)
+            }
+            Task { @MainActor in
+                let waitStart = Date()
+                while SignStandInTrial.isOn, SignStandInTrial.pendingDryRuns > 0, Date().timeIntervalSince(waitStart) < 20 {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                var result = asker.snapshot()
+                result["fed"] = fed
+                result["lastLine"] = controller.lastLine
+                result["newStandInTurns"] = Array(SignStandInTrial.turns.dropFirst(turnsBefore))
+                reply(result, nil)
+            }
+        case "signsNodRule":
+            // What a nod may approve: {tier: free|countdown|confirm|refused} or none for what was signed.
+            let kind: SignQuestionKind = (commandObject["tier"] as? String).flatMap(ActionTier.init(rawValue:)).map { .actionStep($0) } ?? .whatWasSigned
+            reply(["nodMayApprove": SignQuestionAnswerRules.nodMayApprove(kind), "hint": SignQuestionAnswerRules.hint(for: kind)], nil)
         case "signsTrial":
             guard TheoProfile.isTest else { return reply(nil, "handSigns signsTrial only runs in a test profile (--profile test)") }
             SignStandInTrial.isOn = commandObject["on"] as? Bool ?? true
@@ -309,6 +457,7 @@ struct SignGuessQuestionView: View {
                     .buttonStyle(.plain).pointerCursor()
                     .help("Nothing is sent: sign it again")
                 }
+                answerHint(isPickRow: false)
             }
             .padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -321,7 +470,7 @@ struct SignGuessQuestionView: View {
 
     // MARK: The pick row
 
-    /// One sign alone was in doubt: its guesses as numbered buttons to pick from (click, keys 1 / 2 / 3, Return or a
+    /// One sign alone was in doubt: its guesses as numbered buttons to pick from (click, keys 1-4, fingers, Return or a
     /// thumbs up held for the first); Sign again (Escape, or a thumbs down held) dismisses it with nothing sent.
     private func pickRowView(_ pickRow: SignGuessPickRow) -> some View {
         let guessTexts = pickRow.guessTexts
@@ -362,6 +511,7 @@ struct SignGuessQuestionView: View {
                                 sends: pickRow.readings[guessIndex].text)
                 }
             }
+            answerHint(isPickRow: true)
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -369,6 +519,35 @@ struct SignGuessQuestionView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.Colors.overlayCompanionOrange.opacity(0.6), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Not sure of that sign. Pick one of: \(guessTexts.joined(separator: ", "))")
+    }
+
+    /// "Nod for yes, shake for no" (and the fingers for a pick row), with a small sign while a nod, a shake or a
+    /// finger count is being seen.
+    private func answerHint(isPickRow: Bool) -> some View {
+        let seeing: String? = {
+            if let fingers = asker.fingersHeld { return "Seeing \(fingers) finger\(fingers == 1 ? "" : "s")…" }
+            switch asker.headGestureSeen {
+            case .nod?: return "Seeing a nod…"
+            case .shake?: return "Seeing a shake…"
+            case nil: return nil
+            }
+        }()
+        let headHint = SignGuessAsker.answersWithHead ? SignQuestionAnswerRules.hint(for: .whatWasSigned) : nil
+        let hint = [headHint, isPickRow ? "or hold up 1–4 fingers" : nil].compactMap { $0 }.joined(separator: ", ")
+        return HStack(spacing: 4) {
+            if seeing != nil {
+                Image(systemName: asker.fingersHeld != nil ? "hand.raised.fill" : (asker.headGestureSeen == .shake ? "arrow.left.and.right" : "arrow.up.and.down"))
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(DS.Colors.overlayCompanionOrange)
+            }
+            Text(seeing ?? hint)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundColor(.white.opacity(seeing == nil ? 0.5 : 0.85))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(seeing ?? hint)
     }
 
     private func guessButton(guessIndex: Int, guessText: String, guessCount: Int, sends lineText: String) -> some View {
@@ -422,12 +601,12 @@ struct SignGuessQuestionView: View {
 }
 
 /// The hand sign panel. It never takes the keyboard, except while Sign to text asks a question: then Return answers
-/// yes and Escape no, and with a pick row 1, 2 and 3 (top row or keypad) pick that guess; any other key is left alone.
+/// yes and Escape no, and with a pick row 1 to 4 (top row or keypad) pick that guess; any other key is left alone.
 final class SignAnswerKeyPanel: NSPanel {
     override var canBecomeKey: Bool { MainActor.assumeIsolated { SignGuessAsker.shared.isAsking } }
 
-    /// The guess a key picks: 1, 2, 3 on the top row (by key position, so any layout) or the keypad.
-    private static let guessIndexByKeyCode: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 83: 0, 84: 1, 85: 2]
+    /// The guess a key picks: 1, 2, 3, 4 on the top row (by key position, so any layout) or the keypad.
+    private static let guessIndexByKeyCode: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 83: 0, 84: 1, 85: 2, 86: 3]
 
     override func keyDown(with event: NSEvent) {
         let isAsking = MainActor.assumeIsolated { SignGuessAsker.shared.isAsking }

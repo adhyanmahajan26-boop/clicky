@@ -25,7 +25,8 @@ public struct SignAskSettings: Equatable, Sendable {
     public var leastGuessProbabilityToOffer: Float
     /// At most this many readings are offered, the best one included; after the last no, "Sign it again".
     public var mostReadingsOffered: Int
-    /// The pick row (SignGuessPicking.swift) shows at most this many guesses for the one unsure sign (under 2: no row).
+    /// The pick row (SignGuessPicking.swift) shows at most this many guesses for the one unsure sign (under 2: no row),
+    /// numbered 1 to 4: picked by click, keys 1–4, or 1–4 fingers held up (`SignFingerCountReader`).
     public var mostGuessesToPick: Int
     /// A guess under this isn't shown in the pick row (an unsure word's top guess always is). 0.05, from `sign-eval
     /// ask` on the tuning sets (2 Dec 2026): against 0.12 the row shows on about twice as many asked clips and the
@@ -33,14 +34,23 @@ public struct SignAskSettings: Equatable, Sendable {
     /// right word is one pick away on 48% of asked PopSign clips instead of 28%. A row is only ever a question: nothing
     /// goes on without a pick.
     public var leastGuessProbabilityToPick: Float
+    /// The language's basic words (SignBasicWords.swift): among an unsure sign's guesses they are ordered as if
+    /// `basicWordPreference` times as likely, and offered from `leastBasicGuessProbabilityToOffer`. Only the order and
+    /// what is offered: how sure a sign is stays its own probability. Empty: no preference.
+    public var basicWordLabels: Set<String>
+    public var basicWordPreference: Float
+    public var leastBasicGuessProbabilityToOffer: Float
 
     public init(
         leastSureWordProbability: Float = 0.5,
         leastGapToTheNextGuess: Float = 0.25,
         leastGuessProbabilityToOffer: Float = 0.12,
         mostReadingsOffered: Int = 3,
-        mostGuessesToPick: Int = 3,
-        leastGuessProbabilityToPick: Float = 0.05
+        mostGuessesToPick: Int = 4,
+        leastGuessProbabilityToPick: Float = 0.05,
+        basicWordLabels: Set<String> = [],
+        basicWordPreference: Float = SignBasicsPreference.preference,
+        leastBasicGuessProbabilityToOffer: Float = SignBasicsPreference.leastBasicGuessProbabilityToOffer
     ) {
         self.leastSureWordProbability = leastSureWordProbability
         self.leastGapToTheNextGuess = leastGapToTheNextGuess
@@ -48,6 +58,34 @@ public struct SignAskSettings: Equatable, Sendable {
         self.mostReadingsOffered = mostReadingsOffered
         self.mostGuessesToPick = mostGuessesToPick
         self.leastGuessProbabilityToPick = leastGuessProbabilityToPick
+        self.basicWordLabels = basicWordLabels
+        self.basicWordPreference = basicWordPreference
+        self.leastBasicGuessProbabilityToOffer = leastBasicGuessProbabilityToOffer
+    }
+
+    /// The shipped settings with one language's basic words preferred (what the app uses).
+    public static func preferringBasics(of language: SignLanguage) -> SignAskSettings {
+        SignAskSettings(basicWordLabels: SignBasicWords.labels(for: language))
+    }
+
+    /// A guess's weight for ordering: its probability, times `basicWordPreference` for a basic word.
+    func orderingWeight(of guess: SignWordGuess) -> Float {
+        guess.probability * (basicWordLabels.contains(guess.label) ? basicWordPreference : 1)
+    }
+
+    /// Whether a guess may be offered as a swap or an unclear sign's guess.
+    func mayOffer(_ guess: SignWordGuess) -> Bool {
+        let bar = basicWordLabels.contains(guess.label)
+            ? min(leastBasicGuessProbabilityToOffer, leastGuessProbabilityToOffer) : leastGuessProbabilityToOffer
+        return guess.probability >= bar
+    }
+
+    /// Guesses in the order to offer them (`orderingWeight`, ties in the given order).
+    func orderedForOffering(_ guesses: [SignWordGuess]) -> [SignWordGuess] {
+        guesses.enumerated().sorted { first, second in
+            let firstWeight = orderingWeight(of: first.element), secondWeight = orderingWeight(of: second.element)
+            return firstWeight != secondWeight ? firstWeight > secondWeight : first.offset < second.offset
+        }.map(\.element)
     }
 }
 
@@ -131,9 +169,10 @@ public enum SignGuessReadings {
         var settings = settings
         if isTaughtSign {
             // A clear taught sign is sure. A close call's guesses already passed the taught signs' own bar, and their
-            // shares aren't probabilities, so each is offered.
+            // shares aren't probabilities, so each is offered. Taught signs are the person's own: no basics preference.
             if case .word(guesses: let guesses) = token { return [Choice(token: token, probability: guesses.first?.probability ?? 1)] }
             settings.leastGuessProbabilityToOffer = 0
+            settings.basicWordLabels = []
         }
         let sureness = SignLineSureness.sureness(of: token, settings: settings)
         switch token {
@@ -145,14 +184,13 @@ public enum SignGuessReadings {
             // The read word keeps its own guesses, so a sure word still tells the brain what else it may be.
             let best = Choice(token: token, probability: topGuess.probability)
             guard sureness != .sure else { return [best] }
-            let swaps = ordered.dropFirst()
-                .filter { $0.probability >= settings.leastGuessProbabilityToOffer }
-                .map { Choice(token: .word(guesses: [$0]), probability: $0.probability) }
-            return [Choice(token: .word(guesses: [topGuess]), probability: topGuess.probability)] + swaps
+            // The read word and the offerable swaps, a basic word first when it is close enough (its weight; the
+            // weight also orders the readings that differ here).
+            let offered = [topGuess] + ordered.dropFirst().filter { settings.mayOffer($0) }
+            return settings.orderedForOffering(offered).map { Choice(token: .word(guesses: [$0]), probability: settings.orderingWeight(of: $0)) }
         case .unclear(guesses: let guesses):
-            let offerable = guesses.sorted { $0.probability > $1.probability }
-                .filter { $0.probability >= settings.leastGuessProbabilityToOffer }
-                .map { Choice(token: .word(guesses: [$0]), probability: $0.probability) }
+            let offerable = settings.orderedForOffering(guesses.sorted { $0.probability > $1.probability }.filter { settings.mayOffer($0) })
+                .map { Choice(token: .word(guesses: [$0]), probability: settings.orderingWeight(of: $0)) }
             let leaveOut = Choice(token: nil, probability: 0)
             return offerable + [leaveOut]
         }
@@ -225,6 +263,10 @@ public enum SignGuessAnswerWay: String, Codable, CaseIterable, Sendable {
     case click
     case key
     case thumbs
+    /// A nod (yes) or a head shake (no), SignQuestionGestures.swift.
+    case head
+    /// 1–4 fingers held up, picking that option of the pick row.
+    case fingers
     /// The debug inbox (test profile).
     case debug
 }
@@ -254,7 +296,9 @@ public struct SignGuessConversation: Equatable, Sendable {
 
     /// The line as it was read, before any reading was chosen.
     public let readLine: SignedLine
-    public let readings: [SignGuessReading]
+    public private(set) var readings: [SignGuessReading]
+    /// True once the first reading is Vello's brain's wording of the line (`askTheBrainsGuessFirst`).
+    public private(set) var firstReadingIsTheBrainsGuess = false
     /// The guesses to pick from for the line's one unsure sign; nil when the line has no such row.
     public let pickRow: SignGuessPickRow?
     public private(set) var offeredIndex = 0
@@ -273,6 +317,22 @@ public struct SignGuessConversation: Equatable, Sendable {
         self.readLine = readLine
         self.readings = readings
         pickRow = SignGuessPickRow.row(for: readLine, settings: settings, taughtSignPlaces: taughtSignPlaces, guessesByPlace: guessesByPlace)
+    }
+
+    /// Vello's brain worded the line (SignLineGuessPrompt, already checked to use only the signs' own words): it is asked
+    /// first and the local readings follow. Only before any answer, only for the yes/no question (a pick row is its own
+    /// question), and not when it reads the same as the local guess. Returns whether the question changed. Nothing is
+    /// sent without a yes, as for every reading.
+    public mutating func askTheBrainsGuessFirst(_ guessText: String) -> Bool {
+        guard phase == .asking, answers.isEmpty, offeredIndex == 0, pickRow == nil, !firstReadingIsTheBrainsGuess else { return false }
+        let words = guessText.split(separator: " ").map(String.init).filter { !$0.isEmpty }
+        guard !words.isEmpty else { return false }
+        let line = SignedLine(tokens: words.map { .word(guesses: [SignWordGuess(label: $0, probability: 1)]) })
+        guard line.plainText.lowercased() != readings.first?.text.lowercased() else { return false }
+        readings.removeAll { $0.text.lowercased() == line.plainText.lowercased() }
+        readings.insert(SignGuessReading(line: line, likelihoodNextToTheBest: 1), at: 0)
+        firstReadingIsTheBrainsGuess = true
+        return true
     }
 
     /// True while the question shows guesses to pick from.

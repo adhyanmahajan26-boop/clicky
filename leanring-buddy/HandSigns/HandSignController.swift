@@ -549,13 +549,22 @@ final class HandSignController: ObservableObject {
         observeSignFrame(frame, at: frameTime)
     }
 
+    /// True while Sign to text's question takes the camera frames (nothing is read into the line then).
+    private var questionTookTheFrames = false
+
     /// One frame into the reader, from the camera or `signsFeed`. A sign that ended goes to the models off the main
     /// thread; its words land on the line in order when they come back.
     private func observeSignFrame(_ frame: SignLandmarkFrame, at frameTime: Double) {
         // While Sign to text asks yes or no, a held thumbs up or down answers it; nothing is read as a sign.
         if SignGuessAsker.shared.takesFrame(frame, at: frameTime, pictureWidth: Int(signReader.pictureWidth), pictureHeight: Int(signReader.pictureHeight)) {
             quickCommands.framesWentElsewhere()
+            questionTookTheFrames = true
             return
+        }
+        if questionTookTheFrames {
+            // The question just ended: a sign half made while it showed is not read from its middle.
+            questionTookTheFrames = false
+            signReader.forgetSignInProgress()
         }
         let events = signReader.observe(frame, at: frameTime)
         for event in events {
@@ -650,8 +659,9 @@ final class HandSignController: ObservableObject {
             lastLine = message
             return
         }
-        // The gate (ClickyCore SignGuessAsking.swift) is the only way on: a sure line goes now, an unsure one is asked about.
-        switch SignedLineGate.decide(entries: signReader.entries) {
+        // The gate (ClickyCore SignGuessAsking.swift) is the only way on: a sure line goes now, an unsure one is asked about,
+        // with the language's basic words first among close guesses (SignBasicWords.swift; only the order of what is asked).
+        switch SignedLineGate.decide(entries: signReader.entries, settings: .preferringBasics(of: signReader.language)) {
         case .nothingToSend:
             lastLine = "Nothing signed yet."
             publishSignState(at: signReader.lastFrameTime)
@@ -683,6 +693,9 @@ final class HandSignController: ObservableObject {
         }, showLine: { [weak self] line in
             self?.lastLine = line
         })
+        // Vello's brain may word the line better from the options (ClickyCore SignLineGuessPrompt); the local guess
+        // shows meanwhile and stays if the brain is slow or its line uses words nobody signed.
+        SignGuessAsker.shared.askTheBrainToWordTheGuess(for: SignLineGuessRequest(conversation: conversation, language: language))
     }
 
     /// A line that is sure, or that the person said yes to, on to where it goes. A brain's turn for it carries the

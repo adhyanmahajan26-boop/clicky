@@ -207,10 +207,13 @@ struct SignGuessAskingTests {
     }
 
     @Test func aThumbsUpHeldIsYesAndAThumbsDownHeldIsNo() {
+        // No hand for the first 0.67 s after the question shows, then a thumbs up held still.
+        // Held 1.5 s (SignAnswerHandReader.defaultHoldSeconds) and a little more.
         var reader = SignAnswerHandReader()
         var answers: [SignGuessAnswer] = []
-        for frameNumber in 0..<60 {
-            if let answer = reader.observe(frame: Self.frameWithThumb(up: true), at: Double(frameNumber) / 30, pictureWidth: 640, pictureHeight: 480) {
+        for frameNumber in 0..<90 {
+            let frame = frameNumber < 20 ? SignLandmarkFrame() : Self.frameWithThumb(up: true)
+            if let answer = reader.observe(frame: frame, at: Double(frameNumber) / 30, pictureWidth: 640, pictureHeight: 480) {
                 answers.append(answer)
             }
         }
@@ -218,10 +221,67 @@ struct SignGuessAskingTests {
 
         var downReader = SignAnswerHandReader()
         var downAnswers: [SignGuessAnswer] = []
-        for frameNumber in 0..<60 {
-            if let answer = downReader.observe(sign: .thumbsDown, at: Double(frameNumber) / 30) { downAnswers.append(answer) }
+        for frameNumber in 0..<90 {
+            if let answer = downReader.observe(sign: frameNumber < 20 ? nil : .thumbsDown, at: Double(frameNumber) / 30) { downAnswers.append(answer) }
         }
         #expect(downAnswers == [.no])
+    }
+
+    @Test func aThumbsShapeWithTheOtherHandInViewIsSigningNotAnswering() {
+        // Two hands in the picture: one in a thumbs-up shape, held still for 2 s. Never an answer (INCLUDE's
+        // two-handed signs held thumbs shapes like this).
+        var otherHandFrame = Self.frameWithThumb(up: true)
+        for joint in HandJoint.allCases {
+            otherHandFrame.setHandJoint(side: .left, joint: joint, point: SignLandmarkPoint(x: 0.2, y: 0.5, confidence: 0.9))
+        }
+        var reader = SignAnswerHandReader()
+        for frameNumber in 0..<90 {
+            let frame = frameNumber < 20 ? SignLandmarkFrame() : otherHandFrame
+            #expect(reader.observe(frame: frame, at: Double(frameNumber) / 30, pictureWidth: 640, pictureHeight: 480) == nil)
+        }
+    }
+
+    @Test func aThumbsShapeAlreadyHeldWhenTheQuestionShowsMustBeLetGoFirst() {
+        // The hand was in a thumbs-down shape when the question appeared and kept it: never an answer.
+        var reader = SignAnswerHandReader()
+        for frameNumber in 0..<90 { #expect(reader.observe(sign: .thumbsDown, at: Double(frameNumber) / 30) == nil) }
+        // Let go for a moment, then a fresh, still hold answers.
+        #expect(reader.observe(sign: nil, at: 3.0) == nil)
+        var answers: [SignGuessAnswer] = []
+        for frameNumber in 0..<60 {
+            if let answer = reader.observe(sign: .thumbsDown, at: 3.05 + Double(frameNumber) / 30) { answers.append(answer) }
+        }
+        #expect(answers == [.no])
+    }
+
+    @Test func aHandStillSigningNeverAnswersEvenThroughAThumbsShape() {
+        // The 2 Dec regression: the next line's signing passed through a thumbs-down shape for a second while the
+        // question showed. The wrist moves half a palm every 0.4 s, so no hold stays still long enough.
+        var reader = SignAnswerHandReader()
+        for frameNumber in 0..<20 { #expect(reader.observe(sign: nil, at: Double(frameNumber) / 30) == nil) }
+        for frameNumber in 0..<60 {
+            let time = 0.7 + Double(frameNumber) / 30
+            let wrist = HandPoint(x: 300 + (time * 2.5).rounded(.down) * 30, y: 200)
+            #expect(reader.observe(sign: .thumbsDown, wrist: wrist, palmLength: 60, at: time) == nil)
+        }
+        // The same shape held still answers.
+        var answers: [SignGuessAnswer] = []
+        for frameNumber in 0..<60 {
+            if let answer = reader.observe(sign: .thumbsDown, wrist: HandPoint(x: 400, y: 200), palmLength: 60, at: 2.8 + Double(frameNumber) / 30) {
+                answers.append(answer)
+            }
+        }
+        #expect(answers == [.no])
+    }
+
+    @Test func aQuestionTakesOneAnswer() {
+        var reader = SignAnswerHandReader()
+        var answers: [SignGuessAnswer] = []
+        for frameNumber in 0..<150 {
+            let sign: HandSign? = frameNumber < 20 ? nil : (frameNumber < 70 ? .thumbsUp : (frameNumber < 80 ? nil : .thumbsDown))
+            if let answer = reader.observe(sign: sign, at: Double(frameNumber) / 30) { answers.append(answer) }
+        }
+        #expect(answers == [.yes])
     }
 
     @Test func aThumbsShapeInTheFirstHalfSecondOrAnyOtherShapeIsNotAnAnswer() {

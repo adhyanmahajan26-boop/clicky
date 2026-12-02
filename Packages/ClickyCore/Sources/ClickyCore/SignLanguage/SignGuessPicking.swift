@@ -96,14 +96,16 @@ public struct SignGuessPickRow: Equatable, Sendable {
         let tokenTop = tokenGuesses.max { $0.probability < $1.probability }
         let everyGuessAgrees = !isTaughtSign && !everyWordGuess.isEmpty
             && everyWordGuess.max(by: { $0.probability < $1.probability })?.label == tokenTop?.label
-        let candidates = (everyGuessAgrees ? everyWordGuess : tokenGuesses).enumerated().sorted { first, second in
-            first.element.probability != second.element.probability ? first.element.probability > second.element.probability : first.offset < second.offset
-        }.map(\.element)
+        // Likeliest first; with the language's basics preferred (SignBasicWords.swift), a basic word close enough goes
+        // ahead (a taught sign's guesses are the person's own and keep their order).
+        var orderSettings = settings
+        if isTaughtSign { orderSettings.basicWordLabels = [] }
+        let candidates = orderSettings.orderedForOffering(everyGuessAgrees ? everyWordGuess : tokenGuesses)
         let leastProbability: Float = isTaughtSign ? 0 : settings.leastGuessProbabilityToPick
         var shown: [SignWordGuess] = []
         var textsShown: Set<String> = []
-        for (index, guess) in candidates.enumerated() {
-            let isTheReadWord = index == 0 && topIsAWord
+        for guess in candidates {
+            let isTheReadWord = topIsAWord && guess.label == tokenTop?.label
             guard isTheReadWord || guess.probability >= leastProbability else { continue }
             let text = SignWordNames.displayText(for: guess.label)
             guard !text.isEmpty, !textsShown.contains(text) else { continue }

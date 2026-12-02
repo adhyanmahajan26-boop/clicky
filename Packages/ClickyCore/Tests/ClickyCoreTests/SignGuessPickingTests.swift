@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import ClickyCore
 
-/// Sign to text's pick row: which guesses are shown for the one unsure sign (at most three, likeliest first, none
+/// Sign to text's pick row: which guesses are shown for the one unsure sign (at most four, likeliest first, none
 /// under the bar), what the line becomes after a pick, how Yes / No / thumbs / keys answer it, and that nothing goes on
 /// without a pick or a yes.
 struct SignGuessPickingTests {
@@ -29,10 +29,15 @@ struct SignGuessPickingTests {
         #expect(row?.readings.map(\.text) == ["open safari", "open sarah", "open sorry"])
     }
 
-    @Test func atMostThreeGuessesAreShown() {
+    @Test func atMostFourGuessesAreShown() {
         let everyGuess = Self.guesses([("safari", 0.3), ("sarah", 0.25), ("sorry", 0.2), ("salt", 0.15), ("sad", 0.1)])
         let row = SignGuessPickRow.row(for: SignedLine(tokens: [.word(guesses: Array(everyGuess.prefix(3)))]), guessesByPlace: [everyGuess])
-        #expect(row?.guessTexts == ["safari", "sarah", "sorry"])
+        #expect(row?.guessTexts == ["safari", "sarah", "sorry", "salt"])
+        // A setting of three still shows three.
+        let threeAtMost = SignGuessPickRow.row(
+            for: SignedLine(tokens: [.word(guesses: Array(everyGuess.prefix(3)))]), settings: SignAskSettings(mostGuessesToPick: 3),
+            guessesByPlace: [everyGuess])
+        #expect(threeAtMost?.guessTexts == ["safari", "sarah", "sorry"])
     }
 
     @Test func aGuessUnderTheBarIsNotShownButTheReadWordAlwaysIs() {
@@ -51,7 +56,7 @@ struct SignGuessPickingTests {
         let everyGuess = Self.guesses([("safari", 0.2), ("sarah", 0.18), ("sorry", 0.14), ("salt", 0.05)])
         let line = SignedLine(tokens: [Self.word(("open", 0.9)), token])
         #expect(SignGuessPickRow.row(for: line)?.guessTexts == ["safari", "sarah"])
-        #expect(SignGuessPickRow.row(for: line, guessesByPlace: [[], everyGuess])?.guessTexts == ["safari", "sarah", "sorry"])
+        #expect(SignGuessPickRow.row(for: line, guessesByPlace: [[], everyGuess])?.guessTexts == ["safari", "sarah", "sorry", "salt"])
     }
 
     @Test func theWordModelsListIsUsedOnlyWhenItIsTheSameSign() {
@@ -168,8 +173,10 @@ struct SignGuessPickingTests {
         for (sign, expectedPhase) in [(HandSign.thumbsUp, SignGuessConversation.Phase.accepted), (.thumbsDown, .signAgain)] {
             var conversation = Self.conversation(line)!
             var reader = SignAnswerHandReader()
-            for frameNumber in 0..<60 {
-                if let answer = reader.observe(sign: sign, at: Double(frameNumber) / 30) { _ = conversation.answerOnThePanel(answer) }
+            // No hand for the first 20 frames: a thumb already held when the question shows must be let go first.
+            for frameNumber in 0..<80 {
+                let signSeen: HandSign? = frameNumber < 20 ? nil : sign
+                if let answer = reader.observe(sign: signSeen, at: Double(frameNumber) / 30) { _ = conversation.answerOnThePanel(answer) }
             }
             #expect(conversation.phase == expectedPhase)
             if sign == .thumbsUp { #expect(conversation.acceptedReading?.text == "safari") }
