@@ -41,6 +41,11 @@ for fold in 0 1 2; do
   train $FOLDS/fold$fold-run $FOLDS/fold$fold-data > $FOLDS/fold$fold.train.log 2>&1 &
 done
 wait
+# A stopped training (killed to make room, or crashed) must not be calibrated as if finished: run this again to resume.
+for run in $RUN $FOLDS/fold0-run $FOLDS/fold1-run $FOLDS/fold2-run; do
+  last_epoch=$($PY -c "import json; print(json.loads(open('$run/log.jsonl').read().splitlines()[-1])['epoch'])")
+  (( last_epoch + 1 >= EPOCHS )) || { echo "$run stopped at epoch $last_epoch of $EPOCHS; run this again to resume"; exit 1; }
+done
 tail -1 $RUN/log.jsonl
 echo "$(date '+%F %T') calibrating"
 $PY -m signs.calibrate --checkpoint $RUN/checkpoint-best.pt --source apple | tail -3
