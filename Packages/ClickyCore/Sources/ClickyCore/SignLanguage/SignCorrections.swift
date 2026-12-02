@@ -2,7 +2,7 @@
 //  SignCorrections.swift
 //  ClickyCore
 //
-//  Every answer to Sign to text's yes/no question, kept for later learning: what the reader made of each sign (its
+//  Every answer to Sign to text's yes/no question (or pick from its row of guesses), kept for later learning: what the reader made of each sign (its
 //  guesses with their probabilities, or the spelled letters), the reading offered, and the person's answer. One JSON
 //  line per answer in a small file per language in the signer's own data folder (never sent anywhere), the newest
 //  `mostRecordsKeptByDefault` kept. Pure Foundation.
@@ -76,9 +76,12 @@ public struct SignCorrection: Codable, Equatable, Sendable {
     public var answeredBy: SignGuessAnswerWay
     /// What the person meant, when they said yes.
     public var chosenText: String?
+    /// When the question was a pick row: the guesses shown, in order (then a yes is the pick, `offeredIndex` its place
+    /// in the row, and a no dismissed the row). Nil for the yes/no question (and in records from before the row).
+    public var pickedFrom: [String]?
 
     public init(answeredAt: Date, language: SignLanguage, signsRead: [SignRead], offeredText: String, offeredIndex: Int,
-                answer: SignGuessAnswer, answeredBy: SignGuessAnswerWay) {
+                answer: SignGuessAnswer, answeredBy: SignGuessAnswerWay, pickedFrom: [String]? = nil) {
         self.answeredAt = answeredAt
         self.language = language
         self.signsRead = signsRead
@@ -87,6 +90,7 @@ public struct SignCorrection: Codable, Equatable, Sendable {
         self.answer = answer
         self.answeredBy = answeredBy
         self.chosenText = answer == .yes ? offeredText : nil
+        self.pickedFrom = pickedFrom
     }
 }
 
