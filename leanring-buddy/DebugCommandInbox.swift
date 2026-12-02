@@ -565,9 +565,10 @@ final class DebugCommandInbox {
                 )
                 reply(commandIdentifier: commandIdentifier, isSuccess: feedProblem == nil, result: feedResult, errorMessage: feedProblem)
                 return
-            case "signsSend", "signsAnswer", "signsAsk", "signsTrial":
+            case "signsSend", "signsAnswer", "signsPick", "signsAsk", "signsTrial":
                 // Guess and ask (SignGuessAsker.swift): send the line (test profile), answer the yes/no question
-                // {answer: yes|no|signAgain, way?}, the question's state, or {on} the stand-in brain trial (test profile).
+                // {answer: yes|no|signAgain, way?}, pick a guess from its row {index: 0-2, way?}, the question's state, or
+                // {on} the stand-in brain trial (test profile).
                 SignGuessAsker.debugAction(commandObject["action"] as? String ?? "signsAsk", commandObject, controller: handSignController) { [weak self] askResult, askProblem in
                     self?.reply(commandIdentifier: commandIdentifier, isSuccess: askProblem == nil, result: askResult, errorMessage: askProblem)
                 }
