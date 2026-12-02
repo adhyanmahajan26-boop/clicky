@@ -88,7 +88,8 @@ final class HandSignPanelController {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.heightWithPicture),
+        // Takes the keyboard only while Sign to text asks yes or no (Return / Escape answer it).
+        let panel = SignAnswerKeyPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.heightWithPicture),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -378,6 +379,8 @@ struct HandSignPanelView: View {
                 .help("Send to \(controller.signsDestination.displayName)")
             }
         }
+        // When the reader wasn't sure, its best guess as a yes/no question covers the line (SignGuessAsker.swift).
+        .overlay { SignGuessQuestionView(asker: SignGuessAsker.shared) }
     }
 
     /// "Experimental" beside Sign to text and ISL letters: shown to work only for the signers they learned from.

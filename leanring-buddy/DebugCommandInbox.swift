@@ -544,6 +544,13 @@ final class DebugCommandInbox {
                 )
                 reply(commandIdentifier: commandIdentifier, isSuccess: feedProblem == nil, result: feedResult, errorMessage: feedProblem)
                 return
+            case "signsSend", "signsAnswer", "signsAsk", "signsTrial":
+                // Guess and ask (SignGuessAsker.swift): send the line (test profile), answer the yes/no question
+                // {answer: yes|no|signAgain, way?}, the question's state, or {on} the stand-in brain trial (test profile).
+                SignGuessAsker.debugAction(commandObject["action"] as? String ?? "signsAsk", commandObject, controller: handSignController) { [weak self] askResult, askProblem in
+                    self?.reply(commandIdentifier: commandIdentifier, isSuccess: askProblem == nil, result: askResult, errorMessage: askProblem)
+                }
+                return
             case "signsFeed":
                 // Test profile only: it drives the live reader the camera drives, and the owner's line must never get made-up signs.
                 guard TheoProfile.isTest else {

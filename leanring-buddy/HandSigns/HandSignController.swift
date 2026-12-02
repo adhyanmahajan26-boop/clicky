@@ -536,6 +536,10 @@ final class HandSignController: ObservableObject {
     /// One frame into the reader, from the camera or `signsFeed`. A sign that ended goes to the models off the main
     /// thread; its words land on the line in order when they come back.
     private func observeSignFrame(_ frame: SignLandmarkFrame, at frameTime: Double) {
+        // While Sign to text asks yes or no, a held thumbs up or down answers it; nothing is read as a sign.
+        if SignGuessAsker.shared.takesFrame(frame, at: frameTime, pictureWidth: Int(signReader.pictureWidth), pictureHeight: Int(signReader.pictureHeight)) {
+            return
+        }
         let events = signReader.observe(frame, at: frameTime)
         for event in events {
             handleSignEvent(event)
@@ -605,6 +609,7 @@ final class HandSignController: ObservableObject {
 
     /// Sends the line to the chosen place and starts a new one. Vello and Pointer Assistant get the words with a note
     /// on how they were read (signing order, alternatives for unsure signs); the app in front gets the words only.
+    /// A line the reader wasn't sure of goes nowhere yet: the panel asks about it first (`askAboutTheUnsureLine`).
     func sendSignedLine() {
         followUnchosenSignsDestination()
         // Decided before the line is taken, so words that can't go anywhere stay on the line.
@@ -616,19 +621,58 @@ final class HandSignController: ObservableObject {
             lastLine = message
             return
         }
-        guard let signedLine = signReader.takeLineForSending() else {
+        // The gate (ClickyCore SignGuessAsking.swift) is the only way on: a sure line goes now, an unsure one is asked about.
+        switch SignedLineGate.decide(entries: signReader.entries) {
+        case .nothingToSend:
             lastLine = "Nothing signed yet."
             publishSignState(at: signReader.lastFrameTime)
+        case .ask(let conversation):
+            askAboutTheUnsureLine(conversation, sendingTo: target)
+        case .send(let sureLine):
+            _ = signReader.takeLineForSending()
+            publishSignState(at: signReader.lastFrameTime)
+            deliverSignedLine(SignedLineDelivery(line: sureLine, language: signLanguage, confirmedByYes: false), to: target)
+        }
+    }
+
+    /// Guess and ask (SignGuessAsker.swift): the reader wasn't sure of the line, so it leaves the line (it can't be
+    /// sent twice) and the panel asks about its best reading; only a yes sends a reading on.
+    private func askAboutTheUnsureLine(_ conversation: SignGuessConversation, sendingTo target: SpelledTextDestination) {
+        let entriesAskedAbout = signReader.entries
+        let signsRead = entriesAskedAbout.map(SignCorrection.SignRead.init(entry:))
+        let language = signLanguage
+        if signReader.takeLineForSending() == nil { signReader.clear() }
+        publishSignState(at: signReader.lastFrameTime)
+        lastLine = "Did you mean: \(conversation.question ?? "")"
+        SignGuessAsker.shared.ask(conversation, language: language, signsRead: signsRead, sendConfirmedReading: { [weak self] confirmedReading in
+            guard let self else { return }
+            // What the person confirmed teaches the taught signs it chose (SignCommandTeaching.swift).
+            for example in SignedLineGate.taughtExamplesConfirmed(by: confirmedReading, entries: entriesAskedAbout) {
+                self.commandTeacher.addCorrection(label: example.label, query: example.query, language: language)
+            }
+            self.deliverSignedLine(SignedLineDelivery(line: confirmedReading.line, language: language, confirmedByYes: true), to: target)
+        }, showLine: { [weak self] line in
+            self?.lastLine = line
+        })
+    }
+
+    /// A line that is sure, or that the person said yes to, on to where it goes. A brain's turn for it carries the
+    /// signed-line section (`SignedLineBrainNotes`).
+    private func deliverSignedLine(_ delivery: SignedLineDelivery, to target: SpelledTextDestination) {
+        let plainText = delivery.plainText
+        let messageForBrain = delivery.messageForBrain
+        if SignStandInTrial.takes(delivery, to: target) {
+            lastLine = "To the stand-in brain: \(plainText)"
+            recentSignedLines.append((plainText, "standInBrain", Date()))
             return
         }
-        publishSignState(at: signReader.lastFrameTime)
-        let plainText = signedLine.plainText
-        let messageForBrain = signedLine.messageForBrain(language: signLanguage)
         switch target {
         case .vello:
+            SignedLineBrainNotes.expect(delivery, place: .velloChat)
             BotsStore.shared.send(messageForBrain, command: plainText, to: "theo")
             lastLine = "To Vello: \(plainText)"
         case .pointerAssistant where SpelledTextRouting.goesToVelloCall(target, velloIsOn: TheoProducts.isOn(.theo)):
+            SignedLineBrainNotes.expect(delivery, place: .seesTheScreen)
             TheoCallController.start(activates: false, openingWords: messageForBrain)
             lastLine = "To Vello on the call: \(plainText)"
         case .pointerAssistant:
