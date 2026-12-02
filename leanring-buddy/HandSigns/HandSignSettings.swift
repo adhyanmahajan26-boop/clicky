@@ -33,6 +33,7 @@ struct HandSignSettingsSection: View {
     @ObservedObject var controller: HandSignController
     @State private var phrases = HandSignController.phrases
     @State private var signToTeach = ""
+    @AppStorage(SignGuessAsker.answersWithHeadKey) private var answersWithHead = true
 
     var body: some View {
         TheoSection(title: "Hand signs", hint: "On this Mac only: the camera picture is read by Apple's hand tracking and never saved or sent. The camera stops while the screen is locked.") {
@@ -105,6 +106,12 @@ struct HandSignSettingsSection: View {
                 .help("How long your hands rest before the line sends by itself")
                 .accessibilityLabel("Sign to text: send by itself")
                 .accessibilityValue(controller.signsAutoSendSeconds <= 0 ? "Off" : String(format: "After %.1f seconds", controller.signsAutoSendSeconds))
+            }
+            RowDivider()
+            SettingRow(title: "Answer with a nod or a shake",
+                       detail: "When Vello asks what you signed: nod for yes, shake your head for no. A nod never approves sending, buying or deleting: those keep a thumbs up, a click or a key.") {
+                Toggle("Answer with a nod or a shake", isOn: $answersWithHead).toggleStyle(.switch).labelsHidden()
+                .pointerCursor()
             }
             RowDivider()
             HandQuickCommandsSettingsRows(runner: controller.quickCommands)

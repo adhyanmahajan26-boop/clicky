@@ -25,7 +25,8 @@ public struct SignAskSettings: Equatable, Sendable {
     public var leastGuessProbabilityToOffer: Float
     /// At most this many readings are offered, the best one included; after the last no, "Sign it again".
     public var mostReadingsOffered: Int
-    /// The pick row (SignGuessPicking.swift) shows at most this many guesses for the one unsure sign (under 2: no row).
+    /// The pick row (SignGuessPicking.swift) shows at most this many guesses for the one unsure sign (under 2: no row),
+    /// numbered 1 to 4: picked by click, keys 1–4, or 1–4 fingers held up (`SignFingerCountReader`).
     public var mostGuessesToPick: Int
     /// A guess under this isn't shown in the pick row (an unsure word's top guess always is). 0.05, from `sign-eval
     /// ask` on the tuning sets (2 Dec 2026): against 0.12 the row shows on about twice as many asked clips and the
@@ -39,7 +40,7 @@ public struct SignAskSettings: Equatable, Sendable {
         leastGapToTheNextGuess: Float = 0.25,
         leastGuessProbabilityToOffer: Float = 0.12,
         mostReadingsOffered: Int = 3,
-        mostGuessesToPick: Int = 3,
+        mostGuessesToPick: Int = 4,
         leastGuessProbabilityToPick: Float = 0.05
     ) {
         self.leastSureWordProbability = leastSureWordProbability
@@ -225,6 +226,10 @@ public enum SignGuessAnswerWay: String, Codable, CaseIterable, Sendable {
     case click
     case key
     case thumbs
+    /// A nod (yes) or a head shake (no), SignQuestionGestures.swift.
+    case head
+    /// 1–4 fingers held up, picking that option of the pick row.
+    case fingers
     /// The debug inbox (test profile).
     case debug
 }
