@@ -588,6 +588,39 @@ normal bar. The strangers' basic-word clips are not among the first 4 options at
 those people at all, which only retraining (below) can change. Vello's brain is also told what a basic gloss usually
 means at a computer ("letter" usually means mail, "push" press, "find" and "look" search, "write" type).
 
+**Basics models, trained (3 Dec 2026, not in the app yet).** A small model per language reads only the basic words
+plus one "not basic" class trained on every other sign (`Tools/signs/signs/train_basics.py`; the basic labels are read
+from `SignBasicWords.swift`), started from a word model's encoder, head only or fully fine-tuned with the camera and
+person changes, seeds' weights averaged (`studio/soup_checkpoints.py`). Measured through `sign-eval` (the app's
+reader, `studio/basics_rows.py`), a basic word counted as answered when it is the top class at the bar.
+
+INCLUDE's own test split shares its signers with training, so a model started from the shipped ISL encoder looks far
+better there than it is (93.6% of basic clips answered on INCLUDE test, but 5 wrong of 8 answers on the strangers' tuning
+half: mouse and screen read as computer, grandmother as you, school and ugly as thank you, all at 0.99 or more). The
+honest check is an encoder trained the shipped way without 6 INCLUDE signers and 99 of its words
+(`studio/include_signers/make_heldout_split.py`; signers K, Q, W, N to measure, X and C to fit the bar on), with
+everything fitted on X and C only. Bar = the lowest with no wrong answer on X and C.
+
+| ISL, new signers K, Q, W, N (38 basic clips with training data, 1,197 other clips) | Bar | Base | Laptop tight / loose | Strangers' tuning half (5 basic of 94) | Never-taught (PopSign read as ISL, 500) |
+| --- | --- | --- | --- | --- | --- |
+| Word model as the basics reader (same recipe as shipped) | 0.95 (as shipped) | 9 answered, 2 wrong | 3 (1 wrong) / 4 | 1 right, 2 wrong | 0 |
+| The same, at a bar with no wrong answer on any row | 0.99 | 0 answered | 0 / 0 | 0 | 0 |
+| Basics, head only | 0.95 | 8, 0 wrong | 1 / 1 | 0 | 0 |
+| **Basics, fine-tuned, 2 seeds averaged** (2,786,091 weights) | **0.99** | **15, 0 wrong** | 8 (1 wrong) / 9 | 1 right, 0 wrong | 0 |
+
+So for ISL the fine-tuned, averaged basics model answers basic words the word model can only answer with mistakes, and
+none wrong on new people at its bar (one wrong on the tightest laptop crop). It is the run without those 6 signers
+(`runs/basics-isl-heldout-full-soup`, exported as `SignBasicsISL`, 5.4 MB in float16, 0.9 ms a stretch on the CPU);
+it can't read "letter" (no training signer signed it). For ASL (PopSign test signers, Python) the basics models answer
+more but are wrong more at the same bar (word model at 0.97: 40.1% of 192 basic clips, 2 wrong of 4,285 others;
+basics fine-tuned at 0.99: 50.0%, 10 wrong; head at 0.99: 40.1%, 4 wrong), so ASL keeps reading basics through its
+word model. No model reads the ASL strangers' basic clips (0 of 6).
+
+**Test-time averaging (T4), measured and left out.** Reading a stretch at 0.9×, 1× and 1.1× speed and mirrored and
+averaging the probabilities (1 ms more a model call on the CPU) moved top-1 by 0 to 0.8 points; at a bar re-fitted on
+held-out words (never-taught answered at most 10%) ISL went 78.1 → 77.4-77.9% right overall and ASL 41.1 → 40.7-43.3%
+(the best only at the edge of the 10% rule); strangers unchanged. Not worth its cost.
+
 **The one-line guess, worded by Vello's brain** (ClickyCore `Prompt/SignLineGuessPrompt.swift`; the app's
 `SignGuessAsker.askTheBrainToWordTheGuess`). When the yes/no question shows (not the pick row), the reader's options per
 sign (with how likely each was) go to a small helper-brain turn, which answers `GUESS: <words>`. The line is used only
