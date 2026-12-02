@@ -101,6 +101,12 @@ def run(data, dtw, encoder, signer_list, k, n, seed=0):
                     bucket["top3"] += list((signs[order[:, :3]] == truth[:, None]).any(1))
     if not record:
         return None
+    return summarise(record)
+
+
+def summarise(record):
+    """{reader: {signer: {taught_score, untaught_score, taught_offer, untaught_offer, top1, top3: lists}}} ->
+    {reader: [per-signer results at the leave-one-signer-out bars]}, or None with fewer than 2 signers"""
     results = {}
     for reader, by_signer in record.items():
         if len(by_signer) < 2:
