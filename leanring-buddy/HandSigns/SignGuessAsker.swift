@@ -6,7 +6,7 @@
 //  `SignedLineGate`), nothing is sent: the hand sign panel shows the best reading as a question ("Open safari?") with
 //  Yes and No. When one sign alone was in doubt and it has two or more plausible words (ClickyCore
 //  `SignGuessPickRow`), the question shows those words instead as up to three numbered guesses to pick from: a click,
-//  keys 1 / 2 / 3, Return or a thumbs up held (the first guess) send that line; Escape, a thumbs down held or Sign
+//  keys 1-4, 1-4 fingers held up, Return or a thumbs up held (the first guess) send that line; Escape, a thumbs down held or Sign
 //  again send nothing. The person answers by clicking, with Return (yes) or Escape (no) while the question shows, or by
 //  holding thumbs up (yes) or thumbs down (no) to the camera. Yes sends that reading on, marked as confirmed; No offers
 //  the next reading, and after the last one the panel says to sign it again. Each answer is kept as a correction in
@@ -92,7 +92,7 @@ final class SignGuessAsker: ObservableObject {
                offeredIndex: pickRow == nil ? offeredIndex : 0, pickedFrom: pickRow?.guessTexts)
     }
 
-    /// A guess picked from the row (a click, keys 1 / 2 / 3, or the debug inbox): its line goes on, confirmed.
+    /// A guess picked from the row (a click, keys 1-4, 1-4 fingers held up, or the debug inbox): its line goes on, confirmed.
     func pick(_ guessIndex: Int, way: SignGuessAnswerWay) {
         guard var conversation, conversation.isPicking, let pickRow = conversation.pickRow, pickRow.readings.indices.contains(guessIndex) else { return }
         let outcome = conversation.pick(guessIndex)
@@ -470,7 +470,7 @@ struct SignGuessQuestionView: View {
 
     // MARK: The pick row
 
-    /// One sign alone was in doubt: its guesses as numbered buttons to pick from (click, keys 1 / 2 / 3, Return or a
+    /// One sign alone was in doubt: its guesses as numbered buttons to pick from (click, keys 1-4, fingers, Return or a
     /// thumbs up held for the first); Sign again (Escape, or a thumbs down held) dismisses it with nothing sent.
     private func pickRowView(_ pickRow: SignGuessPickRow) -> some View {
         let guessTexts = pickRow.guessTexts

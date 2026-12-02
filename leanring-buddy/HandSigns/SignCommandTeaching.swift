@@ -195,8 +195,14 @@ struct SignCommandTeachingCard: View {
                 Text(teacher.exampleLine)
                     .font(.system(size: 10.5)).foregroundColor(.white.opacity(0.6)).lineLimit(1)
             }
+            // With few signs taught Vello holds a sign to a stricter closeness check (SignTaughtSignBars), so it reads
+            // fewer of them until more are taught.
+            Text(Self.surerWithMoreLine)
+                .font(.system(size: 10)).foregroundColor(.white.opacity(0.5)).lineLimit(2)
         }
     }
+
+    static let surerWithMoreLine = "Showing each sign 3 times, and teaching more signs, makes Vello surer of them."
 
     private func smallButton(_ title: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {

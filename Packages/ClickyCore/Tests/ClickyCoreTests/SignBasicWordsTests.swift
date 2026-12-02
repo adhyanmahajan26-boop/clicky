@@ -27,6 +27,7 @@ struct SignBasicWordsTests {
     @Test func theGapsAreTheWishedForWordsNeitherModelReads() {
         let americanGaps = SignBasicWords.gaps(for: .asl)
         #expect(americanGaps.contains("scroll") && americanGaps.contains("send") && americanGaps.contains("back"))
+        #expect(americanGaps == ["mail", "click", "this", "scroll", "back", "next", "send"])
         #expect(!americanGaps.contains("open") && !americanGaps.contains("search") && !americanGaps.contains("press"))
         // Good morning is covered by good + morning.
         #expect(!americanGaps.contains("good morning"))

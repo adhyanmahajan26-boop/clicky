@@ -53,7 +53,8 @@ public enum SignBasicWords {
 
     /// The wished-for words that language's word model has no sign for: to be taught by the person, or trained.
     public static func gaps(for language: SignLanguage) -> [String] {
-        let covered = Set((language == .asl ? americanLabels : indianLabels).values)
+        let labelsAndMeanings = language == .asl ? americanLabels : indianLabels
+        let covered = Set(labelsAndMeanings.values).union(labelsAndMeanings.keys.map { SignWordNames.displayText(for: $0) })
         let coveredWords = Set(covered.flatMap { $0.split(separator: " ").map(String.init) }).union(covered)
         return wishedFor.filter { wish in
             if covered.contains(wish) { return false }
