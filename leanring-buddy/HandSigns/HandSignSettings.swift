@@ -133,9 +133,9 @@ struct HandSignSettingsSection: View {
     static func signsHonestLine(for language: SignLanguage) -> String {
         switch language {
         case .isl:
-            return "Reads 261 ISL signs and short runs of them. For new people signing the same signs it gets about 7 in 10 right; signs from other regions often differ. Expect it to show ? often."
+            return "Reads 261 ISL signs and short runs of them. For new people signing the same signs it gets about 7 in 10 right, but on dictionary videos of other signers only about 1 in 6; signs from other regions often differ. When it isn't sure it asks before sending. Signs you teach it read much better."
         case .asl:
-            return "Reads 562 ASL signs, one at a time, and finger-spelling. On people it never saw it answers a little under half of signs and is right on about 9 in 10 of those, and gets about 9 in 10 finger-spelled letters right. Expect it to show ? often."
+            return "Reads 562 ASL signs and finger-spelling. On people it never saw, filmed on phones, it answers a little under half of signs and is right on about 9 in 10 of those; on dictionary videos of other signers only about 1 in 8. About 9 in 10 finger-spelled letters are right. When it isn't sure it asks before sending. Signs you teach it read much better."
         }
     }
 
