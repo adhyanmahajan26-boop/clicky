@@ -500,6 +500,45 @@ strangers 11.4%) with the same share right per row. For never-taught signs every
 the person dismisses it; nothing is sent. The stranger and never-taught sets are small (12, 6 and 5 clips), so read
 those rows as rough. Asked clips the row doesn't cover keep the yes/no question (one guess, or two unsure signs).
 
+## Ask before sending (December 2026)
+
+Settings › Accessibility › "Ask before sending" (ISL only for now; ClickyCore `SignAskBeforeSending` in
+`SignLanguage/SignReading.swift`, saved under `v5.handSigns.signs.askBeforeSending`). Two levels, one default constant:
+
+- **Whenever Vello isn't sure (fewest mistakes)**, the default (Addy's choice, 3 Dec 2026): a word counts as read only
+  at 0.98 or more, whatever the model's own bar, and a word inside a run of signs at 0.97. Everything under it becomes
+  an unsure sign, so the line is asked about (guess and ask) and nothing goes out without a yes.
+- **Less often (a few lines may go out wrong)**: the models' own bars (0.95 from SignWordsISL.reading.json, 0.93 for
+  the sentence model), as before.
+
+Fitted on the strangers' tuning halves only, measured with `sign-eval ask` through the app's own reader (3 Dec 2026).
+Columns: sent right alone / sent wrong / asked / right in the end, in %; "signer model" is tonight's ISL word model
+trained with the person and camera changes (not shipped yet):
+
+| Set | Shipped, less often (0.95 / 0.93) | Shipped, careful (0.98 / 0.97) | Signer model, careful |
+| --- | --- | --- | --- |
+| ISL strangers, tuning, merged (95) | 8.4 / 8.4 / 82.1 / 41.1 | 3.2 / 0.0 / 95.8 / 44.2 | 2.1 / 0.0 / 95.8 / 44.2 |
+| ISL strangers, tuning-2 (83) | 7.2 / 8.4 / 83.1 / 39.8 | 3.6 / 0.0 / 95.2 / 42.2 | 2.4 / 0.0 / 95.2 / 42.2 |
+| Held-out signer K | 7.8 / 2.1 / 89.8 / 73.4 | 0.5 / 0.0 / 99.2 / 74.2 | running |
+| Held-out signer Q | 29.4 / 1.3 / 68.9 / 86.3 | 5.7 / 0.0 / 94.0 / 87.6 | running |
+| INCLUDE test (seen signers) | 76.0 / 0.6 / 23.4 / 97.8 | 36.4 / 0.2 / 63.3 / 97.9 | 31.7 / 0.2 / 68.1 / 97.9 |
+| Laptop crop, tight | 45.2 / 0.4 / 40.7 / 80.6 | 16.2 / 0.1 / 69.9 / 80.7 | 14.4 / 0.1 / 71.9 / 81.5 |
+| Laptop crop, loose | 50.8 / 0.2 / 41.3 / 86.5 | 21.0 / 0.0 / 71.4 / 86.5 | 18.7 / 0.0 / 73.9 / 86.4 |
+| Laptop crop, back | 63.6 / 0.5 / 35.2 / 95.2 | 28.5 / 0.2 / 70.6 / 95.2 | 27.2 / 0.1 / 71.9 / 96.1 |
+
+The careful level sends no wrong line on either stranger half or the two held-out signers, and the signed line is
+right in the end as often or more (strangers 41.1 → 44.2%). The cost is questions: Vello asks before most lines (on
+familiar signers 63-68% instead of 23%), each answered with one yes. Both bars are needed: the word bar alone still
+let 2.1% wrong lines through on strangers. One of the 5 never-taught stranger clips is read as a word at every bar.
+ASL keeps one level until its own pair of bars is fitted on its strangers.
+
+**Planned, not built: careful that relaxes per person.** Every yes and no is already kept per person
+(SignCorrections, newest 2,000 per language). A sign this person has confirmed several times, with none refused,
+could use the quicker bar for them only. It would need: per-sign counts of yes and no for this person (and how often
+the first reading was right), a rule fitted on recorded corrections (for example at least 5 yeses and 0 noes in the
+last 30 days), and a check that a relaxed sign never goes out wrong more than the quicker level's measured rate. No
+such corrections exist yet from real users, so nothing can be fitted tonight.
+
 ## Answering without touching the Mac: nod, shake, fingers, thumbs (December 2026)
 
 A question on the hand sign panel can be answered by a nod (yes) or a head shake (no), 1-4 fingers held up (pick that

@@ -45,6 +45,8 @@ final class HandSignController: ObservableObject {
         static let signsLanguage = "v5.handSigns.signs.language"
         static let signsDestination = "v5.handSigns.signs.destination"
         static let signsAutoSendSeconds = "v5.handSigns.signs.autoSendSeconds"
+        /// Settings › Accessibility › "Ask before sending" (ClickyCore `SignAskBeforeSending`).
+        static let signsAskBeforeSending = "v5.handSigns.signs.askBeforeSending"
         /// Set once the person closes the panel's first-run tips (how to sit and sign), so they don't come back.
         static let firstRunTipsDismissed = "v5.handSigns.firstRunTipsDismissed"
         /// Type to speak's saved phrases, a JSON array of strings (ClickyCore `SpokenPhraseBook`).
@@ -62,6 +64,12 @@ final class HandSignController: ObservableObject {
                                               computerIsIndian: ComputerLanguage.isIndian(preferredLanguage: Locale.preferredLanguages.first))
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.signsLanguage) }
+    }
+
+    /// How sure Sign to text must be before a sign counts as read; `SignAskBeforeSending.standard` until chosen.
+    static var savedSignsAskBeforeSending: SignAskBeforeSending {
+        get { UserDefaults.standard.string(forKey: Keys.signsAskBeforeSending).flatMap(SignAskBeforeSending.init(rawValue:)) ?? .standard }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.signsAskBeforeSending) }
     }
 
     /// Nobody chose: Vello on a call (it sees the screen and can act) while Pointer Assistant is on, else Vello's chat.
@@ -470,7 +478,18 @@ final class HandSignController: ObservableObject {
 
     private static func makeSignReader(language: SignLanguage) -> SignLiveReader {
         // The Mac camera's picture until the first frame says otherwise.
-        SignLiveReader(language: language, pictureWidth: 640, pictureHeight: 480, autoSendSeconds: savedSignsAutoSendSeconds)
+        SignLiveReader(language: language, pictureWidth: 640, pictureHeight: 480, autoSendSeconds: savedSignsAutoSendSeconds,
+                       readingSettings: savedSignsAskBeforeSending.readingSettings(for: language))
+    }
+
+    /// Settings › Accessibility › "Ask before sending": the reader takes the new bars at once (a sign being read
+    /// keeps going).
+    @Published var signsAskBeforeSending: SignAskBeforeSending = HandSignController.savedSignsAskBeforeSending {
+        didSet {
+            guard signsAskBeforeSending != oldValue else { return }
+            Self.savedSignsAskBeforeSending = signsAskBeforeSending
+            signReader.readingSettings = signsAskBeforeSending.readingSettings(for: signLanguage)
+        }
     }
 
     /// Loads the chosen language's models once (off the main thread). With none found the mode still runs: signs

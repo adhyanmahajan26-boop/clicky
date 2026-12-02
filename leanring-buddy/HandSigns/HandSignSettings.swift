@@ -87,6 +87,18 @@ struct HandSignSettingsSection: View {
                 .pickerStyle(.segmented).labelsHidden().frame(width: 240)
                 .pointerCursor()
             }
+            if SignAskBeforeSending.hasLevels(for: controller.signLanguage) {
+                RowDivider()
+                SettingRow(title: "Ask before sending", detail: Self.askBeforeSendingDetail(controller.signsAskBeforeSending)) {
+                    Picker("Ask before sending", selection: $controller.signsAskBeforeSending) {
+                        ForEach(SignAskBeforeSending.allCases, id: \.self) { level in Text(Self.askBeforeSendingName(level)).tag(level) }
+                    }
+                    .labelsHidden().frame(width: 300)
+                    .pointerCursor()
+                    .accessibilityLabel("Ask before sending")
+                    .accessibilityValue(Self.askBeforeSendingName(controller.signsAskBeforeSending))
+                }
+            }
             RowDivider()
             SettingRow(title: "Sign to text: send to", detail: controller.signsDestination.detail) {
                 Picker("Sign to text: send to", selection: $controller.signsDestination) {
@@ -154,6 +166,23 @@ struct HandSignSettingsSection: View {
     }
 
     /// "Sign to text (Experimental)": the word beside the names of what has only been shown on a few signers.
+    /// The two levels of Sign to text's "Ask before sending", in plain words.
+    static func askBeforeSendingName(_ level: SignAskBeforeSending) -> String {
+        switch level {
+        case .wheneverUnsure: return "Whenever Vello isn't sure (fewest mistakes)"
+        case .lessOften: return "Less often (a few lines may go out wrong)"
+        }
+    }
+
+    static func askBeforeSendingDetail(_ level: SignAskBeforeSending) -> String {
+        switch level {
+        case .wheneverUnsure:
+            return "Vello asks before most lines and you answer with a nod, a thumbs up or a click. Measured on people Vello never saw: no wrong lines were sent."
+        case .lessOften:
+            return "Vello sends more lines on its own. Measured on people Vello never saw: about 8 in 100 lines went out wrong."
+        }
+    }
+
     static func experimentalName(_ name: String, _ isExperimental: Bool) -> String {
         isExperimental ? "\(name) (Experimental)" : name
     }
