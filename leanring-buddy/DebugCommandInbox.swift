@@ -521,6 +521,27 @@ final class DebugCommandInbox {
                     return
                 }
                 handSignController.signsDestination = destination
+            case "quickCommand":
+                // Hand quick commands, test profile only: {action: quickCommand, name: "click"} fires one as if its gesture
+                // had been seen, in dry run (decided and reported, tier and all; nothing clicked, pressed, sent or stopped).
+                // {action: quickCommand} with no name answers the quick commands' state.
+                guard TheoProfile.isTest else {
+                    reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "handSigns quickCommand only runs in a test profile (--profile test)")
+                    return
+                }
+                guard let commandName = commandObject["name"] as? String else {
+                    reply(commandIdentifier: commandIdentifier, isSuccess: true, result: handSignController.quickCommands.statusSnapshot(), errorMessage: nil)
+                    return
+                }
+                guard let quickCommand = HandQuickCommand(rawValue: commandName) else {
+                    let commandNames = HandQuickCommand.allCases.map(\.rawValue).joined(separator: " | ")
+                    reply(commandIdentifier: commandIdentifier, isSuccess: false, result: nil, errorMessage: "handSigns quickCommand needs \"name\": \(commandNames)")
+                    return
+                }
+                var quickCommandResult = handSignController.quickCommands.fireForTest(quickCommand)
+                quickCommandResult["state"] = handSignController.quickCommands.statusSnapshot()
+                reply(commandIdentifier: commandIdentifier, isSuccess: true, result: quickCommandResult, errorMessage: nil)
+                return
             case "signsState":
                 // Loads the models first when they haven't been, so the answer says what was found.
                 handSignController.prepareSignReading()

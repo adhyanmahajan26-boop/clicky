@@ -191,6 +191,68 @@ swift run -c release fingerspell-eval teach <folder> 5                      # te
 swift run -c release fingerspell-eval shapes <folder>                       # each sign's middle shape, as Swift
 ```
 
+## Hand quick commands (December 2026)
+
+Twelve easy one-hand gestures for what is hard to sign, on in Sign to text (beside the signing) and in Hand shortcuts
+(Settings › Accessibility › Quick commands; each can be turned off or given another gesture). Rule based, no model:
+ClickyCore `HandSigns/HandQuickCommands.swift` (shapes, timing, the book of gestures), `HandQuickCommandActions.swift`
+(what each does in context, and how it waits on Vello's action tiers); the app's side is
+`leanring-buddy/HandSigns/HandQuickCommandRunner.swift`.
+
+| Command | Gesture (plain words) | Hold |
+|---|---|---|
+| Click (where the pointer is) | Squeeze: open hand held still, then close it into a fist | open 0.6 s, fist 0.7 s |
+| Double click | Squeeze twice: open, fist, open, fist | |
+| Type to Vello (opens Vello's chat) | One finger pointing to your right | 1.0 s |
+| Scroll up / down (repeats while held) | One finger pointing up / down | 1.0 s, then every 0.6 s |
+| Switch app (back to the last one) | Fist with the thumb pointing to your right | 1.0 s |
+| Back (⌘[) | Fist with the thumb pointing to your left | 1.0 s |
+| Close (⌘W) | Open hand, fingers pointing down | 1.2 s |
+| No / undo | Thumb down: no to what Vello asks, else take back the last signed word, else ⌘Z | 1.2 s |
+| Yes / send | Thumb up: yes to what Vello asks, else send the signed line | 1.5 s |
+| Stop (like Esc) | Fist | 1.2 s |
+| Listen / done | Open hand, fingers up (starts a hands-free session; again ends it) | 1.6 s (waits for a squeeze) |
+
+Every gesture needs one hand only in the picture, held still (the hand may drift a third of a palm), and fires once per
+hold (scrolling repeats); nothing fires for a second after a command. Whole-hand shapes and the thumb went to the commands
+used most, for people with little finger control; pointing one finger is used only for scrolling and Type to Vello.
+
+Safety: click and double click are judged on the element really under the pointer, keys on the app in front (and its
+focused element), switch app on the app it goes to, all by `ActionTierClassifier`: free runs, countdown waits 1.5 s
+(any gesture, a fist or the pointer moving cancels), confirm (Send, Delete, Buy …) waits for a thumb up held after the
+question, refused (password and payment fields, Vello's own panels, keychain prompts) is said on the panel. Nothing fires
+while Vello is being taught signs. In Sign to text, signs that started from 1 s before the gesture are taken off the line.
+
+### False triggers while people sign normally
+
+`swift run -c release quick-command-eval --name <set> --manifest <manifest.csv> --clips <folder> [--split test] [--sample N]`
+feeds landmark clips through the same detector, with hands built the way Sign to text builds them; every fire is a false
+trigger. Fires per minute of clip (count), defaults as shipped. The hold for stop (1.2 s), yes / send (1.5 s) and the
+squeeze's fist (0.7 s) were tuned on FSboard test; FSboard val and a train sample were not looked at while tuning.
+
+| Command | PopSign test (2000 clips, 92 min) | INCLUDE test (35 min) | INCLUDE val (15 min) | FSboard test, tuned on (68 min) | FSboard val (62 min) | FSboard train sample (113 min) | FSboard Apple (23 min) | ASL strangers (7 min) | ISL strangers (1.5 min) | All (419 min) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Click | 0 | 0 | 0 | 0 | 0.02 (1) | 0.01 (1) | 0 | 0 | 0 | 0.005 (2) |
+| Double click | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Type to Vello | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Scroll up | 0.05 (5) | 0 | 0 | 0.04 (3) | 0.03 (2) | 0.04 (5) | 0 | 0.14 (1) | 0 | 0.038 (16) |
+| Scroll down | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Switch app | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Back | 0.02 (2) | 0.03 (1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.007 (3) |
+| Close | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| No / undo | 0 | 0 | 0.07 (1) | 0 | 0 | 0 | 0 | 0 | 0 | 0.002 (1) |
+| Yes / send | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.14 (1) | 0 | 0.002 (1) |
+| Stop | 0.03 (3) | 0 | 0 | 0.22 (15) | 0.10 (6) | 0.23 (26) | 0.26 (6) | 0 | 0 | 0.134 (56) |
+| Listen / done | 0 | 0 | 0 | 0.04 (3) | 0.02 (1) | 0.03 (3) | 0 | 0.14 (1) | 0 | 0.019 (8) |
+| Anything | 0.11 (10) | 0.03 (1) | 0.07 (1) | 0.31 (21) | 0.16 (10) | 0.31 (35) | 0.26 (6) | 0.43 (3) | 0 | 0.208 (87) |
+
+(The tiny never-taught stranger sets, 0.3 and 1.6 minutes, had no fires.) Finger-spelling is the hard case: a fist held
+still is a common letter, so stop fires about once every four minutes of continuous finger-spelling (it was 0.9 a minute
+at a 0.8 s hold). Two-handed signing (INCLUDE) almost never fires anything, since a second hand in the picture ends any
+hold. Not measured: how often the gestures are caught when meant, on real people at a Mac camera (no recordings yet);
+the shapes are read on real hands (thumb up shows in 4 % of FSboard's one-hand frames, a fist in 19 %), and every
+gesture fires on made-up hands in the unit tests.
+
 ## Data and credits
 
 The models were trained on (and ISL-CSLTR is used only to measure), each under CC BY 4.0:

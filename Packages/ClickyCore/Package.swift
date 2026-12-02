@@ -10,7 +10,8 @@ let package = Package(
         .executable(name: "code-agent-args", targets: ["code-agent-args"]),
         .executable(name: "fingerspell-eval", targets: ["fingerspell-eval"]),
         .executable(name: "sign-extract", targets: ["sign-extract"]),
-        .executable(name: "sign-eval", targets: ["sign-eval"])
+        .executable(name: "sign-eval", targets: ["sign-eval"]),
+        .executable(name: "quick-command-eval", targets: ["quick-command-eval"])
     ],
     dependencies: [
         // Whiteboard math rendering (MTMathImage). Pinned; see docs/v2/PENDING_LIVE_TESTS.md (P4).
@@ -30,6 +31,9 @@ let package = Package(
         // Sign to text accuracy the way the app reads: landmark clips (or a video) through the live reader and the
         // Core ML models: `swift run -c release sign-eval clips --manifest m.csv --clips <folder> --models <folder> --language asl`.
         .executableTarget(name: "sign-eval", dependencies: ["ClickyCore"]),
+        // How often the hand quick commands fire by mistake while people sign: landmark clips through the app's detector:
+        // `swift run -c release quick-command-eval --name popsign --manifest m.csv --clips <folder> --sample 300`.
+        .executableTarget(name: "quick-command-eval", dependencies: ["ClickyCore"]),
         .testTarget(name: "ClickyCoreTests", dependencies: ["ClickyCore"], exclude: ["Fixtures", "Goldens"])
     ],
     swiftLanguageModes: [.v5]

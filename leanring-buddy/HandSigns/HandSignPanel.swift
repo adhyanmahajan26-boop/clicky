@@ -80,7 +80,8 @@ final class HandSignPanelController {
         case .control, .speakForMe: extraHeight = 0
         }
         let tipsHeight = controller.showsFirstRunTips ? Self.extraHeightForFirstRunTips : 0
-        let height = pictureHeight + extraHeight + tipsHeight
+        let quickCommandsHeight = controller.quickCommands.isActive(in: controller.mode) ? HandQuickCommandsStrip.height : 0
+        let height = pictureHeight + extraHeight + tipsHeight + quickCommandsHeight
         var frame = panel.frame
         frame.origin.y += frame.height - height
         frame.size = NSSize(width: Self.width, height: height)
@@ -132,6 +133,7 @@ struct HandSignPanelView: View {
             if controller.mode == .signs {
                 SignCommandTeachingSwitch(teacher: controller.commandTeacher, readingArea: signsArea)
             }
+            HandQuickCommandsStrip(runner: controller.quickCommands, mode: controller.mode)
             Text(controller.lastLine.isEmpty ? " " : controller.lastLine)
                 .font(.system(size: modeHasATextArea ? 12 : 18, weight: .semibold))
                 .foregroundColor(modeHasATextArea ? .white.opacity(0.7) : .white)

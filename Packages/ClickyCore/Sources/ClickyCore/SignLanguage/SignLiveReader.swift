@@ -249,6 +249,9 @@ public struct SignLiveReader {
     private var outcomesWaitingForEarlierOnes: [Int: SignStretchOutcome] = [:]
     /// Outcomes for stretches that ended before this number are dropped (the line was cleared while they were read).
     private var firstSequenceNumberStillWanted = 0
+    /// A hand quick command's gesture (HandQuickCommands.swift): readings handed out before `beforeSequenceNumber` whose
+    /// stretch started at or after `startTime` were the gesture, not a sign, and are dropped when they come back.
+    private var droppedGesture: (startTime: Double, beforeSequenceNumber: Int)?
 
     public private(set) var entries: [SignLiveLineEntry] = []
     public private(set) var lastFrameTime: Double?
@@ -349,6 +352,8 @@ public struct SignLiveReader {
         while let nextOutcome = outcomesWaitingForEarlierOnes.removeValue(forKey: nextSequenceNumberToAdd) {
             nextSequenceNumberToAdd += 1
             guard nextOutcome.sequenceNumber >= firstSequenceNumberStillWanted else { continue }
+            if let droppedGesture, nextOutcome.sequenceNumber < droppedGesture.beforeSequenceNumber,
+               nextOutcome.startTime >= droppedGesture.startTime { continue }
             if let reason = nextOutcome.couldNotRead {
                 events.append(.couldNotRead(reason))
                 continue
@@ -399,6 +404,18 @@ public struct SignLiveReader {
     @discardableResult
     public mutating func undoLast() -> SignLiveLineEntry? {
         entries.popLast()
+    }
+
+    /// A hand quick command was given: the frames from `startTime` on were a gesture, not signing. Drops the sign being
+    /// made (as `forgetSignInProgress`), the entries on the line that started then or later, and any reading of such a
+    /// stretch still out. Returns how many entries were taken off the line. Signs that started earlier stay.
+    @discardableResult
+    public mutating func dropSignsMade(since startTime: Double) -> Int {
+        forgetSignInProgress()
+        droppedGesture = (startTime, nextSequenceNumber)
+        let entryCountBefore = entries.count
+        entries.removeAll { $0.startTime >= startTime }
+        return entryCountBefore - entries.count
     }
 
     /// Empties the line, and drops any sign still being read, so nothing lands after the owner cleared it.
