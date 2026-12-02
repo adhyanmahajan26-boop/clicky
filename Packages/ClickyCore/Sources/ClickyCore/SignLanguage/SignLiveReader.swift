@@ -177,13 +177,20 @@ public struct SignLiveLineEntry: Equatable, Sendable {
     public let endTime: Double
     public let wordGuesses: [SignWordGuess]
     public let spelling: SignSpelledGuess?
+    /// True when a taught sign decided the token (its guesses are taught signs); with `taughtSignQuery`, a reading the
+    /// person confirms on the panel can teach the matcher one more example (guess and ask).
+    public let taughtSignWon: Bool
+    public let taughtSignQuery: SignTaughtSignQuery?
 
-    public init(token: SignToken?, startTime: Double, endTime: Double, wordGuesses: [SignWordGuess], spelling: SignSpelledGuess?) {
+    public init(token: SignToken?, startTime: Double, endTime: Double, wordGuesses: [SignWordGuess], spelling: SignSpelledGuess?,
+                taughtSignWon: Bool = false, taughtSignQuery: SignTaughtSignQuery? = nil) {
         self.token = token
         self.startTime = startTime
         self.endTime = endTime
         self.wordGuesses = wordGuesses
         self.spelling = spelling
+        self.taughtSignWon = taughtSignWon
+        self.taughtSignQuery = taughtSignQuery
     }
 
     public var kind: Kind {
@@ -324,7 +331,7 @@ public struct SignLiveReader {
         // A sign being read counts as still signing, so the line is never sent without its last word. A line of
         // unclear signs alone counts when one has a guess worth asking about (`SignedLineGate`): resting asks about it.
         let isStillSigningOrReading = stretchFinder.isInStretch || readingsInProgress > 0
-        if autoSend.observe(at: time, isInStretch: isStillSigningOrReading, lineIsEmpty: !SignedLineGate.hasSomethingToSendOrAsk(line)) {
+        if autoSend.observe(at: time, isInStretch: isStillSigningOrReading, lineIsEmpty: !SignedLineGate.hasSomethingToSendOrAsk(entries: entries)) {
             events.append(.timeToSend)
         }
         return events
@@ -361,7 +368,9 @@ public struct SignLiveReader {
                 startTime: nextOutcome.startTime,
                 endTime: nextOutcome.endTime,
                 wordGuesses: nextOutcome.wordGuesses,
-                spelling: nextOutcome.spelling
+                spelling: nextOutcome.spelling,
+                taughtSignWon: nextOutcome.taughtSignWon,
+                taughtSignQuery: nextOutcome.taughtSignQuery
             )
             entries.append(entry)
             events.append(.read(entry))

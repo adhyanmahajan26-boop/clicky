@@ -68,9 +68,13 @@ public enum SignLineSureness {
         }
     }
 
-    /// True when every sign on the line was read surely.
-    public static func isSure(_ line: SignedLine, settings: SignAskSettings = SignAskSettings()) -> Bool {
-        line.tokens.allSatisfy { sureness(of: $0, settings: settings) == .sure }
+    /// True when every sign on the line was read surely. A word a taught sign decided (`taughtSignPlaces`) is sure: the
+    /// taught signs only give a word when it is clear-cut, and their shares aren't probabilities.
+    public static func isSure(_ line: SignedLine, settings: SignAskSettings = SignAskSettings(), taughtSignPlaces: Set<Int> = []) -> Bool {
+        line.tokens.enumerated().allSatisfy { place, token in
+            if taughtSignPlaces.contains(place), case .word = token { return true }
+            return sureness(of: token, settings: settings) == .sure
+        }
     }
 }
 
@@ -81,10 +85,14 @@ public enum SignLineSureness {
 public struct SignGuessReading: Equatable, Sendable {
     public let line: SignedLine
     public let likelihoodNextToTheBest: Float
+    /// For each sign of the line as read (its place in `readLine.tokens`), the label this reading took for it (the
+    /// spelled text for finger-spelling), or nil when it leaves that sign out.
+    public let chosenLabelByPlace: [String?]
 
-    public init(line: SignedLine, likelihoodNextToTheBest: Float) {
+    public init(line: SignedLine, likelihoodNextToTheBest: Float, chosenLabelByPlace: [String?] = []) {
         self.line = line
         self.likelihoodNextToTheBest = likelihoodNextToTheBest
+        self.chosenLabelByPlace = chosenLabelByPlace
     }
 
     /// The words as the person reads them in the question.
@@ -107,7 +115,14 @@ public enum SignGuessReadings {
     /// The ways to read the sign at one place on the line, the best first. A sure sign has one; an unsure word its
     /// guesses that are at least `leastGuessProbabilityToOffer` (always the top one); an unclear sign its offerable
     /// guesses, then leaving it out.
-    private static func choices(for token: SignToken, settings: SignAskSettings) -> [Choice] {
+    private static func choices(for token: SignToken, settings: SignAskSettings, isTaughtSign: Bool) -> [Choice] {
+        var settings = settings
+        if isTaughtSign {
+            // A clear taught sign is sure. A close call's guesses already passed the taught signs' own bar, and their
+            // shares aren't probabilities, so each is offered.
+            if case .word(guesses: let guesses) = token { return [Choice(token: token, probability: guesses.first?.probability ?? 1)] }
+            settings.leastGuessProbabilityToOffer = 0
+        }
         let sureness = SignLineSureness.sureness(of: token, settings: settings)
         switch token {
         case .spelled(text: _, confidence: let confidence):
@@ -134,14 +149,27 @@ public enum SignGuessReadings {
     /// The readings to offer for a line, the best first: every sign at its best reading, then lines with one unsure
     /// sign read another way, the likelier first (an unclear sign left out comes after every guess). Readings with no
     /// words, and the same words twice, are left out; at most `mostReadingsOffered`.
-    public static func readings(for line: SignedLine, settings: SignAskSettings = SignAskSettings()) -> [SignGuessReading] {
-        let choicesByPlace = line.tokens.map { choices(for: $0, settings: settings) }
-        func lineWith(_ choiceIndexByPlace: [Int]) -> SignedLine {
-            SignedLine(tokens: zip(choicesByPlace, choiceIndexByPlace).compactMap { choices, index in choices[index].token })
+    /// `taughtSignPlaces`: places on the line (indexes into `line.tokens`) a taught sign decided: a word there is sure,
+    /// and every guess of a close call there is offered, whatever its share.
+    public static func readings(for line: SignedLine, settings: SignAskSettings = SignAskSettings(),
+                                taughtSignPlaces: Set<Int> = []) -> [SignGuessReading] {
+        let choicesByPlace = line.tokens.enumerated().map { place, token in
+            choices(for: token, settings: settings, isTaughtSign: taughtSignPlaces.contains(place))
         }
-        var candidates: [(line: SignedLine, likelihood: Float, order: Int)] = []
+        func label(of token: SignToken?) -> String? {
+            switch token {
+            case .word(guesses: let guesses)?: return guesses.max { $0.probability < $1.probability }?.label
+            case .spelled(text: let text, confidence: _)?: return text
+            case .unclear?, nil: return nil
+            }
+        }
+        var candidates: [(line: SignedLine, likelihood: Float, order: Int, labels: [String?])] = []
+        func add(_ choiceIndexByPlace: [Int], likelihood: Float, order: Int) {
+            let chosen = zip(choicesByPlace, choiceIndexByPlace).map { choices, index in choices[index].token }
+            candidates.append((SignedLine(tokens: chosen.compactMap { $0 }), likelihood, order, chosen.map(label(of:))))
+        }
         let bestIndexes = [Int](repeating: 0, count: choicesByPlace.count)
-        candidates.append((lineWith(bestIndexes), 1, 0))
+        add(bestIndexes, likelihood: 1, order: 0)
         var order = 1
         for (place, choices) in choicesByPlace.enumerated() where choices.count > 1 {
             let bestProbability = max(choices[0].probability, .leastNonzeroMagnitude)
@@ -149,7 +177,7 @@ public enum SignGuessReadings {
                 var indexes = bestIndexes
                 indexes[place] = choiceIndex
                 let likelihood = choices[choiceIndex].token == nil ? 0 : choices[choiceIndex].probability / bestProbability
-                candidates.append((lineWith(indexes), likelihood, order))
+                add(indexes, likelihood: likelihood, order: order)
                 order += 1
             }
         }
@@ -160,7 +188,7 @@ public enum SignGuessReadings {
         var readings: [SignGuessReading] = []
         var textsOffered: Set<String> = []
         for candidate in [best] + candidates {
-            let reading = SignGuessReading(line: candidate.line, likelihoodNextToTheBest: candidate.likelihood)
+            let reading = SignGuessReading(line: candidate.line, likelihoodNextToTheBest: candidate.likelihood, chosenLabelByPlace: candidate.labels)
             guard !reading.line.isEmpty, !reading.text.isEmpty, !textsOffered.contains(reading.text) else { continue }
             textsOffered.insert(reading.text)
             readings.append(reading)
@@ -220,8 +248,8 @@ public struct SignGuessConversation: Equatable, Sendable {
     public private(set) var answers: [(answer: SignGuessAnswer, readingIndex: Int)] = []
 
     /// Nil when there is no reading to offer (then nothing is asked: "Sign it again").
-    public init?(readLine: SignedLine, settings: SignAskSettings = SignAskSettings()) {
-        let readings = SignGuessReadings.readings(for: readLine, settings: settings)
+    public init?(readLine: SignedLine, settings: SignAskSettings = SignAskSettings(), taughtSignPlaces: Set<Int> = []) {
+        let readings = SignGuessReadings.readings(for: readLine, settings: settings, taughtSignPlaces: taughtSignPlaces)
         guard !readings.isEmpty else { return nil }
         self.readLine = readLine
         self.readings = readings
@@ -282,17 +310,52 @@ public enum SignedLineGateDecision: Equatable, Sendable {
 /// The only way from a signed line to where it goes. A sure line goes on; an unsure one only as a reading the person
 /// said yes to (`SignGuessConversation.answer`).
 public enum SignedLineGate {
-    public static func decide(_ line: SignedLine, settings: SignAskSettings = SignAskSettings()) -> SignedLineGateDecision {
-        if !line.isEmpty, SignLineSureness.isSure(line, settings: settings) {
+    public static func decide(_ line: SignedLine, settings: SignAskSettings = SignAskSettings(),
+                              taughtSignPlaces: Set<Int> = []) -> SignedLineGateDecision {
+        if !line.isEmpty, SignLineSureness.isSure(line, settings: settings, taughtSignPlaces: taughtSignPlaces) {
             return .send(line)
         }
-        guard let conversation = SignGuessConversation(readLine: line, settings: settings) else { return .nothingToSend }
+        guard let conversation = SignGuessConversation(readLine: line, settings: settings, taughtSignPlaces: taughtSignPlaces) else {
+            return .nothingToSend
+        }
         return .ask(conversation)
+    }
+
+    /// The line on the panel: its read signs, with the places a taught sign decided (`taughtSignPlaces`).
+    public static func decide(entries: [SignLiveLineEntry], settings: SignAskSettings = SignAskSettings()) -> SignedLineGateDecision {
+        let (line, taughtPlaces) = lineAndTaughtPlaces(entries)
+        return decide(line, settings: settings, taughtSignPlaces: taughtPlaces)
+    }
+
+    /// The entries with a token, as a line (`SignLiveReader.line`), and the places on it a taught sign decided.
+    public static func lineAndTaughtPlaces(_ entries: [SignLiveLineEntry]) -> (line: SignedLine, taughtPlaces: Set<Int>) {
+        let readEntries = entries.filter { $0.token != nil }
+        let taughtPlaces = Set(readEntries.indices.filter { readEntries[$0].taughtSignWon })
+        return (SignedLine(tokens: readEntries.compactMap { $0.token }), taughtPlaces)
     }
 
     /// True when sending this line would send something or ask about something: a line of unclear signs alone counts
     /// when one of them has a guess worth offering, so the hands resting can ask about it.
     public static func hasSomethingToSendOrAsk(_ line: SignedLine, settings: SignAskSettings = SignAskSettings()) -> Bool {
         decide(line, settings: settings) != .nothingToSend
+    }
+
+    public static func hasSomethingToSendOrAsk(entries: [SignLiveLineEntry], settings: SignAskSettings = SignAskSettings()) -> Bool {
+        decide(entries: entries, settings: settings) != .nothingToSend
+    }
+}
+
+extension SignedLineGate {
+    /// A reading the person said yes to, as examples for the taught signs: each sign a taught sign decided (with its
+    /// description and motion kept) becomes one more example of the label the reading took for it. Dictionary words
+    /// and signs the reading left out teach nothing.
+    public static func taughtExamplesConfirmed(by reading: SignGuessReading, entries: [SignLiveLineEntry]) -> [(label: String, query: SignTaughtSignQuery)] {
+        let readEntries = entries.filter { $0.token != nil }
+        return readEntries.indices.compactMap { place in
+            let entry = readEntries[place]
+            guard entry.taughtSignWon, let query = entry.taughtSignQuery, place < reading.chosenLabelByPlace.count,
+                  let label = reading.chosenLabelByPlace[place] else { return nil }
+            return (label, query)
+        }
     }
 }

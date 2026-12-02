@@ -34,7 +34,7 @@ final class SignGuessAsker: ObservableObject {
 
     private var language: SignLanguage = .asl
     private var signsRead: [SignCorrection.SignRead] = []
-    private var sendConfirmedLine: ((SignedLine) -> Void)?
+    private var sendConfirmedReading: ((SignGuessReading) -> Void)?
     private var showLine: ((String) -> Void)?
     private var answerHands = SignAnswerHandReader()
     private var expiryTask: Task<Void, Never>?
@@ -51,14 +51,14 @@ final class SignGuessAsker: ObservableObject {
 
     // MARK: Asking
 
-    /// Shows the question. `sendConfirmedLine` gets the reading the person said yes to; `showLine` the panel's status
-    /// line ("Sign it again.").
+    /// Shows the question. `sendConfirmedReading` gets the reading the person said yes to; `showLine` the panel's
+    /// status line ("Sign it again.").
     func ask(_ conversation: SignGuessConversation, language: SignLanguage, signsRead: [SignCorrection.SignRead],
-             sendConfirmedLine: @escaping (SignedLine) -> Void, showLine: @escaping (String) -> Void) {
+             sendConfirmedReading: @escaping (SignGuessReading) -> Void, showLine: @escaping (String) -> Void) {
         self.conversation = conversation
         self.language = language
         self.signsRead = signsRead
-        self.sendConfirmedLine = sendConfirmedLine
+        self.sendConfirmedReading = sendConfirmedReading
         self.showLine = showLine
         answerHands = SignAnswerHandReader()
         thumbsHoldProgress = 0
@@ -85,10 +85,10 @@ final class SignGuessAsker: ObservableObject {
         answerHands = SignAnswerHandReader()
         thumbsHoldProgress = 0
         switch outcome {
-        case .send(let confirmedLine):
-            let send = sendConfirmedLine
+        case .send:
+            let send = sendConfirmedReading
             finish(line: nil)
-            send?(confirmedLine)
+            if let accepted = conversation.acceptedReading { send?(accepted) }
         case .askNext:
             break
         case .signAgain:
@@ -114,7 +114,7 @@ final class SignGuessAsker: ObservableObject {
         expiryTask?.cancel()
         expiryTask = nil
         conversation = nil
-        sendConfirmedLine = nil
+        sendConfirmedReading = nil
         thumbsHoldProgress = 0
         thumbsSeen = nil
         giveBackTheKeyboard()

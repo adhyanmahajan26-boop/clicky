@@ -622,7 +622,7 @@ final class HandSignController: ObservableObject {
             return
         }
         // The gate (ClickyCore SignGuessAsking.swift) is the only way on: a sure line goes now, an unsure one is asked about.
-        switch SignedLineGate.decide(signReader.line) {
+        switch SignedLineGate.decide(entries: signReader.entries) {
         case .nothingToSend:
             lastLine = "Nothing signed yet."
             publishSignState(at: signReader.lastFrameTime)
@@ -638,13 +638,19 @@ final class HandSignController: ObservableObject {
     /// Guess and ask (SignGuessAsker.swift): the reader wasn't sure of the line, so it leaves the line (it can't be
     /// sent twice) and the panel asks about its best reading; only a yes sends a reading on.
     private func askAboutTheUnsureLine(_ conversation: SignGuessConversation, sendingTo target: SpelledTextDestination) {
-        let signsRead = signReader.entries.map(SignCorrection.SignRead.init(entry:))
+        let entriesAskedAbout = signReader.entries
+        let signsRead = entriesAskedAbout.map(SignCorrection.SignRead.init(entry:))
         let language = signLanguage
         if signReader.takeLineForSending() == nil { signReader.clear() }
         publishSignState(at: signReader.lastFrameTime)
         lastLine = "Did you mean: \(conversation.question ?? "")"
-        SignGuessAsker.shared.ask(conversation, language: language, signsRead: signsRead, sendConfirmedLine: { [weak self] confirmedLine in
-            self?.deliverSignedLine(SignedLineDelivery(line: confirmedLine, language: language, confirmedByYes: true), to: target)
+        SignGuessAsker.shared.ask(conversation, language: language, signsRead: signsRead, sendConfirmedReading: { [weak self] confirmedReading in
+            guard let self else { return }
+            // What the person confirmed teaches the taught signs it chose (SignCommandTeaching.swift).
+            for example in SignedLineGate.taughtExamplesConfirmed(by: confirmedReading, entries: entriesAskedAbout) {
+                self.commandTeacher.addCorrection(label: example.label, query: example.query, language: language)
+            }
+            self.deliverSignedLine(SignedLineDelivery(line: confirmedReading.line, language: language, confirmedByYes: true), to: target)
         }, showLine: { [weak self] line in
             self?.lastLine = line
         })

@@ -271,4 +271,53 @@ struct SignGuessAskingTests {
         #expect(signRead.kind == "unclear")
         #expect(signRead.guesses.map(\.label) == ["safari", "sorry", "car"])
     }
+
+    // MARK: Taught signs
+
+    private static let query = SignTaughtSignQuery(description: [0.1, 0.2], motion: [])
+
+    @Test func aTaughtSignsCloseCallOffersEachOfItsGuessesWhateverTheirShare() {
+        // A close call among many taught signs: shares well under the dictionary's least guess offered.
+        let closeCall = SignLiveLineEntry(token: Self.unclear(("open mail", 0.09), ("open notes", 0.08), ("scroll up", 0.07)), startTime: 0, endTime: 1,
+                                          wordGuesses: [], spelling: nil, taughtSignWon: true, taughtSignQuery: Self.query)
+        guard case .ask(let conversation) = SignedLineGate.decide(entries: [closeCall]) else {
+            Issue.record("a taught sign's close call should be asked about")
+            return
+        }
+        #expect(conversation.readings.map(\.text) == ["open mail", "open notes", "scroll up"])
+        // The same guesses from the dictionary are under its bar: nothing to ask.
+        let dictionaryEntry = SignLiveLineEntry(token: closeCall.token, startTime: 0, endTime: 1, wordGuesses: [], spelling: nil)
+        #expect(SignedLineGate.decide(entries: [dictionaryEntry]) == .nothingToSend)
+    }
+
+    @Test func aClearTaughtSignIsSureWhateverItsShare() {
+        let clearTaught = SignLiveLineEntry(token: Self.word(("open mail", 0.4), ("open notes", 0.3)), startTime: 0, endTime: 1,
+                                            wordGuesses: [], spelling: nil, taughtSignWon: true, taughtSignQuery: Self.query)
+        guard case .send(let line) = SignedLineGate.decide(entries: [clearTaught]) else {
+            Issue.record("a clear taught sign should go straight on")
+            return
+        }
+        #expect(line.plainText == "open mail")
+    }
+
+    @Test func aConfirmedReadingTeachesOnlyTheTaughtSignsItChose() {
+        let couldNotRead = SignLiveLineEntry(token: nil, startTime: 0, endTime: 0.5, wordGuesses: [], spelling: nil)
+        let dictionaryWord = SignLiveLineEntry(token: Self.word(("please", 0.9)), startTime: 0.5, endTime: 1, wordGuesses: [], spelling: nil,
+                                               taughtSignQuery: Self.query)
+        let closeCall = SignLiveLineEntry(token: Self.unclear(("open mail", 0.09), ("open notes", 0.08)), startTime: 1, endTime: 2,
+                                          wordGuesses: [], spelling: nil, taughtSignWon: true, taughtSignQuery: Self.query)
+        let entries = [couldNotRead, dictionaryWord, closeCall]
+        guard case .ask(var conversation) = SignedLineGate.decide(entries: entries) else {
+            Issue.record("expected a question")
+            return
+        }
+        #expect(conversation.question == "Please open mail?")
+        _ = conversation.answer(.no)
+        _ = conversation.answer(.yes)
+        let accepted = conversation.acceptedReading!
+        #expect(accepted.chosenLabelByPlace == ["please", "open notes"])
+        let examples = SignedLineGate.taughtExamplesConfirmed(by: accepted, entries: entries)
+        #expect(examples.map(\.label) == ["open notes"])
+        #expect(examples.first?.query == Self.query)
+    }
 }
