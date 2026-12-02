@@ -37,6 +37,46 @@ struct SignQuestionGesturesTests {
         #expect(Self.feed(&shakeReader, seconds: 2.5, place: Self.swinging(down: false)) == [.shake])
     }
 
+    @Test func aNodWhileTheHandsKeepSigningIsNotAnAnswer() {
+        // The same nod, with the right wrist moving a head size back and forth: still signing.
+        let nod = Self.swinging(down: true)
+        var signingReader = SignHeadGestureReader()
+        let answers = Self.feed(&signingReader, seconds: 2.5) { time in
+            var place = nod(time)
+            place.wristsBySide = [.right: HandPoint(x: 2 + sin(time * 9), y: 4)]
+            return place
+        }
+        #expect(answers.isEmpty)
+        // Hands resting still in view don't stop it.
+        var restingReader = SignHeadGestureReader()
+        let restingAnswers = Self.feed(&restingReader, seconds: 2.5) { time in
+            var place = nod(time)
+            place.wristsBySide = [.right: HandPoint(x: 2, y: 4), .left: HandPoint(x: -2, y: 4.1)]
+            return place
+        }
+        #expect(restingAnswers == [.nod])
+    }
+
+    @Test func singleFramesOfBodyPointJitterAreNotSwings() {
+        // A still head whose nose jumps a third of a head size for one frame in every five (phone-video jitter).
+        var reader = SignHeadGestureReader()
+        let answers = Self.feed(&reader, seconds: 4) { time in
+            let frameNumber = Int((time * 30).rounded())
+            return SignHeadPlace(down: frameNumber % 5 == 0 ? 2.33 : 2.0, across: 0, shouldersX: 320, shouldersY: 300, eyeDistance: 20)
+        }
+        #expect(answers.isEmpty)
+    }
+
+    @Test func oneDipOfTheHeadIsNotANod() {
+        // Down and back up once (two swings): a nod needs two dips (four swings).
+        var reader = SignHeadGestureReader()
+        let answers = Self.feed(&reader, seconds: 3) { time in
+            let swing = (time >= 1.0 && time < 1.5) ? 0.4 * sin((time - 1.0) * 2 * Double.pi) : 0
+            return SignHeadPlace(down: 2.0 + swing, across: 0, shouldersX: 320, shouldersY: 300, eyeDistance: 20)
+        }
+        #expect(answers.isEmpty)
+    }
+
     @Test func aStillHeadOrASmallMovementAnswersNothing() {
         var reader = SignHeadGestureReader()
         #expect(Self.feed(&reader, seconds: 3, place: Self.still).isEmpty)
@@ -159,9 +199,10 @@ struct SignQuestionGesturesTests {
     }
 
     @Test func aCountHeldStillAfterTheQuestionPicksThatOption() {
+        // Held 1.5 s (SignFingerCountReader.defaultHoldSeconds) and a little more.
         var reader = SignFingerCountReader()
         var picks: [Int] = []
-        for frameNumber in 0..<45 {
+        for frameNumber in 0..<70 {
             let count: Int? = frameNumber < 20 ? nil : 2
             if let pick = reader.observe(count: count, at: Double(frameNumber) / 30) { picks.append(pick) }
         }

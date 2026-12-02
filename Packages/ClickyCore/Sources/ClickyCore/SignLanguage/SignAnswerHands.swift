@@ -11,8 +11,9 @@
 //  - nothing counts in the first moment after the question shows (the hand coming down from the last sign);
 //  - a shape already being made then must be let go first: the answer is a hold that began after the question
 //    appeared, after a frame with no answering shape;
-//  - the hand holds still for the whole hold (its wrist within a third of a palm of where the hold began), so a hand
-//    moving through a thumbs shape while signing never answers;
+//  - the hand holds still for the whole hold, 1.5 s (its wrist within a third of a palm of where the hold began), so a
+//    hand moving through a thumbs shape while signing never answers;
+//  - the other hand is out of the picture (two hands in view are signing);
 //  - one answer per question.
 //
 
@@ -22,8 +23,10 @@ public struct SignAnswerHandReader: Sendable {
     /// Nothing counts this soon after the question shows: the hand coming down from the last sign can pass through a
     /// thumbs shape.
     public static let ignoredSecondsAtTheStart = 0.5
-    /// How long a thumbs up or down must be held, still.
-    public static let holdSeconds = 0.8
+    /// How long a thumbs up or down must be held, still (the default of `holdSeconds`). 1.5 s: at 0.8 s a question
+    /// waiting through other people's signing took a thumbs up about once every 8 minutes of PopSign and of the ASL
+    /// strangers (question-answer-eval, docs/SIGN-LANGUAGE.md).
+    public static let defaultHoldSeconds = 1.5
     /// Still: the wrist stays within this many palm lengths (wrist to middle knuckle) of where the hold began.
     public static let stillnessInPalms = 0.35
 
@@ -37,13 +40,21 @@ public struct SignAnswerHandReader: Sendable {
     private var holdPalmLength: Double = 0
     private var hasAnswered = false
     public private(set) var seenSign: HandSign?
+    /// How long a thumbs up or down must be held, still.
+    public var holdSeconds: Double
+    /// A thumbs shape counts only with the other hand out of the picture: two hands in view are signing (INCLUDE's
+    /// two-handed signs held a thumbs-down shape 20 times in 35 minutes; with this rule, see docs/SIGN-LANGUAGE.md).
+    public var needsTheOtherHandOutOfView: Bool
 
-    public init() {}
+    public init(holdSeconds: Double = SignAnswerHandReader.defaultHoldSeconds, needsTheOtherHandOutOfView: Bool = true) {
+        self.holdSeconds = holdSeconds
+        self.needsTheOtherHandOutOfView = needsTheOtherHandOutOfView
+    }
 
     /// 0–1: how far a thumbs up or down has been held, for the panel's ring.
     public func holdProgress(at time: Double) -> Double {
         guard let holdSign, holdSign == .thumbsUp || holdSign == .thumbsDown, !hasAnswered else { return 0 }
-        return min(max((time - holdStartTime) / Self.holdSeconds, 0), 1)
+        return min(max((time - holdStartTime) / holdSeconds, 0), 1)
     }
 
     /// One frame's answering shape (from either hand), with where its wrist was and how long its palm is (any units,
@@ -80,14 +91,16 @@ public struct SignAnswerHandReader: Sendable {
             holdPalmLength = palmLength ?? 0
             return nil
         }
-        guard time - holdStartTime >= Self.holdSeconds else { return nil }
+        guard time - holdStartTime >= holdSeconds else { return nil }
         hasAnswered = true
         return answeringSign == .thumbsUp ? .yes : .no
     }
 
     /// One camera frame: the right hand's shape, else the left's.
     public mutating func observe(frame: SignLandmarkFrame, at time: Double, pictureWidth: Double, pictureHeight: Double) -> SignGuessAnswer? {
-        let hand = Self.answeringHand(in: frame, pictureWidth: pictureWidth, pictureHeight: pictureHeight)
+        let bothHandsInView = SignSide.allCases.allSatisfy { SignFeatures.handIsSeen(in: frame, side: $0) }
+        let hand = needsTheOtherHandOutOfView && bothHandsInView
+            ? nil : Self.answeringHand(in: frame, pictureWidth: pictureWidth, pictureHeight: pictureHeight)
         return observe(sign: hand?.sign, wrist: hand?.wrist, palmLength: hand?.palmLength, at: time)
     }
 

@@ -65,13 +65,17 @@ public struct SignHeadPlace: Equatable, Sendable {
     public var shouldersX: Double
     public var shouldersY: Double
     public var eyeDistance: Double
+    /// Each seen wrist against the shoulders' middle, in head sizes (to tell an answer from a person still signing).
+    public var wristsBySide: [SignSide: HandPoint]
 
-    public init(down: Double, across: Double, shouldersX: Double = 0, shouldersY: Double = 0, eyeDistance: Double = 20) {
+    public init(down: Double, across: Double, shouldersX: Double = 0, shouldersY: Double = 0, eyeDistance: Double = 20,
+                wristsBySide: [SignSide: HandPoint] = [:]) {
         self.down = down
         self.across = across
         self.shouldersX = shouldersX
         self.shouldersY = shouldersY
         self.eyeDistance = eyeDistance
+        self.wristsBySide = wristsBySide
     }
 
     public init?(frame: SignLandmarkFrame, pictureWidth: Double, pictureHeight: Double) {
@@ -93,6 +97,14 @@ public struct SignHeadPlace: Equatable, Sendable {
         shouldersX = shouldersMiddle.0
         shouldersY = shouldersMiddle.1
         self.eyeDistance = eyeDistance
+        var wrists: [SignSide: HandPoint] = [:]
+        for side in SignSide.allCases {
+            let wrist = frame.handJoint(side: side, joint: .wrist)
+            guard SignFeatures.handIsSeen(in: frame, side: side), wrist.isSeen else { continue }
+            let wristPoint = pixels(wrist)
+            wrists[side] = HandPoint(x: (wristPoint.x - shouldersMiddle.0) / eyeDistance, y: (wristPoint.y - shouldersMiddle.1) / eyeDistance)
+        }
+        wristsBySide = wrists
     }
 }
 
@@ -106,12 +118,17 @@ public struct SignHeadGestureSettings: Equatable, Sendable {
     public var windowSeconds = 1.5
     /// One swing: the head moving at least this far (head sizes) one way between two turning points.
     public var leastSwing = 0.25
-    /// A nod or shake needs this many swings (3: down, up, down — "two up-down swings" counting the way back).
-    public var leastSwings = 3
+    /// A nod or shake needs this many swings (4: down, up, down, up — two nods). 3 let body-point jitter on phone
+    /// video through about once every 20 minutes of PopSign signing; 4 with the hands quiet, about once in 30 minutes.
+    public var leastSwings = 4
     /// Across the other way, the head moves at most this share of the gesture's own range.
     public var mostCrossShare = 0.5
     /// The shoulders move at most this share of the head's range (more is the whole body shifting).
     public var mostShoulderShare = 0.5
+    /// Hands quiet: over the gesture, each seen wrist stays within this many head sizes (eye distances). A nod made
+    /// while still signing moves the hands too; a person answering lets them rest. Measured on 419 minutes of other
+    /// people's signing (question-answer-eval).
+    public var mostWristMovement = 0.5
 
     public init() {}
 }
@@ -160,8 +177,10 @@ public struct SignHeadGestureReader: Sendable {
 
         let window = samples.filter { $0.time >= max(armedAt - settings.stillSeconds, time - settings.windowSeconds) }
         guard window.count >= 3 else { return nil }
-        let down = window.map(\.place.down), across = window.map(\.place.across)
-        let shoulderX = window.map(\.place.shouldersX), shoulderY = window.map(\.place.shouldersY)
+        // A median of three frames first: a single frame of body-point jitter (a shoulder or eye seen a third of a head
+        // off for one frame, common on phone video) must not count as a swing.
+        let down = Self.medianOfThree(window.map(\.place.down)), across = Self.medianOfThree(window.map(\.place.across))
+        let shoulderX = Self.medianOfThree(window.map(\.place.shouldersX)), shoulderY = Self.medianOfThree(window.map(\.place.shouldersY))
         let eyeDistances = window.map(\.place.eyeDistance).sorted()
         let headSize = max(eyeDistances[eyeDistances.count / 2], 1)
         let downRange = down.max()! - down.min()!, acrossRange = across.max()! - across.min()!
@@ -176,10 +195,37 @@ public struct SignHeadGestureReader: Sendable {
         guard let seen else { return nil }
         let swingCount = seen == .nod ? downSwings : acrossSwings
         let gestureRange = seen == .nod ? downRange : acrossRange
-        guard swingCount >= settings.leastSwings, shoulderRange <= settings.mostShoulderShare * gestureRange else { return nil }
+        guard swingCount >= settings.leastSwings, shoulderRange <= settings.mostShoulderShare * gestureRange,
+              Self.handsWereQuiet(window.map(\.place), mostMovement: settings.mostWristMovement) else { return nil }
         hasAnswered = true
         gestureBeingSeen = nil
         return seen
+    }
+
+    /// Each value replaced by the median of itself and its two neighbours (the ends kept as they are).
+    static func medianOfThree(_ values: [Double]) -> [Double] {
+        guard values.count >= 3 else { return values }
+        var smoothed = values
+        for index in 1..<(values.count - 1) {
+            let three = [values[index - 1], values[index], values[index + 1]].sorted()
+            smoothed[index] = three[1]
+        }
+        return smoothed
+    }
+
+    /// True when every wrist seen during the gesture stayed within `mostMovement` head sizes (both directions).
+    static func handsWereQuiet(_ places: [SignHeadPlace], mostMovement: Double) -> Bool {
+        for side in SignSide.allCases {
+            let wrists = places.compactMap { $0.wristsBySide[side] }
+            guard let first = wrists.first else { continue }
+            var lowestX = first.x, highestX = first.x, lowestY = first.y, highestY = first.y
+            for wrist in wrists {
+                lowestX = min(lowestX, wrist.x); highestX = max(highestX, wrist.x)
+                lowestY = min(lowestY, wrist.y); highestY = max(highestY, wrist.y)
+            }
+            if highestX - lowestX > mostMovement || highestY - lowestY > mostMovement { return false }
+        }
+        return true
     }
 
     /// How many swings of at least `least` the values make (moves between turning points, with hysteresis).
@@ -223,10 +269,14 @@ public struct SignHeadGestureReader: Sendable {
 /// and ring (3); all four with the thumb held in (4). The thumb out with all four is an open hand, not 4.
 public struct SignFingerCountReader: Sendable {
     public static let ignoredSecondsAtTheStart = 0.5
-    /// Held this long, still, to pick.
-    public static let holdSeconds = 0.5
+    /// Held this long, still, to pick (the default of `holdSeconds`). Finger-spelling holds letters that look like
+    /// counts (D, V, W, B): at 0.5 s a waiting pick row was picked from 3.4 to 3.9 times a minute of FSboard
+    /// finger-spelling, at 1.5 s 0.04 a minute (question-answer-eval, docs/SIGN-LANGUAGE.md).
+    public static let defaultHoldSeconds = 1.5
     public static let stillnessInPalms = 0.35
 
+    /// Held this long, still, to pick.
+    public var holdSeconds: Double
     private var firstFrameTime: Double?
     private var isArmed = false
     private var holdCount: Int?
@@ -238,7 +288,9 @@ public struct SignFingerCountReader: Sendable {
     /// The count being held now (for the panel), nil when none.
     public private(set) var countBeingHeld: Int?
 
-    public init() {}
+    public init(holdSeconds: Double = SignFingerCountReader.defaultHoldSeconds) {
+        self.holdSeconds = holdSeconds
+    }
 
     /// The number of fingers a hand holds up (1–4), nil for any other shape.
     public static func fingerCount(of pose: HandPose) -> Int? {
@@ -256,7 +308,7 @@ public struct SignFingerCountReader: Sendable {
 
     public func holdProgress(at time: Double) -> Double {
         guard holdCount != nil, !hasPicked else { return 0 }
-        return min(max((time - holdStartTime) / Self.holdSeconds, 0), 1)
+        return min(max((time - holdStartTime) / holdSeconds, 0), 1)
     }
 
     /// One frame's finger count (nil for none), with its wrist and palm length when known. Returns the count once,
@@ -288,7 +340,7 @@ public struct SignFingerCountReader: Sendable {
             holdPalmLength = palmLength ?? 0
             return nil
         }
-        guard time - holdStartTime >= Self.holdSeconds else { return nil }
+        guard time - holdStartTime >= holdSeconds else { return nil }
         hasPicked = true
         countBeingHeld = nil
         return usable

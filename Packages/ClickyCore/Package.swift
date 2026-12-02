@@ -11,7 +11,8 @@ let package = Package(
         .executable(name: "fingerspell-eval", targets: ["fingerspell-eval"]),
         .executable(name: "sign-extract", targets: ["sign-extract"]),
         .executable(name: "sign-eval", targets: ["sign-eval"]),
-        .executable(name: "quick-command-eval", targets: ["quick-command-eval"])
+        .executable(name: "quick-command-eval", targets: ["quick-command-eval"]),
+        .executable(name: "question-answer-eval", targets: ["question-answer-eval"])
     ],
     dependencies: [
         // Whiteboard math rendering (MTMathImage). Pinned; see docs/v2/PENDING_LIVE_TESTS.md (P4).
@@ -34,6 +35,9 @@ let package = Package(
         // How often the hand quick commands fire by mistake while people sign: landmark clips through the app's detector:
         // `swift run -c release quick-command-eval --name popsign --manifest m.csv --clips <folder> --sample 300`.
         .executableTarget(name: "quick-command-eval", dependencies: ["ClickyCore"]),
+        // How often a waiting sign question would be answered by mistake (nod, shake, fingers, thumbs) while people sign:
+        // `swift run -c release question-answer-eval --name popsign --manifest m.csv --clips <folder> --sample 2000`.
+        .executableTarget(name: "question-answer-eval", dependencies: ["ClickyCore"]),
         .testTarget(name: "ClickyCoreTests", dependencies: ["ClickyCore"], exclude: ["Fixtures", "Goldens"])
     ],
     swiftLanguageModes: [.v5]
