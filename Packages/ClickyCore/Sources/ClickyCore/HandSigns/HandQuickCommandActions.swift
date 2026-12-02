@@ -25,13 +25,22 @@ public struct HandQuickCommandSituation: Equatable, Sendable {
     /// Sign to text has words on the line, not yet sent.
     public var signedLineHasWords: Bool
     public var handsFreeSessionIsOn: Bool
+    /// Vello is speaking, thinking or doing steps: something a stop would stop.
+    public var velloIsBusy: Bool
 
-    public init(mode: HandSignMode, questionIsWaiting: Bool = false, signedLineHasWords: Bool = false, handsFreeSessionIsOn: Bool = false) {
+    public init(mode: HandSignMode, questionIsWaiting: Bool = false, signedLineHasWords: Bool = false, handsFreeSessionIsOn: Bool = false,
+                velloIsBusy: Bool = false) {
         self.mode = mode
         self.questionIsWaiting = questionIsWaiting
         self.signedLineHasWords = signedLineHasWords
         self.handsFreeSessionIsOn = handsFreeSessionIsOn
+        self.velloIsBusy = velloIsBusy
     }
+
+    /// A held fist is common in signing (it is several finger-spelled letters), and fired stop 0.13 times a minute while
+    /// other people signed (0.23 while finger-spelling). So it counts as stop only while there is something to stop:
+    /// Vello speaking, thinking or doing steps, or a question waiting. Otherwise it is just part of the signing.
+    public var hasSomethingToStop: Bool { velloIsBusy || questionIsWaiting }
 }
 
 public enum HandQuickCommandEffect: Equatable, Sendable {
@@ -81,6 +90,11 @@ public enum HandQuickCommandActions {
         case undoKeys: return "Undo"
         default: return combo.displayText
         }
+    }
+
+    /// False when the gesture means nothing now and is left to the signing (only stop, with nothing to stop).
+    public static func isLive(_ command: HandQuickCommand, in situation: HandQuickCommandSituation) -> Bool {
+        command != .stop || situation.hasSomethingToStop
     }
 
     public static func effect(for command: HandQuickCommand, in situation: HandQuickCommandSituation) -> HandQuickCommandEffect {

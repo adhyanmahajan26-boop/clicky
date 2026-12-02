@@ -210,7 +210,7 @@ ClickyCore `HandSigns/HandQuickCommands.swift` (shapes, timing, the book of gest
 | Close (⌘W) | Open hand, fingers pointing down | 1.2 s |
 | No / undo | Thumb down: no to what Vello asks, else take back the last signed word, else ⌘Z | 1.2 s |
 | Yes / send | Thumb up: yes to what Vello asks, else send the signed line | 1.5 s |
-| Stop (like Esc) | Fist | 1.2 s |
+| Stop (like Esc), only while there is something to stop | Fist | 1.2 s |
 | Listen / done | Open hand, fingers up (starts a hands-free session; again ends it) | 1.6 s (waits for a squeeze) |
 
 Every gesture needs one hand only in the picture, held still (the hand may drift a third of a palm), and fires once per
@@ -247,8 +247,12 @@ squeeze's fist (0.7 s) were tuned on FSboard test; FSboard val and a train sampl
 | Anything | 0.11 (10) | 0.03 (1) | 0.07 (1) | 0.31 (21) | 0.16 (10) | 0.31 (35) | 0.26 (6) | 0.43 (3) | 0 | 0.208 (87) |
 
 (The tiny never-taught stranger sets, 0.3 and 1.6 minutes, had no fires.) Finger-spelling is the hard case: a fist held
-still is a common letter, so stop fires about once every four minutes of continuous finger-spelling (it was 0.9 a minute
-at a 0.8 s hold). Two-handed signing (INCLUDE) almost never fires anything, since a second hand in the picture ends any
+still is a common letter, so stop fired about once every four minutes of continuous finger-spelling (it was 0.9 a minute
+at a 0.8 s hold). So a fist now counts as stop only while there is something to stop: Vello speaking, thinking or doing
+steps, or a question waiting (`HandQuickCommandSituation.hasSomethingToStop`). The clips above were measured with
+nothing running, the normal state while someone signs a line: under that rule stop fires 0 times in all 419 minutes
+(Anything: 0.074 a minute, 31 fires). While Vello is busy the stop row above still applies, and there a mistaken stop
+only cuts Vello off. Two-handed signing (INCLUDE) almost never fires anything, since a second hand in the picture ends any
 hold. Not measured: how often the gestures are caught when meant, on real people at a Mac camera (no recordings yet);
 the shapes are read on real hands (thumb up shows in 4 % of FSboard's one-hand frames, a fist in 19 %), and every
 gesture fires on made-up hands in the unit tests.

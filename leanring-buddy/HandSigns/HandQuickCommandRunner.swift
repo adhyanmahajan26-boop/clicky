@@ -136,7 +136,9 @@ final class HandQuickCommandRunner: ObservableObject {
             return nil
         }
         let detection = detector.observe(hands: hands, at: time)
-        publishProgress(detector.progress(at: time))
+        let progress = detector.progress(at: time)
+        // A fist with nothing to stop is part of the signing: no hold ring for it.
+        publishProgress(progress.map { HandQuickCommandActions.isLive($0.command, in: currentSituation()) } == false ? nil : progress)
         guard let detection else { return nil }
         // The test profile has no camera: its frames come from `signsFeed` clips, which must never click or send.
         handle(detection, dryRun: TheoProfile.isTest, seenInFrames: true)
@@ -147,6 +149,18 @@ final class HandQuickCommandRunner: ObservableObject {
         if heldCommand != progress?.command { heldCommand = progress?.command }
         let fraction = progress?.fraction ?? 0
         if abs(fraction - heldFraction) > 0.02 || (fraction == 0) != (heldFraction == 0) { heldFraction = fraction }
+    }
+
+    /// What is going on now, for what a gesture means.
+    private func currentSituation() -> HandQuickCommandSituation {
+        let companionManager = controller.companionManagerForQuickCommands
+        return HandQuickCommandSituation(
+            mode: controller.mode,
+            questionIsWaiting: (companionManager?.actionTaskController.isAwaitingConfirmation ?? false) || pendingStep != nil,
+            signedLineHasWords: !controller.signedEntries.isEmpty,
+            handsFreeSessionIsOn: companionManager?.isHandsFreeSessionActive ?? false,
+            velloIsBusy: companionManager?.hasSomethingAFistCanStop ?? false
+        )
     }
 
     // MARK: Acting
@@ -164,6 +178,15 @@ final class HandQuickCommandRunner: ObservableObject {
     private func handle(_ detection: HandQuickCommandDetection, dryRun: Bool, seenInFrames: Bool) -> [String: Any] {
         let command = detection.command
         var report: [String: Any] = ["command": command.rawValue, "gesture": detection.gesture.rawValue, "dryRun": dryRun]
+        let situation = currentSituation()
+
+        // A fist with nothing to stop (and no step of our own waiting on it) is part of the signing: it stays on the line
+        // and does nothing.
+        if pendingStep == nil, !HandQuickCommandActions.isLive(command, in: situation) {
+            report["outcome"] = "nothing to stop"
+            recordFire(report)
+            return report
+        }
 
         // In Sign to text the reader may have read the gesture as a sign: it comes off the line (Vello's own line, so
         // a dry run does it too).
@@ -191,13 +214,6 @@ final class HandQuickCommandRunner: ObservableObject {
             return report
         }
 
-        let companionManager = controller.companionManagerForQuickCommands
-        let situation = HandQuickCommandSituation(
-            mode: controller.mode,
-            questionIsWaiting: companionManager?.actionTaskController.isAwaitingConfirmation ?? false,
-            signedLineHasWords: !controller.signedEntries.isEmpty,
-            handsFreeSessionIsOn: companionManager?.isHandsFreeSessionActive ?? false
-        )
         let effect = HandQuickCommandActions.effect(for: command, in: situation)
         report["effect"] = Self.describe(effect)
 

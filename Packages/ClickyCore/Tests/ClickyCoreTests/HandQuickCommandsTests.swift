@@ -494,4 +494,17 @@ struct HandQuickCommandsTests {
 extension HandQuickCommandDetector {
     /// The last frame time seen, for tests that chain feeds.
     var lastTimeForTests: Double { currentRun?.lastSeenTime ?? earlierRuns.last?.lastSeenTime ?? -1.0 / 30 }
+    @Test func aFistIsStopOnlyWhileThereIsSomethingToStop() {
+        // Nothing running: a fist is part of the signing (it is several finger-spelled letters).
+        #expect(!HandQuickCommandActions.isLive(.stop, in: HandQuickCommandSituation(mode: .signs)))
+        #expect(!HandQuickCommandActions.isLive(.stop, in: HandQuickCommandSituation(mode: .control, signedLineHasWords: true, handsFreeSessionIsOn: true)))
+        // Vello speaking, thinking or doing steps, or a question waiting: a fist stops it.
+        #expect(HandQuickCommandActions.isLive(.stop, in: HandQuickCommandSituation(mode: .signs, velloIsBusy: true)))
+        #expect(HandQuickCommandActions.isLive(.stop, in: HandQuickCommandSituation(mode: .control, questionIsWaiting: true)))
+        // Every other gesture is always live.
+        for command in HandQuickCommand.allCases where command != .stop {
+            #expect(HandQuickCommandActions.isLive(command, in: HandQuickCommandSituation(mode: .signs)))
+        }
+    }
+
 }

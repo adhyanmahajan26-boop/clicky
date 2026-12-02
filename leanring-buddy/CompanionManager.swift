@@ -2153,6 +2153,14 @@ final class CompanionManager: ObservableObject {
     /// Debug inbox: the newest history entry, and Esc as if pressed.
     var lastHistoryEntryForDebug: String? { conversationHistory.last?.assistantResponse }
     func handleEscapeKeyPressedForDebug() { handleEscapeKeyPressed() }
+    /// Vello is speaking, thinking or doing steps: a fist held up to the camera only counts as stop then (otherwise a
+    /// fist is part of signing).
+    var hasSomethingAFistCanStop: Bool {
+        speechOutputClient.isPlaying || (speechOutputClient.activeCoordinator?.isSpeaking ?? false)
+            || voiceState == .processing || voiceState == .responding
+            || actionTaskController.isActive
+    }
+
     /// A fist held up to the camera (hand signs): the same stop as Escape.
     func stopEverythingLikeEscape() {
         // Vello's steps on a call stop too (the Escape key stops them by itself, as any key press does; a fist doesn't).
