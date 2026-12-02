@@ -155,9 +155,10 @@ struct HandSignPanelView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("🖐").font(.system(size: 14))
+            Text("🖐").font(.system(size: 14)).accessibilityHidden(true)
             Text("Hand signs").font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
             Circle().fill(controller.isRunning ? Color.green : Color.gray).frame(width: 6, height: 6)
+                .accessibilityElement().accessibilityLabel(controller.isRunning ? "Camera on" : "Camera off")
             Spacer(minLength: 4)
             Button {
                 controller.showsCameraPicture.toggle()
@@ -168,6 +169,7 @@ struct HandSignPanelView: View {
             }
             .buttonStyle(.plain).pointerCursor()
             .help(controller.showsCameraPicture ? "Hide the camera picture (signs still work)" : "Show the camera picture")
+            .accessibilityLabel(controller.showsCameraPicture ? "Hide the camera picture" : "Show the camera picture")
             Button {
                 controller.switchOffFromPanel()
             } label: {
@@ -176,6 +178,7 @@ struct HandSignPanelView: View {
             }
             .buttonStyle(.plain).pointerCursor()
             .help("Turn hand signs off")
+            .accessibilityLabel("Turn hand signs off")
         }
     }
 
@@ -271,6 +274,9 @@ struct HandSignPanelView: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(Capsule().fill(Color.black.opacity(0.55)))
+        // VoiceOver reads the words, not the emoji in the ring.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chipWords)
     }
 
     private var chipSymbol: String {
@@ -409,6 +415,8 @@ struct HandSignPanelView: View {
         }
         .buttonStyle(.plain).pointerCursor()
         .help("Read \(language.fullName)")
+        .accessibilityLabel(language.fullName)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
     /// A dot that lights while a sign is being made, and the words for it.
@@ -421,6 +429,7 @@ struct HandSignPanelView: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundColor(.white.opacity(0.7))
         }
+        .accessibilityElement(children: .combine)
     }
 
     /// Each word as a chip, newest on the right, scrolled so the newest shows.
@@ -472,6 +481,7 @@ struct HandSignPanelView: View {
                 .padding(.horizontal, 9).padding(.vertical, 3)
                 .background(Capsule().strokeBorder(Color.white.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                 .help("A sign I wasn't sure of. It won't be sent.")
+                .accessibilityLabel("Unclear sign")
         }
     }
 
@@ -521,6 +531,8 @@ struct HandSignPanelView: View {
                 }
                 .buttonStyle(.plain).pointerCursor()
                 .help(mode.detail)
+                .accessibilityLabel(mode.displayName)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
     }

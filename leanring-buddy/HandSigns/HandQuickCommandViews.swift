@@ -26,6 +26,7 @@ struct HandQuickCommandsStrip: View {
         if runner.isActive(in: mode) {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised").font(.system(size: 11, weight: .semibold)).foregroundColor(.white.opacity(0.6))
+                    .accessibilityHidden(true)
                 Text(statusWords)
                     .font(TheoType.caption)
                     .foregroundColor(runner.pendingStep != nil ? Self.ringColor : .white.opacity(0.75))

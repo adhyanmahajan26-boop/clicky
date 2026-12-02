@@ -67,7 +67,7 @@ struct HandSignSettingsSection: View {
             }
             RowDivider()
             SettingRow(title: "Spell to text: send to", detail: controller.destination.detail) {
-                Picker("Send to", selection: $controller.destination) {
+                Picker("Spell to text: send to", selection: $controller.destination) {
                     ForEach(SpelledTextDestination.allCases, id: \.self) { destination in Text(Self.destinationName(destination)).tag(destination) }
                 }
                 .labelsHidden().frame(width: 220)
@@ -87,7 +87,7 @@ struct HandSignSettingsSection: View {
             }
             RowDivider()
             SettingRow(title: "Sign to text: send to", detail: controller.signsDestination.detail) {
-                Picker("Send to", selection: $controller.signsDestination) {
+                Picker("Sign to text: send to", selection: $controller.signsDestination) {
                     ForEach(SpelledTextDestination.allCases, id: \.self) { destination in Text(Self.destinationName(destination)).tag(destination) }
                 }
                 .labelsHidden().frame(width: 220)
@@ -103,6 +103,8 @@ struct HandSignSettingsSection: View {
                 }
                 .pointerCursor()
                 .help("How long your hands rest before the line sends by itself")
+                .accessibilityLabel("Sign to text: send by itself")
+                .accessibilityValue(controller.signsAutoSendSeconds <= 0 ? "Off" : String(format: "After %.1f seconds", controller.signsAutoSendSeconds))
             }
             RowDivider()
             HandQuickCommandsSettingsRows(runner: controller.quickCommands)
@@ -165,6 +167,7 @@ struct HandSignSettingsSection: View {
                 TextField("Letter or word", text: $signToTeach)
                     .theoField().frame(width: 140)
                     .onSubmit { controller.startTeaching(label: signToTeach) }
+                    .accessibilityLabel("Letter or word to teach")
                 Button(controller.teachingLabel == nil ? "Teach" : "Stop") {
                     if controller.teachingLabel == nil {
                         controller.startTeaching(label: signToTeach)
@@ -182,6 +185,7 @@ struct HandSignSettingsSection: View {
         HStack(spacing: 12) {
             Text(taughtSign.label.count == 1 ? taughtSign.label.uppercased() : "★")
                 .font(.system(size: 16, weight: .bold)).frame(width: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(taughtSign.label).font(TheoType.body).foregroundColor(DS.Colors.textPrimary)
                 Text("\(taughtSign.handCount == 2 ? "Two hands" : "One hand"), shown \(taughtSign.examples.count) times")
@@ -191,13 +195,14 @@ struct HandSignSettingsSection: View {
             Button("Forget") { controller.forgetTaughtSign(label: taughtSign.label) }
                 .pointerCursor()
                 .help("Forget this taught sign")
+                .accessibilityLabel("Forget the taught sign \(taughtSign.label)")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
     }
 
     private func signRow(_ sign: HandSign) -> some View {
         HStack(spacing: 12) {
-            Text(sign.emoji).font(.system(size: 20)).frame(width: 28)
+            Text(sign.emoji).font(.system(size: 20)).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(sign.displayName).font(TheoType.body).foregroundColor(DS.Colors.textPrimary)
                 Text(controlModeWords(for: sign)).font(TheoType.caption).foregroundColor(DS.Colors.textTertiary)
@@ -209,6 +214,7 @@ struct HandSignSettingsSection: View {
             }))
             .theoField().frame(width: 200)
             .help("What Speak for me says for this sign. Leave it empty to say nothing.")
+            .accessibilityLabel("What Speak for me says for \(sign.displayName)")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
     }
