@@ -383,3 +383,22 @@ def test_lower_body_hides_hips_always_and_elbows_or_body_wrists_sometimes():
         features = compute_features(out, 16 / 9, 1.0)
         assert (features[:, 88 + 2 * 11 : 88 + 2 * 13] == 0).all()
     assert 50 < elbows_hidden < 90 and 30 < body_wrists_hidden < 70
+
+
+def test_hands_only_hides_every_body_point_and_keeps_the_hands():
+    from signs.augment import augment_clip_and_picture
+    from signs.landmarks import BODY_POINT_COUNT, BODY_START
+    clip = _whole_body_signer()
+    settings = AugmentSettings(**{name: 0 for name in (
+        "mirror_probability", "rotation_probability", "scale_probability", "x_stretch_probability",
+        "shift_probability", "jitter_probability", "time_scale_probability", "trim_probability",
+        "hand_drop_probability", "frame_drop_probability", "joint_drop_probability")}).with_camera_changes(["hands_only"], 1.0)
+    assert settings.hands_only_probability == 0.25
+    hidden = 0
+    for seed in range(100):
+        out, _ = augment_clip_and_picture(clip, np.random.default_rng(seed), settings, 16 / 9)
+        if (out[:, BODY_START:BODY_START + BODY_POINT_COUNT] == 0).all():
+            hidden += 1
+            np.testing.assert_allclose(out[:, RIGHT_HAND_START:RIGHT_HAND_START + 21], clip[:, RIGHT_HAND_START:RIGHT_HAND_START + 21])
+    assert 10 <= hidden <= 45
+    assert AugmentSettings().hands_only_probability == 0

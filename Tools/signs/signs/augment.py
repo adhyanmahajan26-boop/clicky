@@ -12,6 +12,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from .landmarks import (
+    BODY_POINT_COUNT,
+    BODY_START,
     CONFIDENCE,
     HAND_JOINT_COUNT,
     LEFT_BODY_WRIST,
@@ -109,17 +111,22 @@ class AugmentSettings:
     lower_body_probability: float = 0.0
     elbow_hide_chance: float = 0.7
     body_wrist_hide_chance: float = 0.5
+    # Hands only: every body point (face, shoulders, elbows, body wrists, hips) unseen for the whole clip, as in a
+    # dataset filmed or extracted with hands only (isl-emergency). On for every word, so "no body" can't tell a word.
+    hands_only_probability: float = 0.0
 
     def with_camera_changes(self, names: list[str], probability: float = 0.5) -> "AugmentSettings":
-        """A copy with the named camera changes turned on: framing, hold, gaps, lower_body."""
+        """A copy with the named camera changes turned on: framing, hold, gaps, lower_body, hands_only. hands_only
+        gets a quarter of `probability` (it removes the most)."""
         import dataclasses
 
         changes = {"framing": "framing_probability", "hold": "hold_probability", "gaps": "gaps_probability",
-                   "lower_body": "lower_body_probability"}
+                   "lower_body": "lower_body_probability", "hands_only": "hands_only_probability"}
         unknown = [name for name in names if name not in changes]
         if unknown:
             raise ValueError(f"unknown camera changes {unknown}; choose from {sorted(changes)}")
-        return dataclasses.replace(self, **{changes[name]: probability for name in names})
+        return dataclasses.replace(self, **{changes[name]: probability / 4 if name == "hands_only" else probability
+                                            for name in names})
 
     def with_person_changes(self, names: list[str], probability: float = 0.5) -> "AugmentSettings":
         """A copy with the named person-changes turned on: bones, hand_turn, perspective, time_warp, camera_turn,
@@ -633,6 +640,8 @@ def augment_clip_and_picture(
                              ((LEFT_BODY_WRIST, RIGHT_BODY_WRIST), settings.body_wrist_hide_chance)):
             hidden += [point for point in pair if generator.random() < chance]
         augmented = hide_points(augmented, hidden)
+    if _happens(generator, settings.hands_only_probability):
+        augmented = hide_points(augmented, range(BODY_START, BODY_START + BODY_POINT_COUNT))
     if generator.random() < settings.jitter_probability:
         augmented = jitter_joints(
             augmented,
