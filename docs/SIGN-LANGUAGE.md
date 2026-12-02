@@ -233,17 +233,18 @@ squeeze's fist (0.7 s) were tuned on FSboard test; FSboard val and a train sampl
 | Command | PopSign test (2000 clips, 92 min) | INCLUDE test (35 min) | INCLUDE val (15 min) | FSboard test, tuned on (68 min) | FSboard val (62 min) | FSboard train sample (113 min) | FSboard Apple (23 min) | ASL strangers (7 min) | ISL strangers (1.5 min) | All (419 min) |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Click | 0 | 0 | 0 | 0 | 0.02 (1) | 0.01 (1) | 0 | 0 | 0 | 0.005 (2) |
-| Double click | 0 | 0 | 0 | 0 | 0.02 (1) | 0 | 0 | 0 | 0 | 0.002 (1) |
+| Double click | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Type to Vello | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Scroll up | 0.05 (5) | 0 | 0 | 0.04 (3) | 0.05 (3) | 0.04 (5) | 0 | 0.14 (1) | 0 | 0.041 (17) |
+| Scroll up | 0.05 (5) | 0 | 0 | 0.04 (3) | 0.03 (2) | 0.04 (5) | 0 | 0.14 (1) | 0 | 0.038 (16) |
 | Scroll down | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Switch app | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Back | 0.02 (2) | 0.03 (1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.007 (3) |
 | Close | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | No / undo | 0 | 0 | 0.07 (1) | 0 | 0 | 0 | 0 | 0 | 0 | 0.002 (1) |
 | Yes / send | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.14 (1) | 0 | 0.002 (1) |
-| Stop | 0.03 (3) | 0 | 0 | 0.23 (16) | 0.13 (8) | 0.25 (28) | 0.26 (6) | 0.29 (2) | 0 | 0.150 (63) |
+| Stop | 0.03 (3) | 0 | 0 | 0.22 (15) | 0.10 (6) | 0.23 (26) | 0.26 (6) | 0 | 0 | 0.134 (56) |
 | Listen / done | 0 | 0 | 0 | 0.04 (3) | 0.02 (1) | 0.03 (3) | 0 | 0.14 (1) | 0 | 0.019 (8) |
+| Anything | 0.11 (10) | 0.03 (1) | 0.07 (1) | 0.31 (21) | 0.16 (10) | 0.31 (35) | 0.26 (6) | 0.43 (3) | 0 | 0.208 (87) |
 
 (The tiny never-taught stranger sets, 0.3 and 1.6 minutes, had no fires.) Finger-spelling is the hard case: a fist held
 still is a common letter, so stop fires about once every four minutes of continuous finger-spelling (it was 0.9 a minute
