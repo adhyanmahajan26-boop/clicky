@@ -8,7 +8,9 @@ struct SignedLinePromptSectionTests {
         let section = SignedLinePromptSection.text(language: .asl, place: .velloChat, confirmedByYes: false)
         #expect(section.contains("American Sign Language"))
         #expect(section.contains("sign glosses"))
-        #expect(section.contains("ME WANT OPEN SAFARI"))
+        #expect(section.contains("ME WANT OPEN NOTES"))
+        // Never an app a tier rule looks for in the owner's words.
+        #expect(!section.lowercased().contains("safari") && !section.lowercased().contains("netflix"))
         #expect(section.contains("can miss or misread words"))
         #expect(section.contains("Read what they mean"))
         #expect(section.contains("ask one short yes/no question"))

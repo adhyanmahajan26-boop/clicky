@@ -5,7 +5,9 @@
 //  What Vello's brain is told on top of a turn whose words came from Sign to text, and only then: the words are sign
 //  glosses from a camera reader, so read the intent; ask one yes/no question when unsure; answer in short written words
 //  (the person may not hear); "this", "that" and "here" mean what the pointer is on. It goes with that one turn (not in
-//  the bots' standing instructions), so the bots' wording and `personaRevision` don't change. Pure Foundation.
+//  the bots' standing instructions), so the bots' wording and `personaRevision` don't change. It goes in the brain's
+//  prompt only, never in the owner's words that action tiers read (its examples name no app a tier rule looks for).
+//  Pure Foundation.
 //
 
 import Foundation
@@ -25,13 +27,13 @@ public enum SignedLinePromptSection {
     public static func text(language: SignLanguage, place: SignedLineBrainPlace, confirmedByYes: Bool) -> String {
         var sentences: [String] = [
             "This message was signed, not typed or spoken: a camera reader turned \(language.fullName) into sign glosses " +
-                "(sign words in signing order, like ME WANT OPEN SAFARI), and it can miss or misread words.",
+                "(sign words in signing order, like ME WANT OPEN NOTES), and it can miss or misread words.",
             "Read what they mean, not the exact words."
         ]
         if confirmedByYes {
             sentences.append("The reader wasn't sure, so it asked them, and they said yes to these words: take them as meant.")
         } else {
-            sentences.append("If you can't tell what they want, ask one short yes/no question (like \"Open Safari?\") and do nothing until they say yes.")
+            sentences.append("If you can't tell what they want, ask one short yes/no question (like \"Open Notes?\") and do nothing until they say yes.")
         }
         sentences.append("Answer in short, plain written words on screen: they may not hear, so never rely on voice alone.")
         switch place {
