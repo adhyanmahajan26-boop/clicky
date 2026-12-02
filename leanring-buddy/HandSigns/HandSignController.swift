@@ -128,6 +128,9 @@ final class HandSignController: ObservableObject {
     @Published private(set) var lastLine = ""
     /// Why the camera isn't on, in words for the owner.
     @Published private(set) var problem: String?
+    /// What to change about the camera picture in the sign modes (move back, more light), nil when it's fine.
+    @Published private(set) var cameraAdvice: SignCameraAdvice?
+    private var cameraFramingAdvisor = SignCameraFramingAdvisor()
     @Published var mode: HandSignMode = HandSignController.savedMode {
         didSet {
             guard mode != oldValue else { return }
@@ -172,6 +175,8 @@ final class HandSignController: ObservableObject {
         didSet { Self.savedDestination = destination }
     }
     @Published private(set) var taughtSigns: TaughtSignBook = HandSignController.savedTaughtSigns
+    /// Sign to text's taught signs and the "Teach Vello your commands" walk-through (SignCommandTeaching.swift).
+    let commandTeacher = SignCommandTeacher()
     /// While teaching: the sign being taught and how many examples were taken.
     @Published private(set) var teachingLabel: String?
     @Published private(set) var teachingExamplesTaken = 0
@@ -323,10 +328,9 @@ final class HandSignController: ObservableObject {
         showsFirstRunTips = false
     }
 
-    /// "Teach Vello your commands" on the first-run tips. For now it opens Settings › Accessibility, where signs are
-    /// taught and each sign's words are set; a teaching flow of its own will replace this.
+    /// "Teach Vello your commands" on the first-run tips: the walk-through on the panel (SignCommandTeaching.swift).
     func openCommandTeaching() {
-        TheoSettingsWindowController.show(section: .accessibility)
+        startCommandTeaching()
     }
 
     static let pointerAssistantIsOffProblem = "Pointer Assistant is off. Turn it on in Settings › Products (Spell to text and Sign to text work without it)."
@@ -346,6 +350,7 @@ final class HandSignController: ObservableObject {
         holdTracker.reset()
         spellingSession.reset()
         stopTeaching()
+        commandTeacher.stop()
         seenSpellingLabel = nil
         handIsVisible = false
         seenSign = nil
@@ -497,7 +502,17 @@ final class HandSignController: ObservableObject {
     private func resetSignReading() {
         signReader = Self.makeSignReader(language: signLanguage)
         recentSignFrameTimes = []
+        cameraFramingAdvisor.reset()
+        if cameraAdvice != nil { cameraAdvice = nil }
         publishSignState(at: nil)
+    }
+
+    /// Feeds the camera advisor and shows its line when it changes.
+    private func adviseOnCameraFraming(_ frame: SignLandmarkFrame, at frameTime: Double, pictureWidth: Int, pictureHeight: Int) {
+        cameraFramingAdvisor.pictureWidth = Float(pictureWidth)
+        cameraFramingAdvisor.pictureHeight = Float(pictureHeight)
+        let advice = cameraFramingAdvisor.observe(frame, at: frameTime)
+        if advice != cameraAdvice { cameraAdvice = advice }
     }
 
     private func handleSignFrame(_ frame: SignLandmarkFrame, at frameTime: Double, pictureWidth: Int, pictureHeight: Int) {
@@ -507,6 +522,7 @@ final class HandSignController: ObservableObject {
             return
         }
         guard mode == .signs else { return }
+        adviseOnCameraFraming(frame, at: frameTime, pictureWidth: pictureWidth, pictureHeight: pictureHeight)
         let handIsInThePicture = SignFeatures.handIsSeen(in: frame, side: .right) || SignFeatures.handIsSeen(in: frame, side: .left)
         if handIsVisible != handIsInThePicture { handIsVisible = handIsInThePicture }
         recentSignFrameTimes.append(frameTime)
@@ -538,7 +554,9 @@ final class HandSignController: ObservableObject {
         case .tooShortToCount:
             break
         case .readingNeeded(let job):
-            signScoringWorker.read(job, settings: signReader.readingSettings) { [weak self] outcome in
+            signScoringWorker.read(job, settings: signReader.readingSettings,
+                                   taughtSigns: commandTeacher.readingMatcher(for: signLanguage),
+                                   keepsTaughtSignQuery: commandTeacher.isTakingExamples) { [weak self] outcome in
                 MainActor.assumeIsolated { self?.finishSignReading(outcome) }
             }
         case .read(let entry):
@@ -551,6 +569,11 @@ final class HandSignController: ObservableObject {
     }
 
     private func finishSignReading(_ outcome: SignStretchOutcome) {
+        if let keptAsExample = commandTeacher.takeExampleIfTeaching(outcome, language: signLanguage) {
+            _ = signReader.finishReading(keptAsExample)  // while teaching, nothing goes on the line
+            publishSignState(at: signReader.lastFrameTime)
+            return
+        }
         for event in signReader.finishReading(outcome) {
             handleSignEvent(event)
         }

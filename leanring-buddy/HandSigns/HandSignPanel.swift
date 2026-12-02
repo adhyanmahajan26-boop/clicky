@@ -122,12 +122,15 @@ struct HandSignPanelView: View {
             } else {
                 statusLine
             }
+            if let cameraAdvice = controller.cameraAdvice {
+                cameraAdviceLine(cameraAdvice)
+            }
             modePicker
             if controller.mode == .spell {
                 spellingArea
             }
             if controller.mode == .signs {
-                signsArea
+                SignCommandTeachingSwitch(teacher: controller.commandTeacher, readingArea: signsArea)
             }
             Text(controller.lastLine.isEmpty ? " " : controller.lastLine)
                 .font(.system(size: modeHasATextArea ? 12 : 18, weight: .semibold))
@@ -208,7 +211,7 @@ struct HandSignPanelView: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain).pointerCursor()
-            .help("Opens Settings › Accessibility")
+            .help("Teach 20 commands here on the panel, 3 signs each")
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -216,10 +219,27 @@ struct HandSignPanelView: View {
     }
 
     static let firstRunTipLines = [
-        "Sit back so your head and shoulders show.",
+        "Sit about an arm's length back, so the camera sees your hands down to your waist.",
+        "Tilt the screen down a little if your hands leave the picture.",
         "Sign one sign at a time.",
         "Rest your hands between signs."
     ]
+
+    /// What to change about the camera picture (SignCameraFramingAdvisor): move back, more light, and the like.
+    private func cameraAdviceLine(_ advice: SignCameraAdvice) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "camera.viewfinder").font(.system(size: 12, weight: .semibold)).foregroundColor(Self.ringColor)
+            Text(advice.line)
+                .font(TheoType.caption)
+                .foregroundColor(.white)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Self.ringColor.opacity(0.18)))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Camera: \(advice.line)")
+    }
 
     private var cameraPicture: some View {
         ZStack(alignment: .bottomLeading) {
