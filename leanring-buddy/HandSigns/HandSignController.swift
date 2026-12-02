@@ -541,6 +541,7 @@ final class HandSignController: ObservableObject {
     private func observeSignFrame(_ frame: SignLandmarkFrame, at frameTime: Double) {
         // While Sign to text asks yes or no, a held thumbs up or down answers it; nothing is read as a sign.
         if SignGuessAsker.shared.takesFrame(frame, at: frameTime, pictureWidth: Int(signReader.pictureWidth), pictureHeight: Int(signReader.pictureHeight)) {
+            quickCommands.framesWentElsewhere()
             return
         }
         let events = signReader.observe(frame, at: frameTime)

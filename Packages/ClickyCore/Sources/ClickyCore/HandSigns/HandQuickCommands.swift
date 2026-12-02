@@ -511,6 +511,9 @@ public struct HandQuickCommandDetector: Sendable {
     private var lastFireTime: Double?
     /// The squeeze that fired: its fist run's start, so the same fist can't fire again.
     private var lastSqueezeFistStart: Double?
+    /// Set by `waitForRelease()`: the next shape seen counts as already used, so a hand still held from elsewhere must
+    /// change shape (or go) before anything fires.
+    private var nextRunIsAlreadyUsed = false
 
     static let earlierRunsKept = 8
     /// A run shorter than this is a hand passing between shapes, not a shape.
@@ -526,6 +529,14 @@ public struct HandQuickCommandDetector: Sendable {
         earlierRuns = []
         lastFireTime = nil
         lastSqueezeFistStart = nil
+        nextRunIsAlreadyUsed = false
+    }
+
+    /// The frames went elsewhere for a while (Sign to text's yes / no question took a thumb): forget the holds, and
+    /// treat the shape the hand comes back with as used, so a thumb held to answer can't then also send.
+    public mutating func waitForRelease() {
+        reset()
+        nextRunIsAlreadyUsed = true
     }
 
     /// The shape being held right now, if any.
@@ -544,6 +555,8 @@ public struct HandQuickCommandDetector: Sendable {
     /// One frame: the hands seen (any number, y up, any units as long as x and y match). Returns a command when this
     /// frame completes its gesture.
     public mutating func observe(hands: [HandPose], at time: Double) -> HandQuickCommandDetection? {
+        // Frames that stopped coming for longer than a blink (the camera paused, frames taken elsewhere) end a hold.
+        if let run = currentRun, time - run.lastSeenTime > settings.bridgedGapSeconds { endCurrentRun() }
         let handsWithAPalm = hands.filter { $0[.wrist] != nil && $0[.middleMCP] != nil }
         let shapeAndHand: (HandQuickShape, HandPose)?
         if settings.needsOnlyOneHand && handsWithAPalm.count > 1 {
@@ -557,8 +570,9 @@ public struct HandQuickCommandDetector: Sendable {
         }
 
         guard let (shape, hand) = shapeAndHand else {
-            // No shape: a short gap keeps the run (Vision unsure for a frame), a longer one ends it.
-            if let run = currentRun, time - run.lastSeenTime > settings.bridgedGapSeconds { endCurrentRun() }
+            // No shape: a short gap keeps the run (Vision unsure for a frame); a longer one ended it above, on its
+            // next frame. A hand gone or unread lets go of a shape held from elsewhere.
+            if currentRun == nil { nextRunIsAlreadyUsed = false }
             return nil
         }
 
@@ -580,8 +594,11 @@ public struct HandQuickCommandDetector: Sendable {
                 currentRun = run
             }
         } else {
+            let isAlreadyUsed = nextRunIsAlreadyUsed && currentRun == nil
+            nextRunIsAlreadyUsed = false
             endCurrentRun()
-            currentRun = ShapeRun(shape: shape, startTime: time, lastSeenTime: time, anchor: centre, palmLength: palmLength, latestCentre: centre)
+            currentRun = ShapeRun(shape: shape, startTime: time, lastSeenTime: time, anchor: centre, palmLength: palmLength, latestCentre: centre,
+                                  hasFired: isAlreadyUsed)
         }
 
         return fireIfDue(at: time)

@@ -120,6 +120,13 @@ final class HandQuickCommandRunner: ObservableObject {
 
     // MARK: Frames
 
+    /// Sign to text's yes / no question took the frames (a held thumb answers it): the hand must let go before a quick
+    /// command can fire, so the thumb that answered never also sends.
+    func framesWentElsewhere() {
+        detector.waitForRelease()
+        publishProgress(nil)
+    }
+
     /// One frame's hands (pixels, y up). Returns the command that fired, after acting on it.
     @discardableResult
     func observe(hands: [HandPose], at time: Double, mode: HandSignMode) -> HandQuickCommandDetection? {

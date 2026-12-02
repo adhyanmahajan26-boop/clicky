@@ -231,6 +231,32 @@ struct HandQuickCommandsTests {
         #expect(fires.map(\.command) == [.yesOrSend, .yesOrSend])
     }
 
+    @Test func framesThatStopComingEndAHold() {
+        var detector = HandQuickCommandDetector()
+        var fires = Self.feed(&detector, [Self.thumbUp], from: 0, seconds: 1.0)
+        // A second with no frames at all (the camera paused), then the same thumb: the hold starts over.
+        fires += Self.feed(&detector, [Self.thumbUp], from: 2.0, seconds: 1.0)
+        #expect(fires.isEmpty)
+        fires += Self.feed(&detector, [Self.thumbUp], from: 3.0, seconds: 0.6)
+        #expect(fires.map(\.command) == [.yesOrSend])
+    }
+
+    @Test func aThumbHeldToAnswerElsewhereNeverAlsoSends() {
+        var detector = HandQuickCommandDetector()
+        Self.feed(&detector, [Self.thumbUp], from: 0, seconds: 0.5)
+        // The frames went to Sign to text's question, which took the thumb as its yes.
+        detector.waitForRelease()
+        #expect(Self.feed(&detector, [Self.thumbUp], from: 2.0, seconds: 3).isEmpty)
+        // Let go, and the next thumb up counts.
+        Self.feed(&detector, [], from: 5.0, seconds: 0.5)
+        #expect(Self.feed(&detector, [Self.thumbUp], from: 5.5, seconds: 2).map(\.command) == [.yesOrSend])
+        // Changing shape is a let-go too.
+        detector.waitForRelease()
+        var fires = Self.feed(&detector, [Self.thumbUp], from: 8.0, seconds: 0.5)
+        fires += Self.feed(&detector, [Self.fist], from: 8.5, seconds: 1.5)
+        #expect(fires.map(\.command) == [.stop])
+    }
+
     @Test func nothingFiresInTheCooldown() {
         var settings = HandQuickCommandSettings()
         settings.cooldownSeconds = 5
