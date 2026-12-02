@@ -419,6 +419,7 @@ def main(argument_list=None) -> None:
             collate_function=collate_spelling_batch,
             drop_last=len(training_dataset) > settings.batch_size,
         )
+        epoch_statistics = {}
         training_loss = train_one_epoch(
             model,
             training_loader,
@@ -428,8 +429,10 @@ def main(argument_list=None) -> None:
             exponential_moving_average,
             device,
             settings.gradient_clip_norm,
+            epoch_statistics,
         )
         log_entry = {"epoch": epoch, "train_loss": training_loss, "learning_rate": scheduler.get_last_lr()[0]}
+        log_entry.update(epoch_statistics)
         if len(validation_dataset) > 0:
             validation_results = evaluate_sentence_model(
                 exponential_moving_average.averaged_model,
