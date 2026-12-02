@@ -25,17 +25,29 @@ public struct SignAskSettings: Equatable, Sendable {
     public var leastGuessProbabilityToOffer: Float
     /// At most this many readings are offered, the best one included; after the last no, "Sign it again".
     public var mostReadingsOffered: Int
+    /// The pick row (SignGuessPicking.swift) shows at most this many guesses for the one unsure sign (under 2: no row).
+    public var mostGuessesToPick: Int
+    /// A guess under this isn't shown in the pick row (an unsure word's top guess always is). 0.05, from `sign-eval
+    /// ask` on the tuning sets (2 Dec 2026): against 0.12 the row shows on about twice as many asked clips and the
+    /// signed word is among its guesses about as often per row (PopSign test 76% vs 74%, INCLUDE 97% vs 95%), so the
+    /// right word is one pick away on 48% of asked PopSign clips instead of 28%. A row is only ever a question: nothing
+    /// goes on without a pick.
+    public var leastGuessProbabilityToPick: Float
 
     public init(
         leastSureWordProbability: Float = 0.5,
         leastGapToTheNextGuess: Float = 0.25,
         leastGuessProbabilityToOffer: Float = 0.12,
-        mostReadingsOffered: Int = 3
+        mostReadingsOffered: Int = 3,
+        mostGuessesToPick: Int = 3,
+        leastGuessProbabilityToPick: Float = 0.05
     ) {
         self.leastSureWordProbability = leastSureWordProbability
         self.leastGapToTheNextGuess = leastGapToTheNextGuess
         self.leastGuessProbabilityToOffer = leastGuessProbabilityToOffer
         self.mostReadingsOffered = mostReadingsOffered
+        self.mostGuessesToPick = mostGuessesToPick
+        self.leastGuessProbabilityToPick = leastGuessProbabilityToPick
     }
 }
 
@@ -229,31 +241,42 @@ public enum SignGuessAnswerOutcome: Equatable, Sendable {
     case ignored
 }
 
-/// One question and its answers: the readings offered in turn until a yes (that line goes on) or the last no.
+/// One question and its answers: the readings offered in turn until a yes (that line goes on) or the last no. When
+/// one sign alone is in doubt, its guesses can be picked from instead (`pickRow`, `pick`, `answerOnThePanel`).
 public struct SignGuessConversation: Equatable, Sendable {
     public enum Phase: String, Equatable, Sendable {
         case asking
-        /// Yes was answered: `acceptedReading` went on.
+        /// Yes was answered, or a guess picked: `acceptedReading` went on.
         case accepted
-        /// No to every reading, or Sign it again: nothing went anywhere.
+        /// No to every reading, the pick row dismissed, or Sign it again: nothing went anywhere.
         case signAgain
     }
 
     /// The line as it was read, before any reading was chosen.
     public let readLine: SignedLine
     public let readings: [SignGuessReading]
+    /// The guesses to pick from for the line's one unsure sign; nil when the line has no such row.
+    public let pickRow: SignGuessPickRow?
     public private(set) var offeredIndex = 0
     public private(set) var phase: Phase = .asking
     /// Every answer given, in order, with the reading it answered.
     public private(set) var answers: [(answer: SignGuessAnswer, readingIndex: Int)] = []
+    /// The guess picked from `pickRow` (its index), once picked.
+    public private(set) var pickedGuessIndex: Int?
 
-    /// Nil when there is no reading to offer (then nothing is asked: "Sign it again").
-    public init?(readLine: SignedLine, settings: SignAskSettings = SignAskSettings(), taughtSignPlaces: Set<Int> = []) {
+    /// Nil when there is no reading to offer (then nothing is asked: "Sign it again"). `guessesByPlace`: every word
+    /// guess of each sign on the line, for the pick row (`SignGuessPickRow.row`).
+    public init?(readLine: SignedLine, settings: SignAskSettings = SignAskSettings(), taughtSignPlaces: Set<Int> = [],
+                 guessesByPlace: [[SignWordGuess]] = []) {
         let readings = SignGuessReadings.readings(for: readLine, settings: settings, taughtSignPlaces: taughtSignPlaces)
         guard !readings.isEmpty else { return nil }
         self.readLine = readLine
         self.readings = readings
+        pickRow = SignGuessPickRow.row(for: readLine, settings: settings, taughtSignPlaces: taughtSignPlaces, guessesByPlace: guessesByPlace)
     }
+
+    /// True while the question shows guesses to pick from.
+    public var isPicking: Bool { phase == .asking && pickRow != nil }
 
     /// The reading being asked about, while asking.
     public var offeredReading: SignGuessReading? { phase == .asking ? readings[offeredIndex] : nil }
@@ -262,7 +285,9 @@ public struct SignGuessConversation: Equatable, Sendable {
     public var question: String? { offeredReading?.question }
 
     public var acceptedReading: SignGuessReading? {
-        guard phase == .accepted, let lastYes = answers.last(where: { $0.answer == .yes }) else { return nil }
+        guard phase == .accepted else { return nil }
+        if let pickedGuessIndex, let pickRow { return pickRow.readings[pickedGuessIndex] }
+        guard let lastYes = answers.last(where: { $0.answer == .yes }) else { return nil }
         return readings[lastYes.readingIndex]
     }
 
@@ -289,8 +314,32 @@ public struct SignGuessConversation: Equatable, Sendable {
         }
     }
 
+    /// Picks one of the row's guesses: its line goes on, as confirmed by the person. Ignored with no row, an index
+    /// past the row, or once answered.
+    public mutating func pick(_ guessIndex: Int) -> SignGuessAnswerOutcome {
+        guard phase == .asking, let pickRow, pickRow.readings.indices.contains(guessIndex) else { return .ignored }
+        pickedGuessIndex = guessIndex
+        phase = .accepted
+        return .send(pickRow.readings[guessIndex].line)
+    }
+
+    /// Yes, No and Sign it again as the panel means them (keys, thumbs, buttons): with a pick row, yes takes the
+    /// first guess and no dismisses the row (nothing is sent); without one, `answer`.
+    public mutating func answerOnThePanel(_ answer: SignGuessAnswer) -> SignGuessAnswerOutcome {
+        guard isPicking else { return self.answer(answer) }
+        switch answer {
+        case .yes:
+            return pick(0)
+        case .no, .signAgain:
+            answers.append((answer, offeredIndex))
+            phase = .signAgain
+            return .signAgain
+        }
+    }
+
     public static func == (lhs: SignGuessConversation, rhs: SignGuessConversation) -> Bool {
-        lhs.readLine == rhs.readLine && lhs.readings == rhs.readings && lhs.offeredIndex == rhs.offeredIndex && lhs.phase == rhs.phase
+        lhs.readLine == rhs.readLine && lhs.readings == rhs.readings && lhs.pickRow == rhs.pickRow && lhs.offeredIndex == rhs.offeredIndex
+            && lhs.phase == rhs.phase && lhs.pickedGuessIndex == rhs.pickedGuessIndex
             && lhs.answers.map(\.answer) == rhs.answers.map(\.answer) && lhs.answers.map(\.readingIndex) == rhs.answers.map(\.readingIndex)
     }
 }
@@ -311,20 +360,23 @@ public enum SignedLineGateDecision: Equatable, Sendable {
 /// said yes to (`SignGuessConversation.answer`).
 public enum SignedLineGate {
     public static func decide(_ line: SignedLine, settings: SignAskSettings = SignAskSettings(),
-                              taughtSignPlaces: Set<Int> = []) -> SignedLineGateDecision {
+                              taughtSignPlaces: Set<Int> = [], guessesByPlace: [[SignWordGuess]] = []) -> SignedLineGateDecision {
         if !line.isEmpty, SignLineSureness.isSure(line, settings: settings, taughtSignPlaces: taughtSignPlaces) {
             return .send(line)
         }
-        guard let conversation = SignGuessConversation(readLine: line, settings: settings, taughtSignPlaces: taughtSignPlaces) else {
+        guard let conversation = SignGuessConversation(readLine: line, settings: settings, taughtSignPlaces: taughtSignPlaces,
+                                                       guessesByPlace: guessesByPlace) else {
             return .nothingToSend
         }
         return .ask(conversation)
     }
 
-    /// The line on the panel: its read signs, with the places a taught sign decided (`taughtSignPlaces`).
+    /// The line on the panel: its read signs, with the places a taught sign decided (`taughtSignPlaces`) and every
+    /// word guess of each sign (for the pick row).
     public static func decide(entries: [SignLiveLineEntry], settings: SignAskSettings = SignAskSettings()) -> SignedLineGateDecision {
         let (line, taughtPlaces) = lineAndTaughtPlaces(entries)
-        return decide(line, settings: settings, taughtSignPlaces: taughtPlaces)
+        let guessesByPlace = entries.filter { $0.token != nil }.map(\.wordGuesses)
+        return decide(line, settings: settings, taughtSignPlaces: taughtPlaces, guessesByPlace: guessesByPlace)
     }
 
     /// The entries with a token, as a line (`SignLiveReader.line`), and the places on it a taught sign decided.
