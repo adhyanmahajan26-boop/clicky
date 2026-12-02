@@ -7,7 +7,8 @@ Run from Tools/signs with PYTHONPATH=. :
     python studio/teach/describe.py include  ~/sign-data/landmarks/include  ~/sign-data/access/teach/include.npz
     python studio/teach/describe.py strangers ~/sign-data/net-test         ~/sign-data/access/teach/strangers.npz
 
-To measure another ISL word model (same labels and width) pass its checkpoint, e.g. a retrain:
+To measure another word model (same width) pass its checkpoint with --isl-checkpoint / --asl-checkpoint, e.g. a
+retrain or a threshold fold that held words out:
 
     python studio/teach/describe.py include ~/sign-data/landmarks/include ~/sign-data/access/teach-cam-lb/include.npz \
         --isl-checkpoint ~/sign-data/runs/words-isl-include-cam-lb/checkpoint-best.pt
@@ -106,9 +107,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--isl-checkpoint", type=Path, default=MODELS["isl"],
                         help="ISL word model checkpoint (default: the shipped words-isl-include)")
+    parser.add_argument("--asl-checkpoint", type=Path, default=MODELS["asl"],
+                        help="ASL word model checkpoint (default: the shipped words-asl-popsign-s1)")
     arguments = parser.parse_args()
     kind, folder, output = arguments.kind, arguments.folder.expanduser(), arguments.output.expanduser()
-    models = {**MODELS, "isl": arguments.isl_checkpoint.expanduser()}
+    models = {"asl": arguments.asl_checkpoint.expanduser(), "isl": arguments.isl_checkpoint.expanduser()}
     for name, checkpoint_path in models.items():
         print(f"{name}: {checkpoint_path}")
     rows = dataset_rows(kind, folder)
