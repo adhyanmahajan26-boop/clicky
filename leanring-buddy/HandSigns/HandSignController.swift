@@ -446,10 +446,12 @@ final class HandSignController: ObservableObject {
         case .vello:
             BotsStore.shared.send(SpelledTextMessage.forVello(text), command: text, to: "theo")
             lastLine = "To Vello: \(text)"
+            showVelloChatAnswerOnThePanel(sentAt: Date())
         case .pointerAssistant where SpelledTextRouting.goesToVelloCall(target, velloIsOn: TheoProducts.isOn(.theo)):
             // Vello on a call sees the screen and does it, the same as if it had been said.
             TheoCallController.start(activates: false, openingWords: SpelledTextMessage.forVello(text))
             lastLine = "To Vello on the call: \(text)"
+            showCallAnswerOnThePanel()
         case .pointerAssistant:
             companionManager?.sendTranscriptToClaudeWithScreenshot(transcript: text)
             lastLine = "To Pointer Assistant: \(text)"
@@ -698,10 +700,12 @@ final class HandSignController: ObservableObject {
             SignedLineBrainNotes.expect(delivery, place: .velloChat)
             BotsStore.shared.send(messageForBrain, command: plainText, to: "theo")
             lastLine = "To Vello: \(plainText)"
+            showVelloChatAnswerOnThePanel(sentAt: Date())
         case .pointerAssistant where SpelledTextRouting.goesToVelloCall(target, velloIsOn: TheoProducts.isOn(.theo)):
             SignedLineBrainNotes.expect(delivery, place: .seesTheScreen)
             TheoCallController.start(activates: false, openingWords: messageForBrain)
             lastLine = "To Vello on the call: \(plainText)"
+            showCallAnswerOnThePanel()
         case .pointerAssistant:
             companionManager?.sendTranscriptToClaudeWithScreenshot(transcript: messageForBrain)
             lastLine = "To Pointer Assistant: \(plainText)"
@@ -940,6 +944,41 @@ final class HandSignController: ObservableObject {
         case .speak(let words):
             Task { try? await companionManager.speechOutputClient.speakText(words) }
             return words
+        }
+    }
+
+    // MARK: - Vello's answer on the panel
+
+    /// For someone who can't hear: Vello's answer to the line just sent, as words on the panel's last line (ClickyCore
+    /// `VelloAnswerOnPanel`), not only in a chat window they may not have open or a voice they can't hear. Follows
+    /// the answer until the next line is sent.
+    private var velloAnswerWatcher: AnyCancellable?
+
+    private func showVelloChatAnswerOnThePanel(sentAt: Date) {
+        velloAnswerWatcher = BotsStore.shared.$conversations
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] conversations in
+                guard let answer = conversations["theo"]?.messages.last(where: { $0.author == "theo" && $0.at >= sentAt }),
+                      let answerLine = VelloAnswerOnPanel.line(answerText: answer.text) else { return }
+                self?.lastLine = answerLine
+            }
+    }
+
+    private func showCallAnswerOnThePanel() {
+        velloAnswerWatcher = nil
+        // The call's session is made in `start`, or a moment later once the microphone is allowed: look on the next turn.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let session = TheoCallController.session else { return }
+            let linesAlreadyThere = session.lines.count
+            let botName = session.botName
+            self.velloAnswerWatcher = session.$lines
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] lines in
+                    guard lines.count > linesAlreadyThere,
+                          let answer = lines.dropFirst(linesAlreadyThere).last(where: { $0.who == .theo && !$0.text.isEmpty }),
+                          let answerLine = VelloAnswerOnPanel.line(answerText: answer.text, speakerName: botName) else { return }
+                    self?.lastLine = answerLine
+                }
         }
     }
 

@@ -96,3 +96,31 @@ struct AccessibilityVoiceCommandTests {
         #expect(AccessibilityVoiceCommand.parse("stop listening") == nil)
     }
 }
+
+/// For someone who can't hear: Vello's answer to a signed or spelled line, as one readable line on the hand sign panel.
+struct VelloAnswerOnPanelTests {
+    @Test func answerIsOneLineWithVellosName() {
+        #expect(VelloAnswerOnPanel.line(answerText: "Sure.\nThe meeting is at **3 pm**.") == "Vello: Sure. The meeting is at 3 pm.")
+    }
+
+    @Test func controlLinesAndMarkdownMarksAreLeftOut() {
+        let answer = "## Done\n- Opened `Mail`\n[CLICKY: open Mail]\n[PASS]"
+        #expect(VelloAnswerOnPanel.line(answerText: answer) == "Vello: Done Opened Mail")
+        // Only control lines, or nothing yet: nothing to show.
+        #expect(VelloAnswerOnPanel.line(answerText: "[PASS]") == nil)
+        #expect(VelloAnswerOnPanel.line(answerText: "  \n ") == nil)
+        // A bracket inside a sentence is part of what was said.
+        #expect(VelloAnswerOnPanel.line(answerText: "Use [this] one.") == "Vello: Use [this] one.")
+    }
+
+    @Test func aLongAnswerIsCutAtAWord() {
+        let longAnswer = String(repeating: "readable words ", count: 40)
+        let line = VelloAnswerOnPanel.line(answerText: longAnswer) ?? ""
+        #expect(line.hasSuffix("words…") || line.hasSuffix("readable…"))
+        #expect(line.count <= "Vello: ".count + VelloAnswerOnPanel.mostCharacters + 1)
+    }
+
+    @Test func anotherBotsCallSaysItsOwnName() {
+        #expect(VelloAnswerOnPanel.line(answerText: "Hi", speakerName: "Observer") == "Observer: Hi")
+    }
+}
