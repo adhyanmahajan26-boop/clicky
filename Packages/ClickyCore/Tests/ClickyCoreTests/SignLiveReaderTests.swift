@@ -409,6 +409,51 @@ struct SignLiveReaderTests {
         #expect(reader.readingsInProgress == 0)
     }
 
+    @Test func aHandQuickCommandTakesTheSignsItsGestureMadeOffTheLine() {
+        var reader = Self.newReader()
+        let scorer = FakeSignScorer()
+        Self.feed([
+            Self.rest(15),
+            Self.sign(at: Self.leftOfMiddleWristX, 30),
+            Self.rest(25),
+            Self.sign(at: Self.rightOfMiddleWristX, 30),
+            Self.rest(30)
+        ], into: &reader, scoring: scorer)
+        #expect(reader.entries.map { $0.displayText } == ["hello", "thank you"])
+        // The second "sign" was the hand going into a quick command's gesture (frame 70 on; its stretch, lead-in and all,
+        // starts at frame 64).
+        #expect(reader.dropSignsMade(since: 2.0) == 1)
+        #expect(reader.entries.map { $0.displayText } == ["hello"])
+    }
+
+    @Test func aHandQuickCommandDropsItsGesturesReadingStillOut() {
+        var reader = Self.newReader()
+        var jobs: [SignStretchJob] = []
+        var frameNumber = 0
+        for part in [Self.rest(15), Self.sign(at: Self.leftOfMiddleWristX, 30), Self.rest(25), Self.sign(at: Self.rightOfMiddleWristX, 30), Self.rest(30)] {
+            for _ in 0..<part.count {
+                for event in reader.observe(Self.frame(wristX: part.wristX, frameNumber: frameNumber), at: Double(frameNumber) / 30) {
+                    if case .readingNeeded(let job) = event { jobs.append(job) }
+                }
+                frameNumber += 1
+            }
+        }
+        guard jobs.count == 2 else {
+            Issue.record("expected two jobs")
+            return
+        }
+        reader.dropSignsMade(since: 2.0)
+        let scorer = FakeSignScorer()
+        let landed = Self.readEntries(reader.finishReading(SignLiveReader.read(jobs[0], scoring: scorer, settings: reader.readingSettings))
+            + reader.finishReading(SignLiveReader.read(jobs[1], scoring: scorer, settings: reader.readingSettings)))
+        // The sign made before the gesture stays; the gesture's own reading never lands.
+        #expect(landed.map { $0.displayText } == ["hello"])
+        #expect(reader.readingsInProgress == 0)
+        // A sign made after the gesture is read as usual.
+        Self.feed([Self.sign(at: Self.leftOfMiddleWristX, 30), Self.rest(30)], into: &reader, scoring: scorer, firstFrameNumber: frameNumber)
+        #expect(reader.entries.map { $0.displayText } == ["hello", "hello"])
+    }
+
     @Test func aSlowCameraGivesTheSameWordAsAThirtyFrameOne() {
         // The fake reads "hello" only when it is shown about a second of frames at 30 a second (24 or more real
         // frames); 15 frames a second not brought to 30 would show it about 15.
