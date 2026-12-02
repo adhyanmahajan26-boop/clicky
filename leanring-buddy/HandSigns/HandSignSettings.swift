@@ -103,6 +103,8 @@ struct HandSignSettingsSection: View {
                 .help("How long your hands rest before the line sends by itself")
             }
             RowDivider()
+            SignTaughtCommandsSettingsRows(controller: controller, teacher: controller.commandTeacher)
+            RowDivider()
             teachRow
             ForEach(controller.taughtSigns.signs, id: \.label) { taughtSign in
                 RowDivider()

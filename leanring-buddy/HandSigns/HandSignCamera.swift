@@ -2,7 +2,7 @@
 //  HandSignCamera.swift
 //  leanring-buddy
 //
-//  The camera for hand signs: AVFoundation at 640×480, and Apple Vision's hand pose on each
+//  The camera for hand signs: AVFoundation at the camera's tallest view (640×480 when it can't choose), and Apple Vision's hand pose on each
 //  frame it keeps (about 12 a second), all on this Mac. Nothing is saved or sent anywhere: each
 //  frame becomes 21 joint positions per hand (up to two hands, since many Indian Sign Language
 //  letters use both), handed to HandSignController on the main thread, and is gone.
@@ -12,6 +12,12 @@
 //  with the camera's own time stamp. When Vision can't keep up, late frames are dropped (by AVFoundation, and
 //  here when the main thread hasn't taken the last few yet), never queued: the reader brings whatever rate
 //  arrives to 30 a second by the frames' times.
+//
+//  The picture shows as much of the person as the camera can: signing happens down to the waist, and a laptop's
+//  head-and-chest picture cut the hands out of most frames (the ISL reader fell from 77.7% to 4-8% right, measured
+//  2 Dec 2026). So the format that shows the most of the sensor's height is used (ClickyCore SignCameraFormatChoice),
+//  and Center Stage, which zooms in on the face, is turned off while the camera runs and put back as it was after.
+//  Not yet tried at a real camera (the Mac this was built on has none).
 //
 
 import AVFoundation
@@ -60,6 +66,12 @@ nonisolated final class HandSignCamera: NSObject, AVCaptureVideoDataOutputSample
     private let videoQueue = DispatchQueue(label: "vello.handsigns.frames", qos: .userInitiated)
     private var lastAnalysedFrameTime: CFTimeInterval = 0
     private var isConfigured = false
+    private var captureDevice: AVCaptureDevice?
+    /// Whether the tallest view was set on the device. Only touched on `sessionQueue`.
+    private var usesTallestView = false
+    /// Center Stage as the person had it before the camera started, put back when it stops. Only touched on
+    /// `sessionQueue`.
+    private var centerStageBeforeStart: (controlMode: AVCaptureDevice.CenterStageControlMode, isEnabled: Bool)?
     /// Only read and written on `videoQueue`.
     private var readsSignLanguage = false
     private var lastSignFrameTime: Double = -.infinity
@@ -86,14 +98,59 @@ nonisolated final class HandSignCamera: NSObject, AVCaptureVideoDataOutputSample
     func start() throws {
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw CameraProblem.notAllowed }
         if !isConfigured { try configure() }
-        sessionQueue.async { [captureSession] in
+        sessionQueue.async { [weak self, captureSession] in
+            guard let self else { return }
+            self.turnCenterStageOff()
+            if !self.usesTallestView, let device = self.captureDevice { self.usesTallestView = Self.useTallestView(of: device) }
             if !captureSession.isRunning { captureSession.startRunning() }
         }
     }
 
     func stop() {
-        sessionQueue.async { [captureSession] in
+        sessionQueue.async { [weak self, captureSession] in
             if captureSession.isRunning { captureSession.stopRunning() }
+            self?.putCenterStageBack()
+        }
+    }
+
+    /// Center Stage follows the face and crops the hands out, so it goes off while the hand sign camera runs. The
+    /// person's own setting is saved first and put back by `putCenterStageBack()`.
+    private func turnCenterStageOff() {
+        guard centerStageBeforeStart == nil else { return }
+        centerStageBeforeStart = (AVCaptureDevice.centerStageControlMode, AVCaptureDevice.isCenterStageEnabled)
+        AVCaptureDevice.centerStageControlMode = .app
+        AVCaptureDevice.isCenterStageEnabled = false
+    }
+
+    private func putCenterStageBack() {
+        guard let saved = centerStageBeforeStart else { return }
+        centerStageBeforeStart = nil
+        // Setting isCenterStageEnabled is only allowed while the app (or cooperative) mode holds control.
+        AVCaptureDevice.isCenterStageEnabled = saved.isEnabled
+        AVCaptureDevice.centerStageControlMode = saved.controlMode
+    }
+
+    /// The camera's format that shows the most of the sensor's height (SignCameraFormatChoice), at up to 30 frames a
+    /// second. False when none could be set, and the 640 × 480 preset stays as before.
+    private static func useTallestView(of device: AVCaptureDevice) -> Bool {
+        let formats = device.formats.filter { CMFormatDescriptionGetMediaType($0.formatDescription) == kCMMediaType_Video }
+        let candidates = formats.map { format -> SignCameraFormatCandidate in
+            let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            let fastest = format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0
+            return SignCameraFormatCandidate(width: Int(dimensions.width), height: Int(dimensions.height), fastestFramesPerSecond: fastest)
+        }
+        guard let bestIndex = SignCameraFormatChoice.bestFormatIndex(among: candidates) else { return false }
+        let format = formats[bestIndex]
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.activeFormat = format
+            if format.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 }) {
+                device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+            }
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -118,9 +175,12 @@ nonisolated final class HandSignCamera: NSObject, AVCaptureVideoDataOutputSample
 
         captureSession.beginConfiguration()
         defer { captureSession.commitConfiguration() }
-        if captureSession.canSetSessionPreset(.vga640x480) { captureSession.sessionPreset = .vga640x480 }
         guard captureSession.canAddInput(input) else { throw CameraProblem.couldNotUse("the camera is busy") }
         captureSession.addInput(input)
+        // The preset is the fallback; the tallest view is set on the device once the session is configured (setting a
+        // preset later would undo it).
+        if captureSession.canSetSessionPreset(.vga640x480) { captureSession.sessionPreset = .vga640x480 }
+        captureDevice = device
 
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true

@@ -92,10 +92,14 @@ nonisolated final class SignScoringWorker: @unchecked Sendable {
     }
 
     /// Reads one stretch with whatever models are loaded and calls `completion` on the main thread.
-    func read(_ job: SignStretchJob, settings: SignReadingSettings, completion: @escaping (SignStretchOutcome) -> Void) {
+    /// With `taughtSigns`, the person's own signs are matched too; `keepsTaughtSignQuery` hands back what teaching
+    /// keeps about the stretch.
+    func read(_ job: SignStretchJob, settings: SignReadingSettings, taughtSigns: SignTaughtSignMatcher? = nil,
+              keepsTaughtSignQuery: Bool = false, completion: @escaping (SignStretchOutcome) -> Void) {
         scoringQueue.async { [weak self] in
             guard let self else { return }
-            let outcome = SignLiveReader.read(job, scoring: self.scorer, settings: settings)
+            let outcome = SignLiveReader.read(job, scoring: self.scorer, settings: settings,
+                                              taughtSigns: taughtSigns, keepsTaughtSignQuery: keepsTaughtSignQuery)
             DispatchQueue.main.async { completion(outcome) }
         }
     }

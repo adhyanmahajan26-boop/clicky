@@ -344,7 +344,7 @@ public enum HandSignMode: String, CaseIterable, Codable, Sendable {
         switch self {
         case .control: return "A few fixed hand shapes control Vello: open palm to talk, fist to stop, thumbs up or down for yes or no."
         case .speakForMe: return "A few fixed hand shapes each say a phrase out loud. Not a sign reader: for that, use Sign to text."
-        case .spell: return "Finger-spell letters and they become words. Thumbs down deletes a letter, a spread open hand sends."
+        case .spell: return "Finger-spell letters and they become words. Hand out of the picture ends a word, thumbs down deletes a letter, a spread open hand sends."
         case .signs: return "Vello reads your signs and writes them as words."
         }
     }
