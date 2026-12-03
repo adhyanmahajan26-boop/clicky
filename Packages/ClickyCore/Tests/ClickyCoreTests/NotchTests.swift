@@ -904,3 +904,40 @@ struct NotchPixelsUnderTheNotchTests {
         }
     }
 }
+
+// MARK: - Simulated-notch proof pictures
+
+/// The proof a person looks at: each pill rendered offscreen with a black notch painted over it where a MacBook's
+/// would be (NotchSimulationRender), plus an x-ray with the notch see-through red and the clearance outlined.
+/// Written to ~/Library/Logs/Clicky/renders/notch-sim/.
+@MainActor
+struct NotchSimulationRenderTests {
+    static let outputDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/Clicky/renders/notch-sim", isDirectory: true)
+
+    @Test func rendersEveryNotchSizeAndState() throws {
+        try FileManager.default.createDirectory(at: Self.outputDirectory, withIntermediateDirectories: true)
+        let states: [(name: String, isBusy: Bool, botCount: Int, isExpanded: Bool)] = [
+            ("collapsed-idle", false, 0, false), ("collapsed-busy", true, 6, false),
+            ("expanded-2bots", false, 2, true), ("expanded-6bots", false, 6, true)
+        ]
+        for (width, height) in [(CGFloat(188), CGFloat(32)), (200, 37), (224, 38)] {
+            let layout = NotchSlotTests.layout(width: width, height: height)
+            for state in states {
+                let content = NotchSimulationRender.sampleContent(isBusy: state.isBusy, botCount: state.botCount)
+                #expect(!NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: state.isExpanded).overlapsNotch)
+                for isXRay in [false, true] {
+                    let data = try #require(NotchSimulationRender.pngData(content: content, layout: layout, isExpanded: state.isExpanded, isXRay: isXRay))
+                    try data.write(to: Self.outputDirectory.appendingPathComponent("after-\(Int(width))x\(Int(height))-\(state.name)\(isXRay ? "-xray" : "").png"))
+                }
+            }
+        }
+        // The plain screen (no notch): today's pill, nothing painted over it.
+        let plain = NotchGeometry.layout(for: NotchScreenMetrics(screenFrame: CGRect(x: 0, y: 0, width: 3440, height: 1440), menuBarHeight: 24))
+        for state in states {
+            let content = NotchSimulationRender.sampleContent(isBusy: state.isBusy, botCount: state.botCount)
+            let data = try #require(NotchSimulationRender.pngData(content: content, layout: plain, isExpanded: state.isExpanded))
+            try data.write(to: Self.outputDirectory.appendingPathComponent("after-plain-\(state.name).png"))
+        }
+    }
+}

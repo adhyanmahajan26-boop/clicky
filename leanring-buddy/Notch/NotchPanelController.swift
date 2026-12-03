@@ -218,9 +218,36 @@ final class NotchPanelController: NSObject {
         if ClickySettings.islandPlacement != .notch {
             return NotchScreenMetrics(screenFrame: screen.frame, menuBarHeight: max(0, screen.frame.maxY - screen.visibleFrame.maxY))
         }
-        return NotchScreenMetrics(screenFrame: screen.frame, safeAreaTopInset: screen.safeAreaInsets.top,
+        let realMetrics = NotchScreenMetrics(screenFrame: screen.frame, safeAreaTopInset: screen.safeAreaInsets.top,
                            auxiliaryTopLeftArea: screen.auxiliaryTopLeftArea, auxiliaryTopRightArea: screen.auxiliaryTopRightArea,
                            menuBarHeight: max(0, screen.frame.maxY - screen.visibleFrame.maxY))
+        // A test profile on a Mac without a notch can pretend to have one (`test.notch.simulate`, "200x37" unless set; "off" stops it).
+        if TheoProfile.isTest, screen.safeAreaInsets.top == 0,
+           let simulatedSize = NotchScreenMetrics.simulatedNotchSize(from: UserDefaults.standard.string(forKey: simulatedNotchDefaultsKey) ?? "200x37") {
+            return realMetrics.simulatingNotch(width: simulatedSize.width, height: simulatedSize.height)
+        }
+        return realMetrics
+    }
+
+    static let simulatedNotchDefaultsKey = "test.notch.simulate"
+
+    /// Debug inbox `notchStatus`: what the main screen reports and where the pill and its content would go, so it can be
+    /// checked on a real notched MacBook. Read-only.
+    static func status() -> [String: Any] {
+        guard let screen = NSScreen.screens.first else { return ["error": "No screen."] }
+        func rectObject(_ rect: CGRect?) -> Any {
+            guard let rect else { return NSNull() }
+            return ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
+        }
+        let metrics = metrics(of: screen)
+        let layout = NotchGeometry.layout(for: metrics)
+        let slots = NotchGeometry.contentSlots(content: NotchContent(phase: .thinking, statusText: "thinking…"), layout: layout, isExpanded: false)
+        return ["screenFrame": rectObject(screen.frame), "safeAreaTopInset": screen.safeAreaInsets.top,
+                "auxiliaryTopLeftArea": rectObject(screen.auxiliaryTopLeftArea), "auxiliaryTopRightArea": rectObject(screen.auxiliaryTopRightArea),
+                "simulated": metrics.safeAreaTopInset != screen.safeAreaInsets.top, "placement": ClickySettings.islandPlacement.rawValue,
+                "hasPhysicalNotch": layout.hasPhysicalNotch, "notchRect": rectObject(layout.notchRect), "panelFrame": rectObject(slots.panelFrame),
+                "slots": Dictionary(uniqueKeysWithValues: slots.namedSlots.map { ($0.name, rectObject($0.rect)) }),
+                "overlapsNotch": slots.overlapsNotch, "windowLevel": NotchPanel.windowLevel.rawValue] as [String: Any]
     }
 
     private func refreshPlacementAndVisibility(recheckFullScreen: Bool = false) {
@@ -231,7 +258,8 @@ final class NotchPanelController: NSObject {
         let isEnabled = ClickySettings.isNotchEnabled
         let hidesOverFullScreen = ClickySettings.isNotchHiddenOverFullScreen
         // The window list is only read when the answer can matter.
-        let isFullScreenAppCovering = isEnabled && hidesOverFullScreen && fullScreenAppCovering(displayID: displayID, recheck: recheckFullScreen)
+        let isFullScreenAppCovering = isEnabled && hidesOverFullScreen
+            && fullScreenAppCovering(displayID: displayID, cameraBandHeight: screen.safeAreaInsets.top, recheck: recheckFullScreen)
         let shouldShow = NotchFullScreenPolicy.shouldShowNotch(isEnabled: isEnabled, hidesOverFullScreen: hidesOverFullScreen,
                                                                isFullScreenAppCovering: isFullScreenAppCovering)
         guard shouldShow else {
@@ -263,23 +291,25 @@ final class NotchPanelController: NSObject {
     }
 
     /// The cached full-screen answer while it's fresh, else a new read of the window list.
-    private func fullScreenAppCovering(displayID: CGDirectDisplayID, recheck: Bool) -> Bool {
+    private func fullScreenAppCovering(displayID: CGDirectDisplayID, cameraBandHeight: CGFloat, recheck: Bool) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         if !recheck, let lastFullScreenCheck, lastFullScreenCheck.displayID == displayID,
            now - lastFullScreenCheck.checkedAt < Self.fullScreenRecheckSeconds {
             return lastFullScreenCheck.isCovering
         }
-        let isCovering = Self.isFullScreenAppCovering(displayID: displayID)
+        let isCovering = Self.isFullScreenAppCovering(displayID: displayID, cameraBandHeight: cameraBandHeight)
         lastFullScreenCheck = (displayID, isCovering, now)
         return isCovering
     }
 
     /// Full screen on this display, from the on-screen window list (bounds,
     /// layers and owner pids; Clicky's own windows are left out).
-    private static func isFullScreenAppCovering(displayID: CGDirectDisplayID) -> Bool {
+    /// On a notched display a full-screen app stops below the camera band: covering everything under it counts.
+    private static func isFullScreenAppCovering(displayID: CGDirectDisplayID, cameraBandHeight: CGFloat) -> Bool {
         let windowStack = WindowListReader.read(displays: ScreenTopology.current())
         return NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: CGDisplayBounds(displayID), windows: windowStack.windows,
-                                                             frontmostProcessIdentifier: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                                                             frontmostProcessIdentifier: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                                             cameraBandHeight: cameraBandHeight)
     }
 
     private func hidePanel() {
@@ -299,6 +329,8 @@ final class NotchPanelController: NSObject {
         let newHostingView = NotchHostingView(rootView: rootView)
         // The panel's frame is Clicky's to set; SwiftUI never resizes it.
         newHostingView.sizingOptions = []
+        // The camera housing band is not "unsafe" for the pill: it is drawn exactly there, flush with the top edge.
+        newHostingView.safeAreaRegions = []
         newHostingView.onPointerActivity = { [weak self] in self?.pointerActivity() }
         newHostingView.onDrag = { [weak self] delta in self?.dragPanel(by: delta) }
         newPanel.contentView = newHostingView
@@ -538,6 +570,7 @@ struct NotchRootView: View {
     var body: some View {
         let _ = OverlayPerfMonitor.shared.note(.notchBodyEvaluations)
         NotchView(content: viewModel.content, layout: viewModel.layout, isExpanded: viewModel.isExpanded, actions: actions, style: viewModel.style)
+            .ignoresSafeArea()
     }
 }
 

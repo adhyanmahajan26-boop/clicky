@@ -597,6 +597,10 @@ final class DebugCommandInbox {
             }
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: handSignController.statusSnapshot(), errorMessage: nil)
 
+        case "notchStatus":
+            // Read-only: the main screen's top inset, auxiliary areas, the notch the pill uses, its panel frame and content slots.
+            reply(commandIdentifier: commandIdentifier, isSuccess: true, result: NotchPanelController.status(), errorMessage: nil)
+
         case "wakeStatus":
             reply(commandIdentifier: commandIdentifier, isSuccess: true, result: companionManager.wakeWordController.statusSnapshot(), errorMessage: nil)
 
