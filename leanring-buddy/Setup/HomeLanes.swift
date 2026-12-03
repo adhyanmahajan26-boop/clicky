@@ -39,8 +39,10 @@ struct HomeLanes: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    laneTitle("Needs you", count: needing.count)
-                    if needing.isEmpty && justAnswered.isEmpty { quiet("Nothing needs you right now.") }
+                    // A coding agent to update or connect (CLIPromptCards below) is something that needs the owner too.
+                    let codingAgentPromptCount = CLIPrompts.pending().count
+                    laneTitle("Needs you", count: needing.count + codingAgentPromptCount)
+                    if needing.isEmpty && justAnswered.isEmpty && codingAgentPromptCount == 0 { quiet("Nothing needs you right now.") }
                     ForEach(needing) { bot in needsCard(bot) }
                     CLIPromptCards()
                     ForEach(justAnswered, id: \.self) { card in folds.line(card) }
