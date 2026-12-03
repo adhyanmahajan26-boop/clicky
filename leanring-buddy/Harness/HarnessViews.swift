@@ -138,25 +138,29 @@ struct HarnessModelPicker: View {
     @Binding var model: String
     @Binding var effort: String
 
+    private func sources(models: [HarnessModel]) -> [ModelPickerSourceInput] {
+        var listed = models.map { (id: $0.id, label: $0.label) }
+        if !model.isEmpty, !models.contains(where: { $0.id == model }) { listed.insert((id: model, label: model), at: 0) }
+        return [ModelPickerSourceInput(id: harness, label: HarnessCatalog.label(harness), logoID: harness, kind: .subscription,
+                                       state: ModelPickerSources.harnessState(harness), models: listed,
+                                       effortsByModel: Dictionary(listed.map { ($0.id, center.efforts(for: harness, model: $0.id)) }, uniquingKeysWith: { first, _ in first }))]
+    }
+
     var body: some View {
         let models = center.models(for: harness)
         HStack(spacing: 8) {
             if models.isEmpty {
                 TextField(harness == "t3" ? "T3 Code's default model" : "Default model", text: $model).theoField().frame(maxWidth: 200)
             } else {
-                Picker("Model", selection: $model) {
-                    if !models.contains(where: { $0.id == model }) { Text(model.isEmpty ? "Default model" : model).tag(model) }
-                    ForEach(models) { item in Text(item.label).tag(item.id) }
-                }
-                .labelsHidden().frame(maxWidth: 200)
+                // The one model picker (Bots/ModelSelector.swift), showing only this harness.
+                ModelPickerButton(place: "harness:\(harness)", logoID: nil, title: models.first { $0.id == model }?.label ?? (model.isEmpty ? "Default model" : model),
+                                  maxWidth: 200, makeSources: { sources(models: models) }, currentSource: harness, currentModel: model,
+                                  onPick: { _, picked in model = picked })
             }
             let efforts = center.efforts(for: harness, model: model)
             if !efforts.isEmpty {
-                Picker("Effort", selection: $effort) {
-                    Text("Default effort").tag("")
-                    ForEach(efforts, id: \.self) { Text($0.capitalized).tag($0) }
-                }
-                .labelsHidden().frame(width: 124)
+                EffortSegments(levels: efforts, selection: effort.isEmpty ? nil : effort) { level in effort = level ?? "" }
+                    .frame(width: 60 + CGFloat(efforts.count) * 52)
             }
         }
     }

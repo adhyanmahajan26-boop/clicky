@@ -55,7 +55,7 @@ enum ModelPickerSources {
         var sources = engines.map { info -> ModelPickerSourceInput in
             let ids = BotModels.list(for: info.id, current: info.id == currentEngine ? currentModel : "")
             let models = ids.map { (id: $0, label: BotModels.label($0, on: info.id)) }
-            let efforts = Dictionary(uniqueKeysWithValues: ids.map { ($0, HarnessCenter.shared.efforts(for: info.id, model: $0)) })
+            let efforts = Dictionary(ids.map { ($0, HarnessCenter.shared.efforts(for: info.id, model: $0)) }, uniquingKeysWith: { first, _ in first })
             return ModelPickerSourceInput(id: info.id, label: info.label, logoID: info.id, kind: .subscription,
                                           state: harnessState(info.id), models: models, effortsByModel: efforts)
         }
