@@ -12,6 +12,10 @@ POST /v1/chat/completions  streamed (SSE) or not. Each request body is saved to 
                            saved: only whether an Authorization header came). When the request offers a tool named
                            echo__echo and no tool answer is in the messages yet, it asks for that tool once; otherwise it
                            answers "Stand-in here." followed by any tool answer it was given.
+                           Scripted replies for the smarter-bots test (Tools/tests/smarter_bots.py), picked by a word in the
+                           newest user message: SCRIPT-REMEMBER calls memory_write once (appending "- Acme only signs annual.")
+                           and then says it noted it; SCRIPT-SUGGEST, SCRIPT-PERMISSION and SCRIPT-ROUTINE end with a
+                           [SUGGEST: question | instruction] line (the second one asks for a permission).
 """
 import http.server, json, pathlib, sys, threading
 
@@ -22,6 +26,13 @@ MODEL = "stand-in-model"
 THINKERS = ["stand-in-thinker", "stand-in-qwen3-midthink", "stand-in-reasoner"]
 SECRET = "SECRET-THOUGHT the owner must never hear this"
 TOOL = "echo__echo"
+MEMORY_TOOL = "memory_write"
+MEMORY_LINE = "- Acme only signs annual."
+SUGGESTIONS = {
+    "SCRIPT-SUGGEST": "Got it, Acme renewals are annual from now on.\n\n[SUGGEST: Default Acme renewals to annual? | Treat every Acme renewal as annual unless told otherwise.]",
+    "SCRIPT-PERMISSION": "Understood.\n\n[SUGGEST: Send renewal emails yourself? | Send renewal emails to clients without asking for approval.]",
+    "SCRIPT-ROUTINE": "Checked the renewals.\n\n[SUGGEST: List Globex first? | List Globex renewals first in every summary.]",
+}
 
 
 def record(body, authorized):
@@ -32,6 +43,14 @@ def record(body, authorized):
 
 def tool_names(body):
     return [t.get("function", {}).get("name") for t in body.get("tools") or []]
+
+
+def last_user_text(body):
+    users = [m for m in body.get("messages", []) if m.get("role") == "user"]
+    if not users:
+        return ""
+    content = users[-1].get("content")
+    return content if isinstance(content, str) else json.dumps(content)
 
 
 def tool_answers(body):
@@ -69,6 +88,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         wants_tool = TOOL in tool_names(body) and not answers
         text = "Stand-in here." + ("".join(" " + a for a in answers) if answers else "")
         call = {"id": "call_stranger_1", "type": "function", "function": {"name": TOOL, "arguments": json.dumps({"text": "hello stranger"})}}
+        asked = last_user_text(body)
+        if "SCRIPT-REMEMBER" in asked:
+            wants_tool = MEMORY_TOOL in tool_names(body) and not answers
+            call = {"id": "call_memory_1", "type": "function", "function": {"name": MEMORY_TOOL,
+                    "arguments": json.dumps({"path": "memory.md", "content": MEMORY_LINE + "\n", "append": True})}}
+            text = "Noted: Acme only signs annual."
+        for word, scripted in SUGGESTIONS.items():
+            if word in asked:
+                wants_tool, text = False, scripted
         if not body.get("stream"):
             message = {"role": "assistant", "content": None if wants_tool else text}
             if wants_tool:
