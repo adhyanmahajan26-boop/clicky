@@ -42,6 +42,7 @@ struct HomeLanes: View {
                     laneTitle("Needs you", count: needing.count)
                     if needing.isEmpty && justAnswered.isEmpty { quiet("Nothing needs you right now.") }
                     ForEach(needing) { bot in needsCard(bot) }
+                    CLIPromptCards()
                     ForEach(justAnswered, id: \.self) { card in folds.line(card) }
                     if !failed.isEmpty {
                         laneTitle("Failed", count: failed.count).padding(.top, 6)

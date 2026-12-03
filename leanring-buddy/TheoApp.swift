@@ -113,6 +113,8 @@ final class TheoAppDelegate: NSObject, NSApplicationDelegate {
         // Every key's and subscription's model list, refreshed now and twice a day, and choices moved onto newer models.
         // Not in a test profile, whose tests ask for it (control `models`).
         if !TheoProfile.isTest { ModelFreshnessController.shared.start() }
+        // A CLI upgraded on disk brings its new models in at once (stats only while idle). Tests drive it with `cliWatcher`.
+        CLIWatcher.shared.start()
         // Started from a shell, Theo inherits its folder (PWD), and the command-line tools it runs
         // (Claude Code, OpenCode, helpers) then work there. A shell in Downloads or Documents means
         // a privacy prompt in Theo's name, so they always start from home instead.

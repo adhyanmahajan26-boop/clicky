@@ -2274,6 +2274,30 @@ struct BotModelSettings: View {
 
     private var efforts: [String] { BotModels.efforts(for: bot.provider, model: bot.model) }
 
+    private func pickerSources() -> [ModelPickerSourceInput] {
+        ModelPickerSources.forBots(forPrimaryBot: bot.primary, currentEngine: bot.provider, currentModel: bot.model)
+    }
+
+    /// A pick from the model picker, with the old Engine and Model pickers' rules: a new engine starts on its key's first
+    /// model (no effort) or the harness's starting model and default effort; a level the new model doesn't take goes back to the default.
+    private func pick(_ engine: String, _ model: String) {
+        if engine != bot.provider {
+            bot.provider = engine
+            if engine.hasPrefix("api:") {
+                let info = ProviderInfo.info(for: String(engine.dropFirst(4)))
+                bot.model = model.isEmpty ? (info.flatMap { keys.models(for: $0).first } ?? "") : model
+                bot.effort = nil
+            } else {
+                bot.model = model.isEmpty ? BotModels.startingModel(for: engine) : model
+                bot.effort = ModelEffort.carriedOver(effort: HarnessPrefs.defaultEffort(engine), toLevels: efforts)
+            }
+        } else {
+            bot.model = model
+            bot.effort = ModelEffort.carriedOver(effort: bot.effort, toLevels: efforts)
+        }
+        commit()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !compact {
@@ -2283,69 +2307,28 @@ struct BotModelSettings: View {
                 }
             }
             row("Engine") {
-                Picker("Engine", selection: Binding(get: { bot.provider }, set: { provider in
-                    if provider == "__add_key" {
-                        TheoSettingsWindowController.show(section: .keys)
-                        return
-                    }
-                    bot.provider = provider
-                    if provider.hasPrefix("api:") {
-                        let info = ProviderInfo.info(for: String(provider.dropFirst(4)))
-                        bot.model = info.flatMap { keys.models(for: $0).first } ?? ""
-                        bot.effort = nil
-                    } else {
-                        bot.model = BotModels.startingModel(for: provider)
-                        bot.effort = HarnessPrefs.defaultEffort(provider)
-                    }
-                    commit()
-                })) {
-                    Section("Subscriptions") {
-                        ForEach(HarnessCatalog.botEngines, id: \.id) { info in
-                            let status = harnesses.status(for: info.id)
-                            Text(info.label + (status.installed ? (status.loggedIn == false ? " (not signed in)" : "") : " (not installed)"))
-                                .tag(info.id)
-                        }
-                    }
-                    Section("API keys") {
-                        let offered = keys.usableChatProviders(for: bot.primary ? .theo : .bots)
-                        ForEach(offered) { provider in
-                            Text(provider.label).tag("api:\(provider.id)")
-                        }
-                        if bot.provider.hasPrefix("api:"), !offered.contains(where: { "api:\($0.id)" == bot.provider }) {
-                            let hasKey = keys.usableChatProviders.contains { "api:\($0.id)" == bot.provider }
-                            Text("\(String(bot.provider.dropFirst(4)))\(hasKey ? "" : " (no key)")").tag(bot.provider)
-                        }
-                        Text("Add a key…").tag("__add_key")
-                    }
-                }
-                .labelsHidden().frame(maxWidth: compact ? .infinity : 260)
+                ModelPickerButton(place: "botSettings", logoID: ModelSelectorSources.logoID(for: bot.provider), title: HarnessCatalog.label(bot.provider),
+                                  maxWidth: compact ? nil : 260, makeSources: pickerSources, currentSource: bot.provider, currentModel: bot.model,
+                                  footerTitle: "Add an API key\u{2026}", footerAction: { TheoSettingsWindowController.show(section: .keys) },
+                                  onPick: pick)
             }
             row("Model") {
                 if models.isEmpty {
                     TextField("Model id", text: Binding(get: { bot.model }, set: { bot.model = $0; commit() }))
                         .textFieldStyle(.roundedBorder).frame(width: compact ? nil : 260)
                 } else {
-                    Picker("Model", selection: Binding(get: { bot.model }, set: { model in
-                        bot.model = model
-                        // A level the new model doesn't take goes back to the default.
-                        bot.effort = ModelEffort.carriedOver(effort: bot.effort, toLevels: efforts)
-                        commit()
-                    })) {
-                        ForEach(models, id: \.self) { model in
-                            Text(BotModels.label(model, on: bot.provider)).tag(model)
-                        }
-                    }
-                    .labelsHidden().frame(maxWidth: compact ? .infinity : 260)
+                    ModelPickerButton(place: "botSettings.model", logoID: nil, title: BotModels.label(bot.model, on: bot.provider),
+                                      maxWidth: compact ? nil : 260, makeSources: pickerSources, currentSource: bot.provider, currentModel: bot.model,
+                                      onPick: pick)
                 }
             }
             if !efforts.isEmpty {
                 row("Effort") {
-                    Picker("Effort", selection: Binding(get: { ModelEffort.carriedOver(effort: bot.effort, toLevels: efforts) ?? "" },
-                                                        set: { bot.effort = $0.isEmpty ? nil : $0; commit() })) {
-                        Text("Auto").tag("")
-                        ForEach(efforts, id: \.self) { Text(ModelEffort.title(for: $0)).tag($0) }
+                    EffortSegments(levels: efforts, selection: ModelEffort.carriedOver(effort: bot.effort, toLevels: efforts)) { level in
+                        bot.effort = level
+                        commit()
                     }
-                    .labelsHidden().frame(maxWidth: compact ? .infinity : 160)
+                    .frame(maxWidth: compact ? .infinity : 300)
                 }
             }
             row("Thinking") {

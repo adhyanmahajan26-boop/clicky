@@ -32,6 +32,8 @@ extension BotsStore {
                 findings.append(.init(.ok, label, "Installed\(status.loggedIn == true ? " and signed in" : ""); \(users.count) bot\(users.count == 1 ? " uses" : "s use") it."))
             }
         }
+        // Outdated CLIs, and installed ones signed out that no bot uses (CLIWatcher).
+        findings += modelSourceFindings(skipping: engines)
         for bot in bots where bot.isOn && bot.provider.hasPrefix("api:") {
             let provider = String(bot.provider.dropFirst(4))
             if ProviderKeychain.get(provider) == nil {
