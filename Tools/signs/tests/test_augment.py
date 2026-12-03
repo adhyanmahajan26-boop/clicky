@@ -168,6 +168,24 @@ def test_camera_height_narrows_what_is_lower_in_the_picture():
     assert abs(changed[0, 49, 0] - 0.5) < abs(clip[0, 49, 0] - 0.5)
 
 
+def test_camera_turn_makes_the_near_side_taller_and_the_far_side_shorter():
+    from signs.augment import turn_camera
+    clip = _standing_person()
+    turned = turn_camera(clip, 0.5)
+    # the shoulders sit on the shoulder line: only their widths change
+    np.testing.assert_allclose(turned[:, [LEFT_SHOULDER, RIGHT_SHOULDER], 1], clip[:, [LEFT_SHOULDER, RIGHT_SHOULDER], 1], atol=1e-6)
+    centre_x = (clip[0, LEFT_SHOULDER, 0] + clip[0, RIGHT_SHOULDER, 0]) / 2
+    shoulder_y = clip[0, LEFT_SHOULDER, 1]
+    larger_x_elbow, smaller_x_elbow = (49, 50) if clip[0, 49, 0] > centre_x else (50, 49)
+    # the elbow on the side turned towards hangs further below the shoulders, the other one less far
+    assert turned[0, larger_x_elbow, 1] - shoulder_y > clip[0, larger_x_elbow, 1] - shoulder_y
+    assert turned[0, smaller_x_elbow, 1] - shoulder_y < clip[0, smaller_x_elbow, 1] - shoulder_y
+    # widths shrink about the middle; unseen points stay exactly zero
+    assert abs(turned[0, larger_x_elbow, 0] - centre_x) < abs(clip[0, larger_x_elbow, 0] - centre_x)
+    assert_missing_points_are_zero(turned)
+    np.testing.assert_allclose(turn_camera(clip, 0.0), clip, atol=1e-6)
+
+
 def test_uneven_speed_keeps_the_frame_count_and_both_ends():
     from signs.augment import warp_time
     clip = _standing_person(20)
@@ -187,6 +205,11 @@ def test_person_changes_are_off_unless_asked_for():
     assert on.bone_length_probability == 0.5 and on.time_warp_probability == 0.5 and on.hand_turn_probability == 0
     with pytest.raises(ValueError):
         settings.with_person_changes(["height"])
+    stronger = settings.with_person_changes(["camera_turn", "speed", "hand_dropout"])
+    assert stronger.camera_turn_probability == 0.5 and stronger.time_scale_probability == 0.8
+    assert stronger.hand_drop_probability == 0.5 and stronger.longest_hand_drop_frames == 10
+    assert settings.camera_turn_probability == 0 and settings.time_scale_probability == 0.5
+    assert settings.mirror_probability == 0.5, "left-handed signing: every run already mirrors half the clips"
 
 
 # ---- changes of the camera, not the person ----
@@ -360,3 +383,37 @@ def test_lower_body_hides_hips_always_and_elbows_or_body_wrists_sometimes():
         features = compute_features(out, 16 / 9, 1.0)
         assert (features[:, 88 + 2 * 11 : 88 + 2 * 13] == 0).all()
     assert 50 < elbows_hidden < 90 and 30 < body_wrists_hidden < 70
+
+
+def test_no_body_hides_every_body_point_and_keeps_the_hands():
+    from signs.augment import augment_clip_and_picture
+    from signs.landmarks import BODY_POINT_COUNT, BODY_START
+    clip = _whole_body_signer()
+    settings = AugmentSettings(joint_drop_probability=0, jitter_probability=0, hand_drop_probability=0).with_camera_changes(["no_body"], 1.0)
+    for seed in range(20):
+        out = augment_clip_and_picture(clip, np.random.default_rng(seed), settings, 16 / 9)[0]
+        assert (out[:, BODY_START:BODY_START + BODY_POINT_COUNT] == 0).all()
+        assert (out[:, 0:42, CONFIDENCE] > 0).any(), "the hands stay"
+        features = compute_features(out, 16 / 9, 1.0)
+        assert (features[:, 116] == 0).all(), "no shoulders seen"
+    unchanged = augment_clip_and_picture(clip, np.random.default_rng(0), AugmentSettings(), 16 / 9)[0]
+    assert (unchanged[:, BODY_START:BODY_START + BODY_POINT_COUNT, CONFIDENCE] > 0).any(), "off unless asked for"
+
+
+def test_hands_only_hides_every_body_point_and_keeps_the_hands():
+    from signs.augment import augment_clip_and_picture
+    from signs.landmarks import BODY_POINT_COUNT, BODY_START
+    clip = _whole_body_signer()
+    settings = AugmentSettings(**{name: 0 for name in (
+        "mirror_probability", "rotation_probability", "scale_probability", "x_stretch_probability",
+        "shift_probability", "jitter_probability", "time_scale_probability", "trim_probability",
+        "hand_drop_probability", "frame_drop_probability", "joint_drop_probability")}).with_camera_changes(["hands_only"], 1.0)
+    assert settings.hands_only_probability == 0.25
+    hidden = 0
+    for seed in range(100):
+        out, _ = augment_clip_and_picture(clip, np.random.default_rng(seed), settings, 16 / 9)
+        if (out[:, BODY_START:BODY_START + BODY_POINT_COUNT] == 0).all():
+            hidden += 1
+            np.testing.assert_allclose(out[:, RIGHT_HAND_START:RIGHT_HAND_START + 21], clip[:, RIGHT_HAND_START:RIGHT_HAND_START + 21])
+    assert 10 <= hidden <= 45
+    assert AugmentSettings().hands_only_probability == 0

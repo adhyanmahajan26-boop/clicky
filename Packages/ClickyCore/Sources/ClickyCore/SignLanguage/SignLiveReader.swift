@@ -523,6 +523,9 @@ public struct SignLiveReader {
         if let leastWordProbabilityOverride = scoring.leastWordProbabilityOverride {
             effectiveSettings.leastWordProbability = leastWordProbabilityOverride
         }
+        if let floor = settings.leastWordProbabilityFloor {
+            effectiveSettings.leastWordProbability = max(effectiveSettings.leastWordProbability, floor)
+        }
 
         var wordGuesses: [SignWordGuess] = []
         var spelling: SignSpelledGuess?

@@ -138,3 +138,25 @@ def test_core_ml_conversion(word_run, tmp_path):
     specification = coremltools.models.MLModel(str(written_path), skip_model_load=True).get_spec()
     assert [feature.name for feature in specification.description.input] == ["features", "mask"]
     assert [feature.name for feature in specification.description.output] == ["scores", "description"]
+
+
+def test_an_epoch_reports_gradient_norms_and_weight_change():
+    import torch
+    from torch import nn
+    from signs.training import ExponentialMovingAverage, train_one_epoch
+    torch.manual_seed(0)
+    model = nn.Linear(4, 2)
+    batches = [(torch.randn(8, 4), torch.randint(0, 2, (8,))) for _ in range(5)]
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: 1.0)
+    starting_weights = torch.cat([parameter.detach().flatten().clone() for parameter in model.parameters()])
+    statistics = {}
+    loss = train_one_epoch(model, batches, lambda m, b: nn.functional.cross_entropy(m(b[0]), b[1]), optimizer, scheduler,
+                           ExponentialMovingAverage(model, 0.9), torch.device("cpu"), 1.0, statistics)
+    change = torch.cat([parameter.detach().flatten() for parameter in model.parameters()]) - starting_weights
+    assert loss > 0 and 0 < statistics["gradient_norm_mean"] <= statistics["gradient_norm_max"]
+    assert abs(statistics["weight_change_norm"] - float(change.norm())) < 1e-5
+    assert abs(statistics["weight_change_relative"] - float(change.norm() / starting_weights.norm())) < 1e-5
+    # without a dict nothing is measured and the loss is the same kind of number
+    assert isinstance(train_one_epoch(model, batches, lambda m, b: nn.functional.cross_entropy(m(b[0]), b[1]), optimizer,
+                                      scheduler, ExponentialMovingAverage(model, 0.9), torch.device("cpu"), 1.0), float)

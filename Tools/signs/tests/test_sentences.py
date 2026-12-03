@@ -153,6 +153,23 @@ def test_measuring_sentences_are_fixed_and_training_ones_fresh_each_epoch(tmp_pa
     assert len(training) == 10 + 12
 
 
+def test_a_framed_sentence_is_measured_in_its_new_picture(tmp_path, monkeypatch):
+    """Camera framing cuts a new picture out of the joined sentence; its features must use that picture's shape."""
+    import signs.sentences as sentences_module
+    from signs.augment import AugmentSettings
+    sources = load_sources([str(make_word_dataset(tmp_path / "data", clips_per_word_per_signer=2, signer_count=3))])
+    sample_references, signer_splits = assign_splits(sources, seed=1)
+    shapes_measured = []
+    real_compute_features = sentences_module.compute_features
+    monkeypatch.setattr(sentences_module, "augment_clip_and_picture", lambda landmarks, generator, settings, aspect: (landmarks, 0.75))
+    monkeypatch.setattr(sentences_module, "compute_features",
+                        lambda landmarks, width, height: shapes_measured.append((width, height)) or real_compute_features(landmarks, width, height))
+    training = SentenceDataset(sources, sample_references, sorted(WORD_TRAJECTORIES), SentenceSettings(),
+                               AugmentSettings().with_camera_changes(["framing"]), seed=3, fresh_sentence_count=4)
+    training[0]
+    assert shapes_measured == [(0.75, 1.0)]
+
+
 @pytest.fixture(scope="module")
 def sentence_run(tmp_path_factory):
     run_folder = tmp_path_factory.mktemp("sentence-run")

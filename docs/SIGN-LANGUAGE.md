@@ -443,7 +443,53 @@ No public ISL set has many signers at a webcam under a licence that allows shipp
 you, ...), roughly 50-60 GB to fetch, not downloaded. Click, scroll, back, next, send, delete, copy and save are in no
 shippable set: they need our own consented recordings. Full table: `~/sign-data/access/research-datasets.md`.
 
-### Planned, not run (retraining, written 2 Dec 2026)
+### Retraining, 2-3 Dec 2026: what ran, what was measured, what remains
+
+The owner said to start training and downloads himself in the project thread (20:52 UTC, 2 Dec), later asked for ISL
+first, stopped ASL for another day, and paused all training at 05:28 IST (3 Dec); ISL ran again 07:52-09:00 IST.
+**Nothing from this retraining is in the app yet**: no model in Resources/SignModels changed, and no final half was
+opened. Every number below is on tuning halves, held-out signers or dataset rows, never a final half. Scripts:
+`Tools/signs/studio/word_models/`, `Tools/signs/signs/train_basics.py`, `Tools/signs/studio/popsign_basics.py`;
+run status, checkpoints and resume commands: `~/sign-data/access/train-dec2/STATUS.md`.
+
+**A leak in how ISL was measured.** INCLUDE's own validation and test splits share every identified signer with its
+training split (val 322/322, test 763/763 clips), so the ISL validation 94.8% and every "INCLUDE test" row is people
+the model has seen. From tonight on, ISL models are chosen only on held-out signers (whole signers left out of
+training: leave-one-signer-out K, Q, W, N; validation signers C, X) and the strangers' tuning halves; INCLUDE's own
+split is a sanity check only. The shipped recipe on held-out signers (leave-one-signer-out, top-1): K 69.0%, Q 80.9%,
+W 80.9%, N 81.7%, pooled 76.9%.
+
+| Step | What ran | Result (tuning-set and held-out numbers) | Ships? |
+| --- | --- | --- | --- |
+| Careful bars | words 0.98, runs 0.97, fitted on strangers' tuning | 0 wrong lines on 95 ISL strangers (8.4% before), right in the end 41.1 → 44.2%, more questions | **Yes**: "Ask before sending" (default), above |
+| T0 | 193 ISL dictionary strangers (already on disk), split before tuning | tuning 83 (merged 95), final 110 (merged 118), unopened | measuring only |
+| T1 basics, ISL | basics model on an encoder that never saw K, Q, W, N, X, C (2 seeds averaged), bar 0.99 | held-out K, Q, W, N: 15 of 38 basic clips answered, 0 wrong (word model at a 0-wrong bar: 0 of 38); laptop tight 8 (1 wrong), loose 9 (0); strangers 1 of 5, 0 wrong; never-taught 0/500 + 0/5. Can't read "letter". | No, after the cross-fit (below) |
+| T1 basics, ISL, cross-fit | the same recipe on 4 signer groups (encoder and basics model trained without each group; Python tables, 'letter' left out) | no bar gives 0 wrong on the pooled bar-fitting signers (0.99: 1 wrong); held-out at 0.99: 46 of 211 basic clips answered with 2 wrong, and two of the four groups answer no basic word at all. The single-split win (15 of 38, 0 wrong) does not hold across signer groups | No |
+| T1 basics, ISL, all signers | same recipe from the shipped encoder | strangers at 0.99: 7 wrong of 11; 0 wrong only at 0.9995: overconfident weights, not the bar | No |
+| T1 basics, ASL | head-only and fine-tuned | no better than the word model at equal precision (PopSign test: fine-tuned 10 wrong at 0.99) | No |
+| T1 emergency words | 8 ISL emergency words (CC BY 4.0), hands-only clips, with a no-body guard on every class | 6 new words on held-out signers: 34 of 36 right, 0 wrong at 0.90; but hands-only strangers called an emergency word 2.1% (limit 1%) and never-taught INCLUDE signs called computer/doctor 26 times | Not as words Vello may send; "help" can be taught as a person's own sign |
+| Emergency words, offer only | the same model's emergency guesses (0.12 or more) only join a question's options; the word model decides what is sent, at the careful bars | right word as option 1: 46 of 48 held-out emergency clips (0 without); other signs shown an emergency word first: held-out signers 1.3% (0.6% without), strangers 1 of 94, PopSign 2/500 (same without); hands-only pictures 4.3-5.0%; sent wrong identical with and without; 5.4 MB, 0.9 ms per asked sign | Candidate for next session, decided together with the basics model (both together would pass 30 MB unless merged) |
+| T3 word model, ISL | person changes (bones, hand turn, perspective, time warp, camera turn, speed, hand dropout) + camera changes | strangers tuning-2: wrong sent 8.4 → 6.0%, right word among the options 34 → 50% of rows; at the careful bars equal to shipped; never-taught 10.0% at 0.95, 7.2% at 0.96. Held-out signers (person-change vs today's recipe): K top-1 68.8 vs 69.0%, careful bars 0.3% vs 0% wrong (1 of 384), right in the end 74.2 both; Q top-1 83.9 vs 80.9%, careful bars 0 wrong both, sent right alone 14.0 vs 5.7%, right in the end 87.6 both | Undecided: better on Q, level on K; W and N (3 of 120 passes) decide it |
+| T4 | test-time averaging (speeds, mirror) | ISL 78.1% plain vs 77.4-77.9%; ASL +2 points only at the 10% edge; 1 ms per extra call | No |
+| T5 | width 384 (6.2M), width 512 (10.9M, 21 MB, 2.8 ms), 3 stages (4.2M, stopped at 92/200) | wider models better on seen signers, worse on strangers (w512 right in the end 34.9 vs 41.0) | No: with this little data, size doesn't help ISL |
+| T2, T3 ASL, larger ASL | ASL word run stopped after 1 epoch; sentence run no checkpoint; larger ASL never started | ASL careful bars: 0 wrong not reachable at a livable asking rate (strangers at 0.99: 2.6% wrong with 90% asked) | ASL waits for another day |
+| T6a | PopSign basics, CC BY 4.0, 60 GB cap | 1,838 clips landed (yes 704, no 721, please 413; 9.75 GB), then stopped | data kept for the next ASL round |
+| T6b | ASL Citizen | not fetched: research-only terms that must be accepted (owner's call) | No |
+| New ISL data | ISL emergency words (2.6 GB, 26 signers) and ISLVT sentences (2.8 GB, one signer) | ISLVT not trained on yet (one signer: vocabulary only, never a strangers result) | data kept |
+
+Training volume (frames seen = frames x passes): shipped SignWordsISL 3,112 clips, 237,812 frames, 47.6M frames seen;
+shipped SignWordsASL 13,408 clips, 1.08M frames, 108M frames seen. Gradient norms and weight changes are logged per
+epoch from commits 7d58eb1 / 084e2b0 on. Weight changes in the ISL basics full fine-tune: the encoder moved 9-11%
+(relative L2), growing with depth (7% at the input, 13% in the last block), the head 22-24%.
+
+**What remains, next session:** finish held-out signers W and N with the person-change recipe (they reached 3 of 120
+passes) and compare with the shipped recipe; the basics cross-fit pooled to "no" (see the table), so basics stay read through the word model at the careful
+bars unless a new recipe holds across signer groups; the emergency "offer only" check if not done; then
+open the ISL final halves once for the chosen setup, export with the float16 check, and wire what ships. ASL: resume
+the PopSign download (48 GB left of its cap), retrain the word model with the new clips, try one larger ASL model.
+
+<details><summary>The plan as written on 2 Dec, before anything ran</summary>
+
 
 Everything above was done without training (the owner, 2 Dec: the Studio was busy). Later that evening the owner's
 go-ahead to train and to download reached this work only as a relayed quote, and this Mac's safety check refused
@@ -469,6 +515,9 @@ Hard examples from the strangers' tuning half would be used for thresholds only,
 download would start with a plan-only pass and its size written down first, under 150 GB in all, the licence read on
 the source's own page (only CC BY / CC0 / public domain or similar for training; research-only data for measuring only).
 Status file for when it runs: `~/sign-data/access/train-dec2/STATUS.md`.
+
+
+</details>
 
 ## Pick a guess (December 2026)
 
@@ -499,6 +548,45 @@ At a 0.12 bar the row showed on about half as many asked clips (PopSign right am
 strangers 11.4%) with the same share right per row. For never-taught signs every row is wrong, as it should be, and
 the person dismisses it; nothing is sent. The stranger and never-taught sets are small (12, 6 and 5 clips), so read
 those rows as rough. Asked clips the row doesn't cover keep the yes/no question (one guess, or two unsure signs).
+
+## Ask before sending (December 2026)
+
+Settings › Accessibility › "Ask before sending" (ISL only for now; ClickyCore `SignAskBeforeSending` in
+`SignLanguage/SignReading.swift`, saved under `v5.handSigns.signs.askBeforeSending`). Two levels, one default constant:
+
+- **Whenever Vello isn't sure (fewest mistakes)**, the default (Addy's choice, 3 Dec 2026): a word counts as read only
+  at 0.98 or more, whatever the model's own bar, and a word inside a run of signs at 0.97. Everything under it becomes
+  an unsure sign, so the line is asked about (guess and ask) and nothing goes out without a yes.
+- **Less often (a few lines may go out wrong)**: the models' own bars (0.95 from SignWordsISL.reading.json, 0.93 for
+  the sentence model), as before.
+
+Fitted on the strangers' tuning halves only, measured with `sign-eval ask` through the app's own reader (3 Dec 2026).
+Columns: sent right alone / sent wrong / asked / right in the end, in %; "signer model" is tonight's ISL word model
+trained with the person and camera changes (not shipped yet):
+
+| Set | Shipped, less often (0.95 / 0.93) | Shipped, careful (0.98 / 0.97) | Signer model, careful |
+| --- | --- | --- | --- |
+| ISL strangers, tuning, merged (95) | 8.4 / 8.4 / 82.1 / 41.1 | 3.2 / 0.0 / 95.8 / 44.2 | 2.1 / 0.0 / 95.8 / 44.2 |
+| ISL strangers, tuning-2 (83) | 7.2 / 8.4 / 83.1 / 39.8 | 3.6 / 0.0 / 95.2 / 42.2 | 2.4 / 0.0 / 95.2 / 42.2 |
+| Held-out signer K | 7.8 / 2.1 / 89.8 / 73.4 | 0.5 / 0.0 / 99.2 / 74.2 | running |
+| Held-out signer Q | 29.4 / 1.3 / 68.9 / 86.3 | 5.7 / 0.0 / 94.0 / 87.6 | running |
+| INCLUDE test (seen signers) | 76.0 / 0.6 / 23.4 / 97.8 | 36.4 / 0.2 / 63.3 / 97.9 | 31.7 / 0.2 / 68.1 / 97.9 |
+| Laptop crop, tight | 45.2 / 0.4 / 40.7 / 80.6 | 16.2 / 0.1 / 69.9 / 80.7 | 14.4 / 0.1 / 71.9 / 81.5 |
+| Laptop crop, loose | 50.8 / 0.2 / 41.3 / 86.5 | 21.0 / 0.0 / 71.4 / 86.5 | 18.7 / 0.0 / 73.9 / 86.4 |
+| Laptop crop, back | 63.6 / 0.5 / 35.2 / 95.2 | 28.5 / 0.2 / 70.6 / 95.2 | 27.2 / 0.1 / 71.9 / 96.1 |
+
+The careful level sends no wrong line on either stranger half or the two held-out signers, and the signed line is
+right in the end as often or more (strangers 41.1 → 44.2%). The cost is questions: Vello asks before most lines (on
+familiar signers 63-68% instead of 23%), each answered with one yes. Both bars are needed: the word bar alone still
+let 2.1% wrong lines through on strangers. One of the 5 never-taught stranger clips is read as a word at every bar.
+ASL keeps one level until its own pair of bars is fitted on its strangers.
+
+**Planned, not built: careful that relaxes per person.** Every yes and no is already kept per person
+(SignCorrections, newest 2,000 per language). A sign this person has confirmed several times, with none refused,
+could use the quicker bar for them only. It would need: per-sign counts of yes and no for this person (and how often
+the first reading was right), a rule fitted on recorded corrections (for example at least 5 yeses and 0 noes in the
+last 30 days), and a check that a relaxed sign never goes out wrong more than the quicker level's measured rate. No
+such corrections exist yet from real users, so nothing can be fitted tonight.
 
 ## Answering without touching the Mac: nod, shake, fingers, thumbs (December 2026)
 
@@ -587,6 +675,39 @@ word the normal bar missed and only showed more basic words on other signs (ASL 
 normal bar. The strangers' basic-word clips are not among the first 4 options at any setting: the model doesn't read
 those people at all, which only retraining (below) can change. Vello's brain is also told what a basic gloss usually
 means at a computer ("letter" usually means mail, "push" press, "find" and "look" search, "write" type).
+
+**Basics models, trained (3 Dec 2026, not in the app yet).** A small model per language reads only the basic words
+plus one "not basic" class trained on every other sign (`Tools/signs/signs/train_basics.py`; the basic labels are read
+from `SignBasicWords.swift`), started from a word model's encoder, head only or fully fine-tuned with the camera and
+person changes, seeds' weights averaged (`studio/soup_checkpoints.py`). Measured through `sign-eval` (the app's
+reader, `studio/basics_rows.py`), a basic word counted as answered when it is the top class at the bar.
+
+INCLUDE's own test split shares its signers with training, so a model started from the shipped ISL encoder looks far
+better there than it is (93.6% of basic clips answered on INCLUDE test, but 5 wrong of 8 answers on the strangers' tuning
+half: mouse and screen read as computer, grandmother as you, school and ugly as thank you, all at 0.99 or more). The
+honest check is an encoder trained the shipped way without 6 INCLUDE signers and 99 of its words
+(`studio/include_signers/make_heldout_split.py`; signers K, Q, W, N to measure, X and C to fit the bar on), with
+everything fitted on X and C only. Bar = the lowest with no wrong answer on X and C.
+
+| ISL, new signers K, Q, W, N (38 basic clips with training data, 1,197 other clips) | Bar | Base | Laptop tight / loose | Strangers' tuning half (5 basic of 94) | Never-taught (PopSign read as ISL, 500) |
+| --- | --- | --- | --- | --- | --- |
+| Word model as the basics reader (same recipe as shipped) | 0.95 (as shipped) | 9 answered, 2 wrong | 3 (1 wrong) / 4 | 1 right, 2 wrong | 0 |
+| The same, at a bar with no wrong answer on any row | 0.99 | 0 answered | 0 / 0 | 0 | 0 |
+| Basics, head only | 0.95 | 8, 0 wrong | 1 / 1 | 0 | 0 |
+| **Basics, fine-tuned, 2 seeds averaged** (2,786,091 weights) | **0.99** | **15, 0 wrong** | 8 (1 wrong) / 9 | 1 right, 0 wrong | 0 |
+
+So for ISL the fine-tuned, averaged basics model answers basic words the word model can only answer with mistakes, and
+none wrong on new people at its bar (one wrong on the tightest laptop crop). It is the run without those 6 signers
+(`runs/basics-isl-heldout-full-soup`, exported as `SignBasicsISL`, 5.4 MB in float16, 0.9 ms a stretch on the CPU);
+it can't read "letter" (no training signer signed it). For ASL (PopSign test signers, Python) the basics models answer
+more but are wrong more at the same bar (word model at 0.97: 40.1% of 192 basic clips, 2 wrong of 4,285 others;
+basics fine-tuned at 0.99: 50.0%, 10 wrong; head at 0.99: 40.1%, 4 wrong), so ASL keeps reading basics through its
+word model. No model reads the ASL strangers' basic clips (0 of 6).
+
+**Test-time averaging (T4), measured and left out.** Reading a stretch at 0.9×, 1× and 1.1× speed and mirrored and
+averaging the probabilities (1 ms more a model call on the CPU) moved top-1 by 0 to 0.8 points; at a bar re-fitted on
+held-out words (never-taught answered at most 10%) ISL went 78.1 → 77.4-77.9% right overall and ASL 41.1 → 40.7-43.3%
+(the best only at the edge of the 10% rule); strangers unchanged. Not worth its cost.
 
 **The one-line guess, worded by Vello's brain** (ClickyCore `Prompt/SignLineGuessPrompt.swift`; the app's
 `SignGuessAsker.askTheBrainToWordTheGuess`). When the yes/no question shows (not the pick row), the reader's options per
@@ -775,3 +896,16 @@ The models were trained on (and ISL-CSLTR is used only to measure), each under C
   Sepah, Sean Forbes, Thad Starner. 2024. *FSboard: Over 3 million characters of ASL fingerspelling collected via
   smartphones.* arXiv:2407.15806. Data: signdata.cc.gatech.edu/data/fsboard (also kaggle.com/datasets/googleai/fsboard),
   CC BY 4.0 as stated where it was downloaded (November 2026).
+
+Added 3 Dec 2026 (landmarks only, videos deleted after extraction; nothing is redistributed):
+
+- **ISL emergency words** (training, not shipped yet): Adithya V, Rajesh R (Central University of Kerala). 2021. *A
+  Video Dataset of the Hand Gestures of Indian Sign Language Words used in Emergency Situations.* Mendeley Data, V1,
+  doi:10.17632/2vfdm42337.1. CC BY 4.0. Changed: converted to landmarks.
+- **ISLVT** (fetched, not trained on yet): Prachi Waghmare, Ashwini Deshpande. 2024. *Indian Sign Language Video and
+  Text dataset for sentences (ISLVT).* Mendeley Data, V1, doi:10.17632/98mzk82wbb.1. CC BY 4.0. Changed: converted to
+  landmarks.
+- **PopSign ASL v2.1 basic words** (fetched for the next ASL round): as above, CC BY 4.0 as stated on
+  signdata.cc.gatech.edu/view/datasets/popsign_v2_1 (3 Dec 2026).
+- **ISLRTC ISL dictionary videos** (measuring only, never trained on): Indian Sign Language Research and Training
+  Centre's YouTube channel, standard YouTube licence; used as stranger test clips.
