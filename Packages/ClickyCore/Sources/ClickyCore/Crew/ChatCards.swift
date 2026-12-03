@@ -81,6 +81,14 @@ public struct BotCallPrompt: Equatable, Sendable {
 
     public static let autoPickMinutes = 10
 
+    /// The words of the option that turns every step down. A card offering it is a proposal the owner never asked for
+    /// (a look-ahead run's), so it waits for them: silence must not be taken as a yes to the first step.
+    public static let notNowTitle = "Not now"
+
+    public var waitsForTheOwner: Bool {
+        options.contains { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(BotCallPrompt.notNowTitle) == .orderedSame }
+    }
+
     public static func parse(_ text: String) -> BotCallPrompt? {
         guard let open = text.range(of: "[CHOOSE:"), let close = text.range(of: "]", range: open.upperBound..<text.endIndex) else { return nil }
         let parts = text[open.upperBound..<close.lowerBound].split(separator: "|").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

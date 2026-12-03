@@ -130,7 +130,12 @@ struct JobBotsTests {
         #expect(prompt.contains("at most 3 concrete next steps"))
         #expect(prompt.contains("answer with exactly [SILENT] and nothing else"))
         // The chat's card takes its first option by itself after a while, so no option may be one that sends.
-        #expect(prompt.contains("never a send, post, booking, purchase or deletion: if nobody answers, the chat takes the first step by itself after \(BotCallPrompt.autoPickMinutes) minutes"))
+        #expect(prompt.contains("never a send, post, booking, purchase or deletion. If nobody answers, the card waits"))
+        // A card that offers "Not now" never picks its first step by itself; an ordinary choice card still does.
+        let proposal = BotCallPrompt.parse("Drafts are ready.\n[CHOOSE: What should I do next? | Review the drafts: open them | Not now: leave it for today]")
+        #expect(proposal?.waitsForTheOwner == true)
+        let ordinary = BotCallPrompt.parse("[CHOOSE: How should each screen be split? | Side by side: best for code | Stacked: better for timelines]")
+        #expect(ordinary?.waitsForTheOwner == false)
     }
 
     @Test func theLookAheadPromptNeverStartsWorkOnItsOwn() {

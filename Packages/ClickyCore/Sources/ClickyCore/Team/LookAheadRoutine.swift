@@ -28,7 +28,7 @@ public enum LookAheadRoutine {
     /// At most this many next steps on the card, plus "Not now".
     public static let mostSteps = 3
     /// The words on the "do nothing" option.
-    public static let notNow = "Not now"
+    public static let notNow = BotCallPrompt.notNowTitle
     /// The switch's caption: each run is a model turn on the owner's subscription or key.
     public static let caption = "Runs once each weekday morning on this bot's model."
 
@@ -51,7 +51,7 @@ public enum LookAheadRoutine {
             "End the message with exactly one card in this form: [CHOOSE: What should I do next? | First step: a few words | Second step: a few words | " +
                 "\(notNow): leave it for today]. Offer at most \(mostSteps) concrete next steps, the one you'd pick first, and always \"\(notNow)\" last; " +
                 "don't also list the steps in your words. Every step is more preparing or a review (draft, check, look into), never a send, " +
-                "post, booking, purchase or deletion: if nobody answers, the chat takes the first step by itself after \(BotCallPrompt.autoPickMinutes) minutes.",
+                "post, booking, purchase or deletion. If nobody answers, the card waits: nothing is taken by itself.",
             "If nothing is worth \(owner)'s time this morning, answer with exactly \(RoutineQuiet.marker) and nothing else: nothing is posted.",
             "On this run, do not send, post, reply, book, buy, pay, move money or delete anything; do not start a coding run or write a ```prompt " +
                 "block; do not set up a routine or write a ```routine block; and do not hand screen jobs to anyone. Those wait for \(owner)'s own words.",
