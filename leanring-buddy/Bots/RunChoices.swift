@@ -18,6 +18,8 @@ struct T3HandoffButton: View {
     var alreadySent = false
     /// The harness of the run this prompt started. Nil with a run means T3 Code.
     var sentRunHarness: String? = nil
+    /// Inside another card (a delegation's result): plain rows, no box of its own (one border level).
+    var nested = false
     @ObservedObject private var center = HarnessCenter.shared
     @ObservedObject private var keys = ProviderKeys.shared
     @ObservedObject private var link = TheoLink.shared
@@ -94,12 +96,13 @@ struct T3HandoffButton: View {
                     }
                     if let problem { Text(problem).font(TheoType.caption).foregroundColor(DS.Colors.warningText).fixedSize(horizontal: false, vertical: true) }
                 }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.Colors.surface1))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Colors.borderSubtle, lineWidth: 1))
+                .padding(nested ? 0 : DS.Space.small)
+                .frame(maxWidth: ChatLayout.cardMaxWidth, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).fill(nested ? Color.clear : DS.Colors.surface1))
+                .overlay(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).strokeBorder(nested ? Color.clear : DS.Colors.borderSubtle, lineWidth: 1))
+                .overlay(alignment: .top) { if nested { Rectangle().fill(DS.Colors.borderSubtle).frame(height: 1).offset(y: -DS.Space.xs) } }
             }
         }
-        .padding(.leading, 38)
         .onAppear {
             center.refresh()
             // What this card shows stays what it shows, whatever else happens to this chat's turns meanwhile.

@@ -363,11 +363,11 @@ struct T3ResultCard: View {
     private var removed: Int { files.map(\.removed).reduce(0, +) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                BrandLogo(id: run.harness ?? "t3", name: engine, size: 26)
+        VStack(alignment: .leading, spacing: DS.Space.small - 2) {
+            HStack(spacing: DS.Space.xs) {
+                BrandLogo(id: run.harness ?? "t3", name: engine, size: 24)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(run.title).font(TheoType.bodyMedium).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
+                    Text(run.title).font(.system(size: 13, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
                     HStack(spacing: 6) {
                         RunMacChip(run: run)
                         Text(detailLine).font(TheoType.caption).foregroundColor(DS.Colors.textTertiary).lineLimit(1)
@@ -377,7 +377,7 @@ struct T3ResultCard: View {
                 StatusPill(text: pillText, tone: isStopped ? .neutral : run.phase == "failed" ? .bad : .done)
             }
             RunStepBar(fills: RunSteps.fills(phase: run.phase, stage: run.stage, stopped: isStopped), stopping: false)
-            Text(question).font(.system(size: 14.5, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).fixedSize(horizontal: false, vertical: true)
+            Text(question).font(.system(size: 15, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).fixedSize(horizontal: false, vertical: true)
             if let explanation { Text(explanation).font(.system(size: 13)).foregroundColor(DS.Colors.textSecondary).fixedSize(horizontal: false, vertical: true) }
             if !isStopped, run.phase != "failed", run.branch != nil || run.pullRequest != nil { doneSteps }
             if !files.isEmpty { fileList }
@@ -401,54 +401,45 @@ struct T3ResultCard: View {
                     Text(problem).font(TheoType.caption).foregroundColor(DS.Colors.textSecondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            HStack(spacing: 6) {
+            // Calm (docs/DESIGN.md › Chat): its one primary action, and everything else under ⋯.
+            HStack(spacing: DS.Space.xs) {
                 if let pr = run.pullRequest, let url = URL(string: pr) {
-                    Button { NSWorkspace.shared.open(url) } label: { Label("Open PR \(pullRequestNumber ?? "")", systemImage: "arrow.triangle.pull") }.buttonStyle(.theo(.primary, .small))
-                }
-                if session != nil {
-                    Button {
-                        withAnimation(DS.Motion.hover) { showsTerminal.toggle() }
-                        NotificationCenter.default.post(name: .theoScrollChatToEnd, object: nil)
-                    } label: { Label(showsTerminal ? "Hide terminal" : "Show terminal", systemImage: "terminal") }
-                        .buttonStyle(.theo(.secondary, .small))
-                } else if run.isRemote {
-                    RemoteRunBadge(run: run, showsTerminal: $showsTerminal)
-                } else {
-                    Button { BotsT3.openInApp(run) } label: {
-                        Label(run.harness == nil ? "Open in T3" : run.harness == CursorCloud.harnessID ? "Open in Cursor" : "Show terminal", systemImage: run.harness == nil ? "arrow.up.forward.app" : "terminal")
-                    }
-                    .buttonStyle(.theo(.secondary, .small))
-                }
-                if !run.isRemote {
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: run.worktree ?? run.folder)])
-                    } label: { Label("Open folder", systemImage: "folder") }.buttonStyle(.theo(.secondary, .small))
-                }
-                if run.repo == nil, let page = BotsT3.page(of: run) {
-                    Button { NSWorkspace.shared.open(page) } label: { Label("Open page", systemImage: "safari") }.buttonStyle(.theo(.secondary, .small))
-                }
-                if run.phase == "failed", !isStopped, let prompt = run.prompt {
+                    Button { NSWorkspace.shared.open(url) } label: { Label("Open PR \(pullRequestNumber ?? "")", systemImage: "arrow.triangle.pull") }
+                        .buttonStyle(.theo(.primary, .small)).pointerCursor()
+                } else if canRetry {
                     // The one fix: run it again on the same harness.
-                    Button("Try again") {
-                        BotsStore.shared.submitToT3(prompt: prompt, title: run.title, repo: (run.repo ?? (run.baseCommit == nil ? run.folder : nil)).map { URL(fileURLWithPath: $0, isDirectory: true) },
-                                                    room: run.room ?? BotsStore.teamID, harness: run.harness, macName: run.origin)
-                        if let botID = run.room { BotsStore.shared.clearFailure(of: botID) }
-                    }
-                    .buttonStyle(.theo(.primary, .small))
+                    Button("Try again", action: retry).buttonStyle(.theo(.primary, .small)).pointerCursor()
+                } else if session != nil || !run.isRemote {
+                    terminalButton.buttonStyle(.theo(.ghost, .small)).pointerCursor()
                 }
+                if run.isRemote { RemoteRunBadge(run: run, showsTerminal: $showsTerminal) }
                 Spacer(minLength: 0)
-                if run.phase == "failed", !isStopped, let prompt = run.prompt {
-                    Menu {
-                        ForEach(HarnessCenter.shared.readyHarnesses.filter { $0.id != (run.harness ?? "t3") }, id: \.id) { info in
-                            Button(info.label) {
-                                // A plain folder has no repo on the run, but it's still the owner's folder.
-                                BotsStore.shared.submitToT3(prompt: prompt, title: run.title, repo: (run.repo ?? (run.baseCommit == nil ? run.folder : nil)).map { URL(fileURLWithPath: $0, isDirectory: true) },
-                                                            room: run.room ?? BotsStore.teamID, harness: info.id, macName: run.origin)
-                            }
+                HairlineIcon(name: "more", size: 16, color: DS.Colors.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .pointerCursor()
+                    .coverMenu(help: "More for this run") {
+                        if hasPrimary, session != nil || !run.isRemote { terminalButton }
+                        if !run.isRemote {
+                            Button {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: run.worktree ?? run.folder)])
+                            } label: { Label("Open folder", systemImage: "folder") }
                         }
-                    } label: { Label("Try on another harness", systemImage: "arrow.triangle.2.circlepath") }
-                        .menuStyle(.borderlessButton).fixedSize()
-                }
+                        if run.repo == nil, let page = BotsT3.page(of: run) {
+                            Button { NSWorkspace.shared.open(page) } label: { Label("Open page", systemImage: "safari") }
+                        }
+                        if canRetry, run.pullRequest != nil { Button("Try again", action: retry) }
+                        if canRetry, let prompt = run.prompt {
+                            Menu {
+                                ForEach(HarnessCenter.shared.readyHarnesses.filter { $0.id != (run.harness ?? "t3") }, id: \.id) { info in
+                                    Button(info.label) {
+                                        // A plain folder has no repo on the run, but it's still the owner's folder.
+                                        BotsStore.shared.submitToT3(prompt: prompt, title: run.title, repo: (run.repo ?? (run.baseCommit == nil ? run.folder : nil)).map { URL(fileURLWithPath: $0, isDirectory: true) },
+                                                                    room: run.room ?? BotsStore.teamID, harness: info.id, macName: run.origin)
+                                    }
+                                }
+                            } label: { Label("Try on another harness", systemImage: "arrow.triangle.2.circlepath") }
+                        }
+                    }
             }
             if showsTerminal, run.isRemote { RemoteRunTerminal(run: run) }
             if showsTerminal, let session {
@@ -471,9 +462,34 @@ struct T3ResultCard: View {
                 RunFollowupBox(run: run, placeholder: isStopped ? "Carry on, or ask for something else" : "Ask for a change")
             }
         }
-        .padding(.top, 12).padding(.horizontal, 13).padding(.bottom, 13)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DS.Colors.surface1))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(run.phase == "failed" && !isStopped ? PixelTone.failed.cardBorder : DS.Colors.borderSubtle, lineWidth: 1))
+        .padding(ChatLayout.cardPadding)
+        .frame(maxWidth: ChatLayout.cardMaxWidth, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).fill(DS.Colors.surface1))
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).strokeBorder(run.phase == "failed" && !isStopped ? PixelTone.failed.cardBorder : DS.Colors.borderSubtle, lineWidth: 1))
+    }
+
+    private var canRetry: Bool { run.phase == "failed" && !isStopped && run.prompt != nil }
+    private var hasPrimary: Bool { run.pullRequest.flatMap(URL.init(string:)) != nil || canRetry }
+
+    private func retry() {
+        guard let prompt = run.prompt else { return }
+        BotsStore.shared.submitToT3(prompt: prompt, title: run.title, repo: (run.repo ?? (run.baseCommit == nil ? run.folder : nil)).map { URL(fileURLWithPath: $0, isDirectory: true) },
+                                    room: run.room ?? BotsStore.teamID, harness: run.harness, macName: run.origin)
+        if let botID = run.room { BotsStore.shared.clearFailure(of: botID) }
+    }
+
+    /// Show or hide the live terminal, or open the run in its app when there's none here.
+    @ViewBuilder private var terminalButton: some View {
+        if session != nil {
+            Button {
+                withAnimation(DS.Motion.hover) { showsTerminal.toggle() }
+                NotificationCenter.default.post(name: .theoScrollChatToEnd, object: nil)
+            } label: { Label(showsTerminal ? "Hide terminal" : "Show terminal", systemImage: "terminal") }
+        } else {
+            Button { BotsT3.openInApp(run) } label: {
+                Label(run.harness == nil ? "Open in T3" : run.harness == CursorCloud.harnessID ? "Open in Cursor" : "Show terminal", systemImage: run.harness == nil ? "arrow.up.forward.app" : "terminal")
+            }
+        }
     }
 
     /// "Done in 6 min", "Failed at Push", "Stopped".

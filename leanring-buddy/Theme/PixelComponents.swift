@@ -218,54 +218,55 @@ struct PixelCard<Extra: View>: View {
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
+        // Calm (docs/DESIGN.md › Chat): one border, three text sizes (15 semibold question, 13 body, 12 secondary), at most
+        // one filled button and quiet text buttons.
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack(spacing: DS.Space.xs) {
                 leadView
-                (Text(name).font(.system(size: 12.5, weight: .semibold)).foregroundColor(DS.Colors.textPrimary)
-                 + Text(context.map { " · " + $0 } ?? "").font(.system(size: 12.5)).foregroundColor(DS.Colors.textSecondary))
+                (Text(name).font(.system(size: 12, weight: .semibold)).foregroundColor(DS.Colors.textSecondary)
+                 + Text(context.map { " · " + $0 } ?? "").font(.system(size: 12)).foregroundColor(DS.Colors.textTertiary))
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if let pill { StatusPill(text: pill.text, tone: Self.legacy(pill.tone)) }
             }
-            Text(question).font(.system(size: 14.5, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).fixedSize(horizontal: false, vertical: true)
+            Text(question).font(.system(size: 15, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).fixedSize(horizontal: false, vertical: true)
             if let detail, !detail.isEmpty {
                 Text(detail).font(.system(size: 13)).foregroundColor(DS.Colors.textSecondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
             extra()
             if !buttons.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Space.xs) {
+                    // One filled button; the others are quiet text buttons.
                     ForEach(buttons.prefix(3)) { button in
                         if button.primary {
-                            Button(button.title, action: button.action).buttonStyle(.theo(.primary, .small))
-                        } else if button.plain {
-                            Button(button.title, action: button.action).buttonStyle(.theo(.ghost, .small))
+                            Button(button.title, action: button.action).buttonStyle(.theo(.primary, .small)).pointerCursor()
                         } else {
-                            Button(button.title, action: button.action).buttonStyle(.theo(.secondary, .small))
+                            Button(button.title, action: button.action).buttonStyle(.theo(.ghost, .small)).pointerCursor()
                         }
                     }
                 }
-                .padding(.top, 2)
+                .padding(.top, DS.Space.xxs)
             }
             if let foot {
-                Text(foot).font(.system(size: 11.5)).foregroundColor(DS.Colors.textTertiary).fixedSize(horizontal: false, vertical: true)
+                Text(foot).font(.system(size: 12)).foregroundColor(DS.Colors.textTertiary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.top, 12).padding(.horizontal, 13).padding(.bottom, 13)
+        .padding(ChatLayout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DS.Colors.surface1))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(tone.cardBorder, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).fill(DS.Colors.surface1))
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).strokeBorder(tone.cardBorder, lineWidth: 1))
     }
 
     @ViewBuilder private var leadView: some View {
         switch lead {
         case .bot(let bot, let state):
-            CrewAvatar(look: bot.crewLook, size: 28, pose: state, moves: true, interactive: false, name: bot.name, ring: DS.Colors.surface1)
+            CrewAvatar(look: bot.crewLook, size: ChatLayout.groupAuthorFace, pose: state, moves: true, interactive: false, name: bot.name, ring: DS.Colors.surface1)
         case .look(let look, let state):
-            CrewAvatar(look: look, size: 28, pose: state, interactive: false, ring: DS.Colors.surface1)
+            CrewAvatar(look: look, size: ChatLayout.groupAuthorFace, pose: state, interactive: false, ring: DS.Colors.surface1)
         case .app(let symbol, let state):
-            AppTile(symbol: symbol, size: 28, badge: state.flatMap(PixelTone.init(badgeFor:)))
+            AppTile(symbol: symbol, size: ChatLayout.groupAuthorFace, badge: state.flatMap(PixelTone.init(badgeFor:)))
         case .connector(let connector, let state):
-            AppTile(symbol: connector.symbol, size: 28, badge: state.flatMap(PixelTone.init(badgeFor:)))
+            AppTile(symbol: connector.symbol, size: ChatLayout.groupAuthorFace, badge: state.flatMap(PixelTone.init(badgeFor:)))
         case .none:
             EmptyView()
         }
@@ -334,17 +335,19 @@ struct PixelObjectRow: View {
     var badge: PixelTone? = nil
 
     var body: some View {
-        HStack(spacing: 10) {
-            AppTile(symbol: symbol, size: 30, badge: badge)
+        // A plain row inside the card (one border level): hairlines above and below, no box of its own.
+        HStack(spacing: DS.Space.small - 2) {
+            AppTile(symbol: symbol, size: 28, badge: badge)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.system(size: 13, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
-                if let line { Text(line).font(.system(size: 11.5)).foregroundColor(DS.Colors.textSecondary).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                if let line { Text(line).font(.system(size: 12)).foregroundColor(DS.Colors.textSecondary).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: DS.Space.xs)
             if let pill { StatusPill(text: pill.text, tone: PixelCard<EmptyView>.legacy(pill.tone)) }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colors.surface))
+        .padding(.vertical, DS.Space.xs)
+        .overlay(alignment: .top) { Rectangle().fill(DS.Colors.borderSubtle).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(DS.Colors.borderSubtle).frame(height: 1) }
     }
 }
 
@@ -357,20 +360,20 @@ struct PixelRadioRow: View {
 
     var body: some View {
         Button(action: pick) {
-            HStack(spacing: 10) {
+            // A plain row separated by a hairline: the pick is its filled dot and primary text, no box.
+            HStack(spacing: DS.Space.small - 2) {
                 ZStack {
                     Circle().strokeBorder(isOn ? DS.Colors.accent : DS.Colors.borderStrong, lineWidth: 1.5).frame(width: 15, height: 15)
                     if isOn { Circle().fill(DS.Colors.accent).frame(width: 7, height: 7) }
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
-                    if let detail, !detail.isEmpty { Text(detail).font(.system(size: 11.5)).foregroundColor(DS.Colors.textSecondary).lineLimit(2).multilineTextAlignment(.leading) }
+                    Text(title).font(.system(size: 13, weight: isOn ? .semibold : .regular)).foregroundColor(isOn ? DS.Colors.textPrimary : DS.Colors.textSecondary).lineLimit(1)
+                    if let detail, !detail.isEmpty { Text(detail).font(.system(size: 12)).foregroundColor(DS.Colors.textTertiary).lineLimit(2).multilineTextAlignment(.leading) }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 11).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isOn ? DS.Colors.accentSoft : .clear))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(isOn ? DS.Colors.accent : DS.Colors.borderSubtle, lineWidth: 1))
+            .padding(.vertical, DS.Space.xs)
+            .overlay(alignment: .top) { Rectangle().fill(DS.Colors.borderSubtle).frame(height: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

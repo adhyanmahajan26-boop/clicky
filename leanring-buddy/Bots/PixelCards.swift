@@ -301,7 +301,7 @@ struct BotCallCard: View {
                            PixelCardButton(title: "Skip", plain: true) { answer("Skip this one for now.") }],
                       foot: countdown(now: Date())) {
                 if !isYesOrNo {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 0) {
                         ForEach(Array(call.options.enumerated()), id: \.offset) { index, option in
                             PixelRadioRow(title: option.title, detail: option.detail, isOn: picked == index) { picked = index }
                         }

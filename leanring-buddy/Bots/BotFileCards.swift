@@ -124,67 +124,59 @@ struct BotFileCard: View {
 
     var body: some View {
         let exists = FileManager.default.fileExists(atPath: path)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+        // Calm (docs/DESIGN.md › Chat): Open, and the rest under ⋯. Drag it out to copy it, as before.
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack(spacing: DS.Space.small) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 32, height: 32)
                     .opacity(exists ? 1 : 0.4)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.lastPathComponent)
-                        .font(TheoType.bodyMedium)
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(exists ? detailLine : "This file isn't on this Mac any more.")
-                        .font(TheoType.micro)
+                        .font(.system(size: 12))
                         .foregroundColor(DS.Colors.textTertiary)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Space.xs)
                 if exists {
                     Button("Open") { BotFileActions.open(file) }
                         .buttonStyle(.theo(.primary, .small))
                         .pointerCursor()
                         .help("Open \(file.lastPathComponent)")
+                    HairlineIcon(name: "more", size: 16, color: DS.Colors.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .pointerCursor()
+                        .coverMenu(help: "More for this file") { fileMenuItems }
                 }
             }
-            if exists {
-                HStack(spacing: 6) {
-                    Button("Show in Finder") { BotFileActions.showInFinder(file) }
-                        .buttonStyle(.theo(.ghost, .small))
-                        .pointerCursor()
-                    ForEach(BotFileOrder.Place.allCases, id: \.self) { place in
-                        if let copy = savedTo[place] {
-                            Button("Saved to \(place.folderName)") { BotFileActions.showInFinder(copy) }
-                                .buttonStyle(.theo(.ghost, .small))
-                                .pointerCursor()
-                                .help("Show the copy in Finder")
-                        } else {
-                            Button("Save to \(place.folderName)") { save(to: place) }
-                                .buttonStyle(.theo(.secondary, .small))
-                                .pointerCursor()
-                                .help("Copy \(file.lastPathComponent) to your \(place.folderName)")
-                        }
+            let saved = BotFileOrder.Place.allCases.compactMap { place in savedTo[place].map { (place, $0) } }
+            if !saved.isEmpty {
+                HStack(spacing: DS.Space.small) {
+                    ForEach(saved, id: \.0) { place, copy in
+                        Button("Saved to \(place.folderName)") { BotFileActions.showInFinder(copy) }
+                            .buttonStyle(.plain).font(.system(size: 12)).foregroundColor(DS.Colors.textSecondary)
+                            .pointerCursor()
+                            .help("Show the copy in Finder")
                     }
-                    Spacer(minLength: 0)
-                    Text("Drag to copy")
-                        .font(TheoType.micro)
-                        .foregroundColor(DS.Colors.textTertiary)
-                        .opacity(hovering ? 1 : 0)
                 }
             }
             if let problem {
-                Text(problem).font(TheoType.micro).foregroundColor(DS.Colors.textSecondary).fixedSize(horizontal: false, vertical: true)
+                Text(problem).font(.system(size: 12)).foregroundColor(DS.Colors.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
-        .frame(maxWidth: 460, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.Colors.surface1))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .padding(DS.Space.small)
+        .frame(maxWidth: ChatLayout.cardMaxWidth, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).fill(DS.Colors.surface1))
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous)
             .strokeBorder(hovering && exists ? DS.Colors.borderStrong : DS.Colors.borderSubtle, lineWidth: 1))
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .help(exists ? "Drag to copy" : "")
+        .contentShape(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous))
         .onHover { hovering = $0 }
         // Dragged out it's the file itself, so Finder copies it and Mail or a browser attaches it.
         .onDrag {
@@ -196,17 +188,21 @@ struct BotFileCard: View {
         .contextMenu {
             if exists {
                 Button("Open") { BotFileActions.open(file) }
-                Button("Show in Finder") { BotFileActions.showInFinder(file) }
-                ForEach(BotFileOrder.Place.allCases, id: \.self) { place in
-                    Button("Save to \(place.folderName)") { save(to: place) }
-                }
-                Button("Copy Path") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(path, forType: .string)
-                }
+                fileMenuItems
             }
         }
-        .padding(.leading, 36)
+    }
+
+    /// Under ⋯ and on right-click: Show in Finder, Save to Desktop or Downloads, Copy Path.
+    @ViewBuilder private var fileMenuItems: some View {
+        Button("Show in Finder") { BotFileActions.showInFinder(file) }
+        ForEach(BotFileOrder.Place.allCases, id: \.self) { place in
+            Button("Save to \(place.folderName)") { save(to: place) }
+        }
+        Button("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
+        }
     }
 
     /// "PDF document · 182 KB".

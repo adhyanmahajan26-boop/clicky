@@ -167,7 +167,7 @@ struct BotWaitingCard: View {
                             },
                             PixelCardButton(title: "Don't start it") { _ = link.takeWaiting(id) },
                           ]) {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 0) {
                         PixelRadioRow(title: "Start on your \(other)", detail: link.isConnected ? "Connected · the project lives there" : "Not reachable right now", isOn: !pickedHere) { pickedHere = false }
                         if waiting.canRunHere {
                             PixelRadioRow(title: "Run it on this \(here)", isOn: pickedHere) { pickedHere = true }

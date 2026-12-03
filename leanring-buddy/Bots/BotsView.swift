@@ -2080,18 +2080,17 @@ struct T3RunCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: DS.Space.xs) {
                 if let bot {
-                    CrewAvatar(look: bot.crewLook, size: 28, pose: run.phase == "waiting" ? .needs : .working, name: bot.name, ring: DS.Colors.surface1)
+                    CrewAvatar(look: bot.crewLook, size: 24, pose: run.phase == "waiting" ? .needs : .working, name: bot.name, ring: DS.Colors.surface1)
                 } else {
-                    BrandLogo(id: run.harness ?? "t3", name: engine, size: 28)
+                    BrandLogo(id: run.harness ?? "t3", name: engine, size: 24)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    (Text(bot?.name ?? engine).font(.system(size: 12.5, weight: .semibold)).foregroundColor(DS.Colors.textPrimary)
-                     + Text(" · \(run.title)").font(.system(size: 12.5)).foregroundColor(DS.Colors.textSecondary)).lineLimit(1)
+                    Text(run.title).font(.system(size: 13, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
                     HStack(spacing: 6) {
                         RunMacChip(run: run)
-                        Text(detailLine).font(.system(size: 11.5)).foregroundColor(DS.Colors.textTertiary).lineLimit(1)
+                        Text(([bot?.name].compactMap { $0 } + [detailLine]).joined(separator: " · ")).font(.system(size: 12)).foregroundColor(DS.Colors.textTertiary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)
@@ -2115,7 +2114,7 @@ struct T3RunCard: View {
                     Button { studio.panelVisible = true } label: {
                         HStack(spacing: 6) { HairlineIcon(name: "eye", size: 15, color: DS.Colors.textPrimary); Text("Watch on Screen \(tile.screen + 1)") }
                     }
-                    .buttonStyle(.theoSecondary).help("Show its tile in the VM screens panel")
+                    .buttonStyle(.theoGhost).pointerCursor().help("Show its tile in the VM screens panel")
                 }
                 if session != nil {
                     Button {
@@ -2154,9 +2153,10 @@ struct T3RunCard: View {
                     .padding(.top, 10)
             }
         }
-        .padding(.top, 12).padding(.horizontal, 13).padding(.bottom, 13)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DS.Colors.surface1))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(run.phase == "waiting" ? PixelTone.needs.cardBorder : DS.Colors.borderSubtle, lineWidth: 1))
+        .padding(ChatLayout.cardPadding)
+        .frame(maxWidth: ChatLayout.cardMaxWidth, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).fill(DS.Colors.surface1))
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).strokeBorder(run.phase == "waiting" ? PixelTone.needs.cardBorder : DS.Colors.borderSubtle, lineWidth: 1))
         .alert("Stop this run?", isPresented: $confirmsStop) {
             Button("Stop", role: .destructive) { BotsStore.shared.stopRun(run.id) }
             Button("Keep going", role: .cancel) {}
@@ -2239,11 +2239,12 @@ struct RunTerminalLine: View {
     @State private var caretOn = true
 
     var body: some View {
+        // A plain line inside the run card (one border level): no box of its own.
         HStack(spacing: 6) {
-            Text("$").foregroundColor(Color(hex: 0x777777))
-            Text(text).foregroundColor(Color(hex: 0xCFCFCF)).lineLimit(1).truncationMode(.head)
+            Text("$").foregroundColor(DS.Colors.textTertiary)
+            Text(text).foregroundColor(DS.Colors.textSecondary).lineLimit(1).truncationMode(.head)
             if !waiting {
-                Rectangle().fill(Color(hex: 0xDDDDDD)).frame(width: 7, height: 13).opacity(caretOn ? 1 : 0)
+                Rectangle().fill(DS.Colors.textSecondary).frame(width: 7, height: 13).opacity(caretOn ? 1 : 0)
                     .task {
                         guard DS.Motion.level != .off else { return }
                         while !Task.isCancelled {
@@ -2255,9 +2256,9 @@ struct RunTerminalLine: View {
             Spacer(minLength: 0)
         }
         .font(.system(size: 12, design: .monospaced))
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .padding(.vertical, DS.Space.xs)
+        .overlay(alignment: .top) { Rectangle().fill(DS.Colors.borderSubtle).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(DS.Colors.borderSubtle).frame(height: 1) }
     }
 }
 
@@ -2274,9 +2275,11 @@ struct RunFollowupBox: View {
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain).font(.system(size: 13)).focused($focused)
                 .onSubmit(send)
-                .theoField(focused: focused)
-            Button("Send", action: send).buttonStyle(.theo(.secondary, .small)).disabled(trimmed.isEmpty)
+            Button("Send", action: send).buttonStyle(.theo(.ghost, .small)).disabled(trimmed.isEmpty).pointerCursor()
         }
+        // A plain row inside the run card, not a box: a hairline under it, stronger while typing.
+        .padding(.vertical, DS.Space.xxs)
+        .overlay(alignment: .bottom) { Rectangle().fill(focused ? DS.Colors.borderStrong : DS.Colors.borderSubtle).frame(height: 1) }
     }
 
     private func send() {

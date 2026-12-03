@@ -18,8 +18,8 @@ struct DelegationCard: View {
     private static let shortResult = 420
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack(alignment: .center, spacing: DS.Space.xs) {
                 avatar
                 VStack(alignment: .leading, spacing: 1) {
                     Text(job.workerName).font(.system(size: 13, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
@@ -51,22 +51,22 @@ struct DelegationCard: View {
                 Button("Watch in \(job.workerName)'s chat") { BotsSelection.shared.pane = .bot(worker) }.buttonStyle(.theo(.ghost, .small))
             }
             if let result = job.result, let prompt = BotsT3.promptBlock(in: result), !store.t3Runs.contains(where: { $0.prompt == prompt }), job.workerID == nil {
-                T3HandoffButton(text: result, room: BotsStore.clickyID, prominent: true)
+                T3HandoffButton(text: result, room: BotsStore.clickyID, prominent: true, nested: true)
             }
         }
-        .padding(12)
-        .frame(maxWidth: 560, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.Colors.surface1))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(job.isLive ? DS.Colors.accent.opacity(0.45) : DS.Colors.borderSubtle, lineWidth: 1))
-        .padding(.leading, 38)
+        // One indent and one width with every chat card (ChatLayout).
+        .padding(ChatLayout.cardPadding)
+        .frame(maxWidth: ChatLayout.cardMaxWidth, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).fill(DS.Colors.surface1))
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).strokeBorder(job.isLive ? DS.Colors.accent.opacity(0.45) : DS.Colors.borderSubtle, lineWidth: 1))
     }
 
     /// Its bot, lit while it works. A hidden helper has no bot of its own, so Clicky's mark stands in.
     @ViewBuilder private var avatar: some View {
         if let worker = job.workerID, let bot = store.bot(worker) {
-            BotAvatar(bot: bot, size: 30, state: job.isLive ? .thinking : .idle)
+            BotAvatar(bot: bot, size: 24, state: job.isLive ? .thinking : .idle)
         } else {
-            ClickyAvatar(size: 30, isActive: job.isLive)
+            ClickyAvatar(size: 24, isActive: job.isLive)
         }
     }
 
