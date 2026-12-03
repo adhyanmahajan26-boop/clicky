@@ -94,6 +94,7 @@ final class ClaudiaControlInbox {
         let identifier = "cmd-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         func reply(_ unused: String, ok: Bool, result: Any?, error: String?) { respond(ok, result, error) }
         if TheoUIDriver.handle(commandName, command, respond: respond) { return }
+        if CodingThreads.handleInbox(commandName, command, respond: respond) { return }
         switch commandName {
         case "updateCheck":
             let updates = companionManager.updateController

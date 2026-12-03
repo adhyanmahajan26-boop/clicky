@@ -614,6 +614,14 @@ final class BotsStore: ObservableObject {
             }
             return
         }
+        // Vello's first turn waits for the owner's coding threads to be read once (CodingThreads.swift); later turns use the last read.
+        if bot.id == BotsRootView.theoID, CodingThreads.shared.builtAt == nil {
+            Task { [weak self] in
+                await CodingThreads.shared.refreshIfDue()
+                self?.startOwnTurn(bot, text: text, command: command, ownerMessageID: ownerMessageID, cancelNote: cancelNote, chatsNote: nil)
+            }
+            return
+        }
         startOwnTurn(bot, text: text, command: command, ownerMessageID: ownerMessageID, cancelNote: cancelNote, chatsNote: nil)
     }
 
@@ -639,6 +647,8 @@ final class BotsStore: ObservableObject {
         if !bot.primary, !runsStatus.isEmpty { prompt = "(\(runsStatus))\n\n" + prompt }
         if bot.owner == nil, !bot.primary { prompt = "(\(BotPrompts.reachNote(for: bot)))\n\n" + prompt }
         if bot.owner == nil { prompt = BotPrompts.awarenessNote(for: bot, room: botID) + prompt }
+        // Vello's own bot, and only it, knows the owner's coding projects and their threads ([THREAD:] lines, CodingThreads.swift).
+        if bot.id == BotsRootView.theoID { prompt = CodingThreads.shared.turnNote() + prompt }
         ownerSpoke(in: botID)
         screenTurns[botID] = 0
         reply(bot: bot, in: botID, prompt: prompt, session: record.sessions[botID]) { _ in }
@@ -1307,7 +1317,7 @@ final class BotsStore: ObservableObject {
             do {
                 let team = self?.bots ?? []
                 let onText: @MainActor (String) -> Void = { text in
-                    let shown = bot.owner == nil ? ClickyOrder.withoutTags(streaming: text) : text
+                    let shown = bot.owner == nil ? CodingThreadTag.withoutTags(streaming: ClickyOrder.withoutTags(streaming: text)) : text
                     // Only the live bubble and status line redraw for each chunk, not everything watching the store.
                     BotLiveText.shared.set(BotTagWords.withoutTags(streaming: BotScreenOrder.withoutTags(streaming: shown)), for: bot.id)
                 }
@@ -1388,6 +1398,13 @@ final class BotsStore: ObservableObject {
                 answer = taken.text
                 teamBuildOrder = taken.order
             }
+            // [THREAD: …]: Vello sending coding work into one of the owner's threads. Never shown; a confirm card instead (CodingThreads.swift).
+            var threadOrder: CodingThreadOrder?
+            if bot.owner == nil, let said = answer {
+                let taken = CodingThreadTag.extract(from: said)
+                answer = taken.text
+                if bot.id == BotsRootView.theoID { threadOrder = taken.order }
+            }
             var screenOrders: [String] = []
             var researchOrders: [String] = []
             var screenGifts: [(bot: String, screen: String)] = []
@@ -1429,7 +1446,7 @@ final class BotsStore: ObservableObject {
                 self.noteUnread(message, in: conversationID)
                 record.messages.append(message)
                 if self.isRoom(conversationID) { record.ownAnswers = (record.ownAnswers ?? [:]).merging([bot.id: (record.ownAnswers?[bot.id] ?? []) + [message.id]]) { _, new in new } }
-            } else if answer != nil && orders.isEmpty && screenOrders.isEmpty && directMessages.isEmpty && pdfFiles.isEmpty && attachedFiles.isEmpty && fileSaves.isEmpty && teamBuildOrder == nil && suggestion == nil {
+            } else if answer != nil && orders.isEmpty && screenOrders.isEmpty && directMessages.isEmpty && pdfFiles.isEmpty && attachedFiles.isEmpty && fileSaves.isEmpty && teamBuildOrder == nil && suggestion == nil && threadOrder == nil {
                 record.messages.append(BotChatMessage(author: bot.id, text: "(No answer this time. Send it again, or try another model.)", exchangeID: privately?.exchangeID))
             }
             // Its engine session has now seen everything in this chat, on this Mac.
@@ -1447,6 +1464,10 @@ final class BotsStore: ObservableObject {
             self.carryOutFileOrders(pdfs: pdfFiles, attached: attachedFiles, saves: fileSaves, bot: bot, conversationID: conversationID,
                                     fromOwner: fromOwner, exchangeID: privately?.exchangeID)
             if let teamBuildOrder { self.buildTeamFromChat(teamBuildOrder, maker: bot, conversationID: conversationID, fromOwner: fromOwner) }
+            // Only the owner's own words in a chat (not a routine's run, a private thread or another bot's ask) get a card to confirm.
+            if let threadOrder {
+                CodingThreads.shared.received(threadOrder, ownerWords: ownerSaid, room: conversationID, author: bot.id, fromOwner: fromOwner && !quietAllowed && privately == nil)
+            }
             for order in screenOrders { self.workOnScreen(order, bot: bot, room: conversationID) }
             for question in researchOrders { self.researchForBot(question, bot: bot, room: conversationID) }
             for gift in screenGifts { self.proposeScreen(gift, from: bot, room: conversationID) }

@@ -46,6 +46,9 @@ public struct DeviceSnapshot: Codable, Equatable, Sendable {
     /// The kind of folder its sync folder is in ("Google Drive", "iCloud Drive", "Dropbox", "OneDrive", or "a folder of your
     /// own"), nil while its sync folder is off. The other Mac turns its own on in the same place (`LinkSyncFolder.autoSetup`).
     public var syncFolder: String?
+    /// Its coding projects' recent threads (`CodingThreadIndex.compactRecords`, the same caps as Vello's prompt block), so this Mac
+    /// knows the other one's. Nil from builds before it was shared.
+    public var codingThreads: [CodingThreadRecord]? = nil
 
     public init(name: String, projectsFolder: String, projects: [DeviceProject], harnesses: [String: Bool], hasScreens: Bool, t3Version: String? = nil, firesRoutines: Bool? = nil,
                 deviceID: String? = nil, isDesktop: Bool? = nil, routinesChoice: String? = nil, mainMacID: String? = nil, mainMacChosenAt: Date? = nil, syncFolder: String? = nil) {
