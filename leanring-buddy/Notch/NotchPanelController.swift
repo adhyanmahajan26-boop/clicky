@@ -44,6 +44,9 @@ final class NotchViewModel: ObservableObject {
     @Published var layout = NotchLayout.sample(hasPhysicalNotch: false)
     @Published var isExpanded = false
     @Published var style = NotchStyle.default
+    /// The panel's left edge (global points) while the pill hangs beside a camera notch, so NotchView draws the pill at
+    /// its own frame inside the window (it may be off-centre, or the window the bigger frame of a shrink); nil elsewhere.
+    @Published var hostOriginX: CGFloat?
 }
 
 @MainActor
@@ -63,7 +66,7 @@ final class NotchPanelController: NSObject {
     private var collapsedRefreshTick = 0
     /// The last full-screen answer for a display. Reading the whole system window list every second showed up in samples of
     /// the main thread; going full screen changes the Space or the frontmost app, and those notifications check at once.
-    private var lastFullScreenCheck: (displayID: CGDirectDisplayID, isCovering: Bool, checkedAt: TimeInterval)?
+    private var lastFullScreenCheck: (displayID: CGDirectDisplayID, isCovering: Bool, statusItemFrames: [CGRect], checkedAt: TimeInterval)?
     private static let fullScreenRecheckSeconds: TimeInterval = 5
     private var collapseCheckTask: Task<Void, Never>?
     private var panelShrinkTask: Task<Void, Never>?
@@ -76,8 +79,13 @@ final class NotchPanelController: NSObject {
     /// The pill's frame in global AppKit points (the part the pointer counts on).
     private var visiblePillFrame: CGRect = .zero
 
+    /// The running pill, for `notchStatus` (nil in a test profile, which starts no pill: the static part still answers).
+    private(set) static weak var current: NotchPanelController?
+
     init(companionManager: CompanionManager) {
         self.companionManager = companionManager
+        super.init()
+        Self.current = self
     }
 
     // MARK: - Lifecycle
@@ -188,8 +196,9 @@ final class NotchPanelController: NSObject {
         // The bots are always on the pill: chips for who needs you, who failed, who's working and who's ready,
         // and, with nothing else to say, the most urgent bot's name (or how many are ready).
         newContent.apply(botBoard: Self.botBoard(store: BotsStore.shared, now: Date()))
-        let sizeChanged = NotchView.pillSize(content: newContent, layout: viewModel.layout, isExpanded: viewModel.isExpanded)
-            != NotchView.pillSize(content: viewModel.content, layout: viewModel.layout, isExpanded: viewModel.isExpanded)
+        // Beside a notch the frame can move without changing size (a wing swapping sides), so compare frames.
+        let sizeChanged = NotchGeometry.panelFrame(content: newContent, layout: viewModel.layout, isExpanded: viewModel.isExpanded)
+            != NotchGeometry.panelFrame(content: viewModel.content, layout: viewModel.layout, isExpanded: viewModel.isExpanded)
         if newContent != viewModel.content { viewModel.content = newContent }
         if sizeChanged { applyPanelFrame() }
         // Speaking or listening never opens the pill by itself: on a laptop's notch the open panel
@@ -230,24 +239,83 @@ final class NotchPanelController: NSObject {
     }
 
     static let simulatedNotchDefaultsKey = "test.notch.simulate"
+    /// With a simulated notch, where the status items are (x on a 1470-wide Air screen centred on this one; "off" for none).
+    static let simulatedStatusItemsDefaultsKey = "test.notch.simulateStatusItemsAt"
+
+    /// True when this screen's notch is the test profile's simulated one.
+    private static func isSimulatingNotch(on screen: NSScreen) -> Bool {
+        ClickySettings.islandPlacement == .notch && TheoProfile.isTest && screen.safeAreaInsets.top == 0
+            && NotchScreenMetrics.simulatedNotchSize(from: UserDefaults.standard.string(forKey: simulatedNotchDefaultsKey) ?? "200x37") != nil
+    }
+
+    /// The menu bar status items on this display (level-25 windows in its top band, Clicky's own included), from one
+    /// on-screen window list read; the simulated ones while the notch is simulated.
+    private static func statusItemFrames(on screen: NSScreen, displayID: CGDirectDisplayID, windows: [WindowInfo]) -> [CGRect] {
+        if isSimulatingNotch(on: screen) {
+            let height = metrics(of: screen).safeAreaTopInset
+            return NotchScreenMetrics.simulatedStatusItemFrames(
+                from: UserDefaults.standard.string(forKey: simulatedStatusItemsDefaultsKey) ?? NotchScreenMetrics.defaultSimulatedStatusItems,
+                screenFrame: screen.frame, height: height)
+        }
+        let displayBoundsCG = CGDisplayBounds(displayID)
+        // CG and AppKit global points share x; only y is flipped, and only the x extent is used.
+        return windows.filter { window in
+            window.layer == Int(CGWindowLevelForKey(.statusWindow)) && window.boundsCG.height <= 60
+                && abs(window.boundsCG.minY - displayBoundsCG.minY) < 1 && window.boundsCG.intersects(displayBoundsCG)
+        }.map { CGRect(x: $0.boundsCG.minX, y: screen.frame.maxY - $0.boundsCG.maxY, width: $0.boundsCG.width, height: $0.boundsCG.height) }
+    }
+
+    /// The layout for this screen with the free menu bar beside the notch from the last window list read.
+    private static func limitedLayout(for screen: NSScreen, statusItemFrames: [CGRect]) -> NotchLayout {
+        let layout = NotchGeometry.layout(for: Self.metrics(of: screen))
+        guard layout.hasPhysicalNotch else { return layout }
+        let free = NotchGeometry.freeWidths(notchRect: layout.notchRect, statusItemFrames: statusItemFrames)
+        return layout.withFreeWidths(left: free.left, right: free.right)
+    }
 
     /// Debug inbox `notchStatus`: what the main screen reports and where the pill and its content would go, so it can be
     /// checked on a real notched MacBook. Read-only.
+    /// Also the live pill: shown, expanded, its content (phase, status, chip lanes), resting, the real panel frame, and the
+    /// free menu bar beside the notch with the nearest status item, so a real Mac is read in one call.
     static func status() -> [String: Any] {
-        guard let screen = NSScreen.screens.first else { return ["error": "No screen."] }
+        guard let screen = NSScreen.screens.first, let displayID = Self.displayID(of: screen) else { return ["error": "No screen."] }
         func rectObject(_ rect: CGRect?) -> Any {
             guard let rect else { return NSNull() }
             return ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
         }
-        let metrics = metrics(of: screen)
-        let layout = NotchGeometry.layout(for: metrics)
-        let slots = NotchGeometry.contentSlots(content: NotchContent(phase: .thinking, statusText: "thinking…"), layout: layout, isExpanded: false)
+        func slotsObject(_ slots: NotchContentSlots) -> [String: Any] {
+            ["panelFrame": rectObject(slots.panelFrame), "overlapsNotch": slots.overlapsNotch, "isResting": slots.isResting,
+             "wingStatusText": slots.wingStatusText, "visibleChipCount": slots.visibleChipCount, "hasOverflowChip": slots.hasOverflowChip,
+             "slots": Dictionary(uniqueKeysWithValues: slots.namedSlots.map { ($0.name, rectObject($0.rect)) })]
+        }
+        let metrics = Self.metrics(of: screen)
+        let statusItems = Self.statusItemFrames(on: screen, displayID: displayID, windows: WindowListReader.readWindowInfos())
+        let layout = Self.limitedLayout(for: screen, statusItemFrames: statusItems)
+        let controller = current
+        let free = NotchGeometry.freeWidths(notchRect: layout.notchRect, statusItemFrames: statusItems)
+        let sample = NotchGeometry.contentSlots(content: NotchContent(phase: .thinking, statusText: "thinking…"), layout: layout, isExpanded: false)
+        // The live pill (none in a test profile: then a resting content, as the pill would be with nothing to say).
+        let content = controller?.viewModel.content ?? NotchContent()
+        let liveLayout = controller?.viewModel.layout ?? layout
+        let isExpanded = controller?.viewModel.isExpanded ?? false
+        let live = NotchGeometry.contentSlots(content: content, layout: liveLayout, isExpanded: isExpanded)
         return ["screenFrame": rectObject(screen.frame), "safeAreaTopInset": screen.safeAreaInsets.top,
                 "auxiliaryTopLeftArea": rectObject(screen.auxiliaryTopLeftArea), "auxiliaryTopRightArea": rectObject(screen.auxiliaryTopRightArea),
                 "simulated": metrics.safeAreaTopInset != screen.safeAreaInsets.top, "placement": ClickySettings.islandPlacement.rawValue,
-                "hasPhysicalNotch": layout.hasPhysicalNotch, "notchRect": rectObject(layout.notchRect), "panelFrame": rectObject(slots.panelFrame),
-                "slots": Dictionary(uniqueKeysWithValues: slots.namedSlots.map { ($0.name, rectObject($0.rect)) }),
-                "overlapsNotch": slots.overlapsNotch, "windowLevel": NotchPanel.windowLevel.rawValue] as [String: Any]
+                "hasPhysicalNotch": layout.hasPhysicalNotch, "notchRect": rectObject(layout.notchRect),
+                "statusItemFrames": statusItems.map { rectObject($0) }, "nearestStatusItemRight": rectObject(free.nearestRightItem),
+                "freeWidthLeftOfNotch": free.left.map { $0 as Any } ?? NSNull(), "freeWidthRightOfNotch": free.right.map { $0 as Any } ?? NSNull(),
+                "pillRunning": controller != nil,
+                "isVisible": controller.map { $0.isPanelShown && $0.panel?.isVisible == true } ?? false, "isExpanded": isExpanded,
+                "realPanelFrame": rectObject(controller?.panel?.frame), "pillFrame": rectObject(controller?.visiblePillFrame),
+                "content": ["phase": content.phase.rawValue, "statusText": content.statusText, "statusIsFromBots": content.statusIsFromBots,
+                            "chipLanes": content.botTally.chips.map { "\($0.lane.countWord):\($0.count)" },
+                            "orbitingHelpers": content.orbitingAgentIDs.count],
+                "isResting": NotchGeometry.isResting(content),
+                "live": slotsObject(live), "sampleThinking": slotsObject(sample),
+                // Back-compatible keys (the sample "thinking…" pill).
+                "panelFrame": rectObject(sample.panelFrame), "slots": Dictionary(uniqueKeysWithValues: sample.namedSlots.map { ($0.name, rectObject($0.rect)) }),
+                "overlapsNotch": sample.overlapsNotch, "windowLevel": NotchPanel.windowLevel.rawValue] as [String: Any]
     }
 
     private func refreshPlacementAndVisibility(recheckFullScreen: Bool = false) {
@@ -257,9 +325,10 @@ final class NotchPanelController: NSObject {
         }
         let isEnabled = ClickySettings.isNotchEnabled
         let hidesOverFullScreen = ClickySettings.isNotchHiddenOverFullScreen
-        // The window list is only read when the answer can matter.
-        let isFullScreenAppCovering = isEnabled && hidesOverFullScreen
-            && fullScreenAppCovering(displayID: displayID, cameraBandHeight: screen.safeAreaInsets.top, recheck: recheckFullScreen)
+        // The window list is only read when the answer can matter: one read (at most every 5 s, or at once on a Space or
+        // app change) answers full screen and where the status items are.
+        let windowListRead = isEnabled ? readWindowList(screen: screen, displayID: displayID, recheck: recheckFullScreen) : nil
+        let isFullScreenAppCovering = hidesOverFullScreen && (windowListRead?.isCovering ?? false)
         let shouldShow = NotchFullScreenPolicy.shouldShowNotch(isEnabled: isEnabled, hidesOverFullScreen: hidesOverFullScreen,
                                                                isFullScreenAppCovering: isFullScreenAppCovering)
         guard shouldShow else {
@@ -275,7 +344,7 @@ final class NotchPanelController: NSObject {
             panel.collectionBehavior = NotchPanel.collectionBehavior(showsOverFullScreenApps: showsOverFullScreenApps)
         }
         // Move to another display only while collapsed (never yank it from under the pointer).
-        let newLayout = NotchGeometry.layout(for: Self.metrics(of: screen))
+        let newLayout = Self.limitedLayout(for: screen, statusItemFrames: windowListRead?.statusItemFrames ?? [])
         let placement = ClickySettings.islandPlacement
         if (displayID != currentDisplayID || newLayout != viewModel.layout || placement != lastPlacement) && !viewModel.isExpanded {
             lastPlacement = placement
@@ -290,23 +359,26 @@ final class NotchPanelController: NSObject {
         }
     }
 
-    /// The cached full-screen answer while it's fresh, else a new read of the window list.
-    private func fullScreenAppCovering(displayID: CGDirectDisplayID, cameraBandHeight: CGFloat, recheck: Bool) -> Bool {
+    /// The cached window list answers while fresh, else a new read: whether a full-screen app covers the display, and
+    /// where the menu bar's status items are.
+    private func readWindowList(screen: NSScreen, displayID: CGDirectDisplayID, recheck: Bool) -> (isCovering: Bool, statusItemFrames: [CGRect]) {
         let now = ProcessInfo.processInfo.systemUptime
         if !recheck, let lastFullScreenCheck, lastFullScreenCheck.displayID == displayID,
            now - lastFullScreenCheck.checkedAt < Self.fullScreenRecheckSeconds {
-            return lastFullScreenCheck.isCovering
+            return (lastFullScreenCheck.isCovering, lastFullScreenCheck.statusItemFrames)
         }
-        let isCovering = Self.isFullScreenAppCovering(displayID: displayID, cameraBandHeight: cameraBandHeight)
-        lastFullScreenCheck = (displayID, isCovering, now)
-        return isCovering
+        let windows = WindowListReader.readWindowInfos()
+        let isCovering = Self.isFullScreenAppCovering(displayID: displayID, cameraBandHeight: screen.safeAreaInsets.top, windows: windows)
+        let statusItemFrames = Self.statusItemFrames(on: screen, displayID: displayID, windows: windows)
+        lastFullScreenCheck = (displayID, isCovering, statusItemFrames, now)
+        return (isCovering, statusItemFrames)
     }
 
     /// Full screen on this display, from the on-screen window list (bounds,
     /// layers and owner pids; Clicky's own windows are left out).
     /// On a notched display a full-screen app stops below the camera band: covering everything under it counts.
-    private static func isFullScreenAppCovering(displayID: CGDirectDisplayID, cameraBandHeight: CGFloat) -> Bool {
-        let windowStack = WindowListReader.read(displays: ScreenTopology.current())
+    private static func isFullScreenAppCovering(displayID: CGDirectDisplayID, cameraBandHeight: CGFloat, windows: [WindowInfo]) -> Bool {
+        let windowStack = WindowListReader.stack(from: windows, displays: ScreenTopology.current())
         return NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: CGDisplayBounds(displayID), windows: windowStack.windows,
                                                              frontmostProcessIdentifier: NSWorkspace.shared.frontmostApplication?.processIdentifier,
                                                              cameraBandHeight: cameraBandHeight)
@@ -348,23 +420,40 @@ final class NotchPanelController: NSObject {
         guard let panel else { return }
         let layout = viewModel.layout
         let targetSize = NotchView.pillSize(content: viewModel.content, layout: layout, isExpanded: viewModel.isExpanded)
-        let targetFrame = frame(for: targetSize, layout: layout)
+        // Beside a camera notch the pill grows from the notch, each side only as far as its content: its frame comes
+        // from the wing plan, not a size centred on the notch.
+        let growsFromCameraNotch = layout.hasPhysicalNotch && ClickySettings.islandPlacement == .notch
+        let targetFrame = growsFromCameraNotch
+            ? NotchGeometry.panelFrame(content: viewModel.content, layout: layout, isExpanded: viewModel.isExpanded)
+            : frame(for: targetSize, layout: layout)
         visiblePillFrame = targetFrame
         panelShrinkTask?.cancel()
 
         let currentFrame = panel.frame
-        let isShrinking = targetFrame.width < currentFrame.width - 0.5 || targetFrame.height < currentFrame.height - 0.5
+        let isShrinking = growsFromCameraNotch
+            ? !targetFrame.insetBy(dx: -0.5, dy: -0.5).contains(currentFrame)
+            : targetFrame.width < currentFrame.width - 0.5 || targetFrame.height < currentFrame.height - 0.5
         if immediately || !isShrinking || !isPanelShown {
-            if currentFrame != targetFrame { panel.setFrame(targetFrame, display: true) }
+            setPanelFrame(targetFrame, growsFromCameraNotch: growsFromCameraNotch)
             return
         }
-        let holdingFrame = frame(for: NotchGeometry.unionSize(currentFrame.size, targetSize), layout: layout)
-        if currentFrame != holdingFrame { panel.setFrame(holdingFrame, display: true) }
+        // Keep both frames until the spring has settled, so the shrinking (or moving) pill is never clipped.
+        let holdingFrame = growsFromCameraNotch ? currentFrame.union(targetFrame) : frame(for: NotchGeometry.unionSize(currentFrame.size, targetSize), layout: layout)
+        setPanelFrame(holdingFrame, growsFromCameraNotch: growsFromCameraNotch)
         panelShrinkTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(NotchView.springSettleSeconds * 1_000_000_000))
-            guard !Task.isCancelled, let self, let panel = self.panel else { return }
-            panel.setFrame(targetFrame, display: true)
+            guard !Task.isCancelled, let self else { return }
+            self.setPanelFrame(targetFrame, growsFromCameraNotch: growsFromCameraNotch)
         }
+    }
+
+    /// Sets the panel's frame and tells the view where the window's left edge is (only beside a camera notch; unchanged
+    /// values are not written, so nothing redraws while resting).
+    private func setPanelFrame(_ frame: CGRect, growsFromCameraNotch: Bool) {
+        guard let panel else { return }
+        let hostOriginX: CGFloat? = growsFromCameraNotch ? frame.minX : nil
+        if viewModel.hostOriginX != hostOriginX { viewModel.hostOriginX = hostOriginX }
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
     /// The panel frame for a pill size: under the notch, at the floating anchor, or in the top-right corner.
@@ -428,7 +517,7 @@ final class NotchPanelController: NSObject {
     /// Settings changed (placement or theme): re-lay out now.
     func placementDidChange() {
         guard let screen = targetScreen() else { return }
-        viewModel.layout = NotchGeometry.layout(for: Self.metrics(of: screen))
+        viewModel.layout = Self.limitedLayout(for: screen, statusItemFrames: lastFullScreenCheck?.statusItemFrames ?? [])
         refreshStyle()
         applyPanelFrame(immediately: true)
     }
@@ -569,7 +658,8 @@ struct NotchRootView: View {
 
     var body: some View {
         let _ = OverlayPerfMonitor.shared.note(.notchBodyEvaluations)
-        NotchView(content: viewModel.content, layout: viewModel.layout, isExpanded: viewModel.isExpanded, actions: actions, style: viewModel.style)
+        NotchView(content: viewModel.content, layout: viewModel.layout, isExpanded: viewModel.isExpanded, actions: actions, style: viewModel.style,
+                  hostOriginX: viewModel.hostOriginX)
             .ignoresSafeArea()
     }
 }

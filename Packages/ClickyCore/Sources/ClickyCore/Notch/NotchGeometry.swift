@@ -67,6 +67,26 @@ public struct NotchScreenMetrics: Equatable, Sendable {
               width >= 40, width <= 600, height >= 10, height <= 80 else { return nil }
         return CGSize(width: width, height: height)
     }
+
+    /// The test default `test.notch.simulateStatusItemsAt`: where the MacBook Air (1470 pt wide, notch 646…825)
+    /// had its first three status items.
+    public static let defaultSimulatedStatusItems = "869,917,951"
+    /// The simulated status items' x values are on a screen this wide (the Air's), centred on the real one.
+    public static let simulatedStatusItemsReferenceScreenWidth: CGFloat = 1470
+    /// The width given to the last simulated status item (the others reach to the next one).
+    public static let simulatedLastStatusItemWidth: CGFloat = 36
+
+    /// "869,917,951" as status item frames (x and width only matter; y is the screen's top band), placed on
+    /// `screenFrame` as they were on a `simulatedStatusItemsReferenceScreenWidth`-wide screen centred on it. Empty for "off".
+    public static func simulatedStatusItemFrames(from text: String?, screenFrame: CGRect, height: CGFloat) -> [CGRect] {
+        guard let text, text.lowercased() != "off" else { return [] }
+        let referenceXs = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }.map { CGFloat($0) }.sorted()
+        let shift = screenFrame.midX - simulatedStatusItemsReferenceScreenWidth / 2
+        return referenceXs.enumerated().map { index, referenceX in
+            let width = index + 1 < referenceXs.count ? referenceXs[index + 1] - referenceX : simulatedLastStatusItemWidth
+            return CGRect(x: referenceX + shift, y: screenFrame.maxY - height, width: width, height: height)
+        }
+    }
 }
 
 /// The notch the pill is drawn around, on one screen.
@@ -79,6 +99,11 @@ public struct NotchLayout: Equatable, Sendable {
     public let wingWidth: CGFloat
     /// The widest a wing may grow for the bot chips: half the free menu bar on the narrower side.
     public let maximumWingWidth: CGFloat
+    /// Points from the notch's left / right edge to the nearest menu bar item on that side (an app menu or a status
+    /// item), read from the on-screen window list; nil when not known (no limit beyond `maximumWingWidth`). A collapsed
+    /// wing, its top flare included, stays `NotchGeometry.menuBarItemGap` short of it.
+    public var freeWidthLeftOfNotch: CGFloat?
+    public var freeWidthRightOfNotch: CGFloat?
 
     public init(notchRect: CGRect, hasPhysicalNotch: Bool, screenFrame: CGRect, wingWidth: CGFloat = NotchGeometry.physicalNotchWingWidth,
                 maximumWingWidth: CGFloat = NotchGeometry.physicalNotchWingWidth * 2) {
@@ -87,6 +112,14 @@ public struct NotchLayout: Equatable, Sendable {
         self.screenFrame = screenFrame
         self.wingWidth = wingWidth
         self.maximumWingWidth = max(wingWidth, maximumWingWidth)
+    }
+
+    /// This layout with the free menu bar widths beside the notch (`NotchGeometry.freeWidths`).
+    public func withFreeWidths(left: CGFloat?, right: CGFloat?) -> NotchLayout {
+        var limited = self
+        limited.freeWidthLeftOfNotch = left
+        limited.freeWidthRightOfNotch = right
+        return limited
     }
 
     /// The height of the collapsed pill and of the expanded panel's header row.
@@ -237,9 +270,117 @@ public enum NotchGeometry {
         content.phase == .idle && content.statusText.isEmpty && content.orbitingAgentIDs.isEmpty && content.botTally.isEmpty
     }
 
+    // MARK: - Beside a camera notch: resting, or growing only as far as there is something to say
+
+    /// The hardware notch's own bottom corners (the collapsed pill's outer corners beside it use the same radius).
+    public static let hardwareNotchCornerRadius: CGFloat = 9
+    /// A collapsed wing (and its flare) ends at least this far from the nearest menu bar item.
+    public static let menuBarItemGap: CGFloat = 6
+    /// The right wing's status is measured at this many points a character (11.5 pt semibold rounded is ~5.5–6.5).
+    public static let statusCharacterWidth: CGFloat = 6.6
+    /// A shortened status keeps at least this many characters before its "…"; shorter, the right wing is dropped.
+    public static let minimumStatusCharacters = 3
+    /// "Needs you" / "failed" in the collapsed pill beside a notch: a line this tall inside the left wing's bottom edge.
+    public static let urgencyUnderlineHeight: CGFloat = 2
+
+    /// Beside a camera notch, collapsed, with nothing to say: the pill is exactly the notch (invisible on the hardware).
+    /// Ready or asleep bots don't count (their chips are for the expanded panel); a bot that needs you, failed or is
+    /// working does, and so do the companion's phase, its own status, and orbiting helpers.
+    public static func isResting(_ content: NotchContent) -> Bool {
+        content.phase == .idle && content.wingStatusText.isEmpty && content.orbitingAgentIDs.isEmpty
+            && content.botTally.needsYou == 0 && content.botTally.failed == 0 && content.botTally.working == 0
+    }
+
+    /// The free menu bar beside a notch (AppKit/CG global x; the two share x): to the right, up to the nearest status
+    /// item that starts at or after the notch's right edge; to the left, back to the furthest-right status item that ends
+    /// at or before its left edge, or the front app's menus (`appMenuMaxX`), whichever is nearer. Nil: nothing found there.
+    public static func freeWidths(notchRect: CGRect, statusItemFrames: [CGRect], appMenuMaxX: CGFloat? = nil)
+        -> (left: CGFloat?, right: CGFloat?, nearestRightItem: CGRect?) {
+        let nearestRightItem = statusItemFrames.filter { $0.minX >= notchRect.maxX - 0.5 }.min { $0.minX < $1.minX }
+        let leftItemEdges = statusItemFrames.filter { $0.maxX <= notchRect.minX + 0.5 }.map(\.maxX) + (appMenuMaxX.map { [$0] } ?? [])
+        let nearestLeftEdge = leftItemEdges.filter { $0 <= notchRect.minX + 0.5 }.max()
+        return (nearestLeftEdge.map { max(0, notchRect.minX - $0) }, nearestRightItem.map { max(0, $0.minX - notchRect.maxX) }, nearestRightItem)
+    }
+
+    /// The status's width as the right wing measures it.
+    public static func estimatedStatusWidth(_ text: String) -> CGFloat { CGFloat(text.count) * statusCharacterWidth }
+
+    /// The status as it fits in `availableWidth`: whole, or cut at the tail with "…" down to `minimumStatusCharacters`;
+    /// nil when even that doesn't fit (the right wing is dropped and the spinning logo carries it).
+    public static func fittedStatusText(_ text: String, availableWidth: CGFloat) -> String? {
+        guard !text.isEmpty else { return nil }
+        if estimatedStatusWidth(text) <= availableWidth + 0.001 { return text }
+        let keptCount = Int(((availableWidth + 0.001) / statusCharacterWidth).rounded(.down)) - 1
+        guard keptCount >= minimumStatusCharacters else { return nil }
+        var kept = String(text.prefix(keptCount))
+        while kept.last?.isWhitespace == true { kept.removeLast() }
+        return kept.count >= minimumStatusCharacters ? kept + "…" : nil
+    }
+
+    /// The widest a collapsed wing's black body may be on one side: half the menu bar's free side, and short of the
+    /// nearest menu bar item by the gap and the wing's top flare.
+    static func collapsedWingLimit(layout: NotchLayout, freeWidth: CGFloat?) -> CGFloat {
+        let itemLimit = freeWidth.map { max(0, $0 - menuBarItemGap - topFlareRadius) } ?? .greatestFiniteMagnitude
+        return min(layout.maximumWingWidth, itemLimit)
+    }
+
+    /// The collapsed pill beside a camera notch: how far each side grows past the notch, and what it holds.
+    public static func wingPlan(content: NotchContent, layout: NotchLayout) -> NotchWingPlan {
+        var plan = NotchWingPlan(isResting: isResting(content))
+        guard !plan.isResting else { return plan }
+        // Left: the logo, then the chips of the lanes that aren't "ready" (needs you, failed, working).
+        let leftLimit = collapsedWingLimit(layout: layout, freeWidth: layout.freeWidthLeftOfNotch)
+        let logoWingWidth = notchClearance + logoFrameWidth + wingOuterPadding
+        if logoWingWidth <= leftLimit + 0.001 {
+            let chipCount = content.botTally.chips.filter { $0.lane != .ready }.count
+            let fitted = chipCount > 0
+                ? fittedChips(chipCount: chipCount, availableWidth: max(0, leftLimit - logoWingWidth - botChipsLeadingGap))
+                : (visibleCount: 0, hasOverflowChip: false)
+            let drawnChipCount = fitted.visibleCount + (fitted.hasOverflowChip ? 1 : 0)
+            plan.leftWingWidth = logoWingWidth + (drawnChipCount > 0 ? botChipsLeadingGap + botChipsWidth(chipCount: drawnChipCount) : 0)
+            plan.visibleChipCount = fitted.visibleCount
+            plan.hasOverflowChip = fitted.hasOverflowChip
+        }
+        // Right: the companion's status only, shortened to fit before the first status item, or no wing at all.
+        let rightLimit = collapsedWingLimit(layout: layout, freeWidth: layout.freeWidthRightOfNotch)
+        let statusPadding = notchClearance + wingOuterPadding
+        if let fittedStatus = fittedStatusText(content.wingStatusText, availableWidth: rightLimit - statusPadding) {
+            plan.statusText = fittedStatus
+            plan.rightWingWidth = statusPadding + estimatedStatusWidth(fittedStatus)
+        }
+        plan.leftFlare = plan.leftWingWidth > 0 ? topFlareRadius : 0
+        plan.rightFlare = plan.rightWingWidth > 0 ? topFlareRadius : 0
+        return plan
+    }
+
+    /// The collapsed pill beside a notch, flares included: the notch plus whatever each side grows.
+    public static func collapsedNotchedSize(plan: NotchWingPlan, layout: NotchLayout) -> CGSize {
+        CGSize(width: plan.leftFlare + plan.leftWingWidth + layout.notchRect.width + plan.rightWingWidth + plan.rightFlare,
+               height: layout.notchRect.height)
+    }
+
+    /// Its panel frame: starts where the left wing's flare does, so the notch sits exactly over the hardware one.
+    public static func collapsedNotchedPanelFrame(plan: NotchWingPlan, layout: NotchLayout) -> CGRect {
+        let size = collapsedNotchedSize(plan: plan, layout: layout)
+        let screenFrame = layout.screenFrame
+        var originX = layout.notchRect.minX - plan.leftWingWidth - plan.leftFlare
+        originX = min(max(originX, screenFrame.minX), screenFrame.maxX - size.width)
+        return CGRect(x: originX, y: screenFrame.maxY - size.height, width: size.width, height: size.height)
+    }
+
+    /// The panel's frame for this content: the collapsed pill beside a notch grows from it (possibly off-centre),
+    /// anything else is centred on the notch (`panelFrame(layout:size:)`).
+    public static func panelFrame(content: NotchContent, layout: NotchLayout, isExpanded: Bool) -> CGRect {
+        if layout.hasPhysicalNotch && !isExpanded {
+            return collapsedNotchedPanelFrame(plan: wingPlan(content: content, layout: layout), layout: layout)
+        }
+        return panelFrame(layout: layout, size: pillSize(content: content, layout: layout, isExpanded: isExpanded))
+    }
+
     /// The pill's size for this content (the panel is sized the same way).
     public static func pillSize(content: NotchContent, layout: NotchLayout, isExpanded: Bool) -> CGSize {
         guard isExpanded else {
+            if layout.hasPhysicalNotch { return collapsedNotchedSize(plan: wingPlan(content: content, layout: layout), layout: layout) }
             return collapsedSize(layout: layout, isIdle: isIdle(content), botChipCount: content.botTally.chips.count)
         }
         return expandedSize(layout: layout, agentRowCount: content.agentRows.count, hasMoreAgentsLine: content.hiddenAgentCount > 0,
@@ -367,7 +508,7 @@ public enum NotchGeometry {
     /// what can show. Beside a real notch nothing may touch `notchKeepOutRect`.
     public static func contentSlots(content: NotchContent, layout: NotchLayout, isExpanded: Bool) -> NotchContentSlots {
         let pillSize = pillSize(content: content, layout: layout, isExpanded: isExpanded)
-        let panelFrame = panelFrame(layout: layout, size: pillSize)
+        let panelFrame = panelFrame(content: content, layout: layout, isExpanded: isExpanded)
         let chipCount = content.botTally.chips.count
         var slots = NotchContentSlots(pillSize: pillSize, panelFrame: panelFrame)
         slots.visibleChipCount = chipCount
@@ -409,20 +550,44 @@ public enum NotchGeometry {
             slots.body = CGRect(x: horizontalInset, y: bodyTop, width: pillSize.width - 2 * horizontalInset,
                                 height: max(0, pillSize.height - bodyTop - expandedBottomPadding))
         } else {
-            let isIdle = isIdle(content)
-            let wingWidth = collapsedWingWidth(layout: layout, isIdle: isIdle, botChipCount: chipCount)
-            let wingContentWidth = max(0, wingWidth - notchClearance - wingOuterPadding)
-            slots.leftWing = CGRect(x: leftEdge - wingContentWidth, y: 0, width: wingContentWidth, height: headerHeight)
-            if !isIdle {
-                slots.rightWing = CGRect(x: rightEdge, y: 0, width: wingContentWidth, height: headerHeight)
+            // Each side only as wide as its own content: no wing (nil) where there is nothing to show.
+            let plan = wingPlan(content: content, layout: layout)
+            slots.isResting = plan.isResting
+            slots.wingStatusText = plan.statusText
+            slots.drawsReadyChip = false
+            slots.leftFlare = plan.leftFlare
+            slots.rightFlare = plan.rightFlare
+            let leftContentWidth = plan.leftWingWidth - notchClearance - wingOuterPadding
+            if plan.leftWingWidth > 0 {
+                slots.leftWing = CGRect(x: leftEdge - leftContentWidth, y: 0, width: leftContentWidth, height: headerHeight)
             }
-            if chipCount > 0 {
-                let fitted = fittedChips(chipCount: chipCount, availableWidth: max(0, wingContentWidth - logoFrameWidth - botChipsLeadingGap))
-                slots.visibleChipCount = fitted.visibleCount
-                slots.hasOverflowChip = fitted.hasOverflowChip
+            let rightContentWidth = plan.rightWingWidth - notchClearance - wingOuterPadding
+            if plan.rightWingWidth > 0 {
+                slots.rightWing = CGRect(x: rightEdge, y: 0, width: rightContentWidth, height: headerHeight)
             }
+            slots.visibleChipCount = plan.visibleChipCount
+            slots.hasOverflowChip = plan.hasOverflowChip
         }
         return slots
+    }
+}
+
+/// The collapsed pill beside a camera notch (NotchGeometry.wingPlan): each width is the black body past the notch's
+/// edge on that side (clearance + content + outer padding; 0 = no wing), the flare is outside it.
+public struct NotchWingPlan: Equatable, Sendable {
+    public var isResting: Bool
+    public var leftWingWidth: CGFloat = 0
+    public var rightWingWidth: CGFloat = 0
+    public var leftFlare: CGFloat = 0
+    public var rightFlare: CGFloat = 0
+    /// The non-ready chips drawn in the left wing, and whether a "+N" chip stands for the rest.
+    public var visibleChipCount = 0
+    public var hasOverflowChip = false
+    /// The right wing's words, shortened to fit ("" for no right wing).
+    public var statusText = ""
+
+    public init(isResting: Bool) {
+        self.isResting = isResting
     }
 }
 
@@ -447,6 +612,15 @@ public struct NotchContentSlots: Equatable, Sendable {
     /// How many lane chips are drawn, and whether a "+N" chip stands for the rest.
     public var visibleChipCount = 0
     public var hasOverflowChip = false
+    /// False for the collapsed pill beside a notch: the "ready" chip is left out (and out of the "+N").
+    public var drawsReadyChip = true
+    /// Collapsed beside a notch: nothing to say, the pill is exactly the notch.
+    public var isResting = false
+    /// Collapsed beside a notch: the status as the right wing draws it (shortened to fit; "" for no right wing).
+    public var wingStatusText = ""
+    /// Collapsed beside a notch: the top flares drawn on each side (0 where there is no wing).
+    public var leftFlare: CGFloat = 0
+    public var rightFlare: CGFloat = 0
 
     public init(pillSize: CGSize, panelFrame: CGRect) {
         self.pillSize = pillSize
@@ -470,7 +644,7 @@ public struct NotchContentSlots: Equatable, Sendable {
 
     /// The lane chips actually drawn (the first `visibleChipCount`), and how many bots the "+N" chip stands for.
     public func drawnChips(of tally: NotchBotTally) -> (chips: [NotchBotChip], overflowBotCount: Int) {
-        let chips = tally.chips
+        let chips = drawsReadyChip ? tally.chips : tally.chips.filter { $0.lane != .ready }
         let shown = Array(chips.prefix(visibleChipCount))
         let overflow = hasOverflowChip ? chips.dropFirst(visibleChipCount).reduce(0) { $0 + $1.count } : 0
         return (shown, overflow)

@@ -263,6 +263,13 @@ public struct NotchContent: Equatable, Sendable {
     public var hiddenBotCount: Int
     /// How many bots are in each lane: the chips that are always on the pill.
     public var botTally: NotchBotTally
+    /// True when `statusText` is only the bot board's words ("5 bots ready", "Researcher needs you"), filled in by
+    /// `apply(botBoard:)`. Beside a camera notch those words are not drawn: the chips say it, and the companion's own
+    /// status ("thinking…", "listening…") is what the right wing is for.
+    public var statusIsFromBots = false
+
+    /// The status the collapsed pill beside a camera notch shows in its right wing ("" for none).
+    public var wingStatusText: String { statusIsFromBots ? "" : statusText }
 
     public init(phase: NotchCompanionPhase = .idle, statusText: String = "", orbitingAgentIDs: [String] = [], agentRows: [NotchAgentRow] = [],
                 hiddenAgentCount: Int = 0, agentRowsAreRecent: Bool = false, captionText: String? = nil, isCodeModeOn: Bool = false,
@@ -296,7 +303,10 @@ public struct NotchContent: Equatable, Sendable {
         botLines = botBoard.lines
         hiddenBotCount = botBoard.hiddenCount
         botTally = botBoard.tally
-        if phase == .idle, statusText.isEmpty { statusText = NotchBots.collapsedStatus(board: botBoard) }
+        if phase == .idle, statusText.isEmpty || statusIsFromBots {
+            statusText = NotchBots.collapsedStatus(board: botBoard)
+            statusIsFromBots = !statusText.isEmpty
+        }
     }
 }
 

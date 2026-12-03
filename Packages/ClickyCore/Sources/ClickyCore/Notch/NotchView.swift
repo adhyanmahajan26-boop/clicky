@@ -79,36 +79,51 @@ public struct NotchStyle: Equatable, Sendable {
 /// The pill outline: flush with the screen's top edge, with small outward
 /// flares where it meets the edge and rounded bottom corners.
 public struct NotchShape: Shape {
-    public var topFlareRadius: CGFloat
+    /// The flares on the left and right (beside a camera notch a side without a wing has none: it ends flush with the notch).
+    public var leftFlareRadius: CGFloat
+    public var rightFlareRadius: CGFloat
     public var bottomCornerRadius: CGFloat
 
     public init(topFlareRadius: CGFloat, bottomCornerRadius: CGFloat) {
-        self.topFlareRadius = topFlareRadius
+        self.init(leftFlareRadius: topFlareRadius, rightFlareRadius: topFlareRadius, bottomCornerRadius: bottomCornerRadius)
+    }
+
+    public init(leftFlareRadius: CGFloat, rightFlareRadius: CGFloat, bottomCornerRadius: CGFloat) {
+        self.leftFlareRadius = leftFlareRadius
+        self.rightFlareRadius = rightFlareRadius
         self.bottomCornerRadius = bottomCornerRadius
     }
 
-    public var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(topFlareRadius, bottomCornerRadius) }
+    public var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(leftFlareRadius, rightFlareRadius), bottomCornerRadius) }
         set {
-            topFlareRadius = newValue.first
+            leftFlareRadius = newValue.first.first
+            rightFlareRadius = newValue.first.second
             bottomCornerRadius = newValue.second
         }
     }
 
     public func path(in rect: CGRect) -> Path {
-        let flare = min(topFlareRadius, rect.width / 4)
-        let bodyMinX = rect.minX + flare
-        let bodyMaxX = rect.maxX - flare
-        let corner = min(bottomCornerRadius, (bodyMaxX - bodyMinX) / 2, rect.height - flare)
+        let leftFlare = max(0, min(leftFlareRadius, rect.width / 4))
+        let rightFlare = max(0, min(rightFlareRadius, rect.width / 4))
+        let bodyMinX = rect.minX + leftFlare
+        let bodyMaxX = rect.maxX - rightFlare
+        let corner = max(0, min(bottomCornerRadius, (bodyMaxX - bodyMinX) / 2, rect.height - max(leftFlare, rightFlare)))
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: bodyMinX, y: rect.minY + flare), control: CGPoint(x: bodyMinX, y: rect.minY))
+        if leftFlare > 0 {
+            path.addQuadCurve(to: CGPoint(x: bodyMinX, y: rect.minY + leftFlare), control: CGPoint(x: bodyMinX, y: rect.minY))
+        }
         path.addLine(to: CGPoint(x: bodyMinX, y: rect.maxY - corner))
         path.addQuadCurve(to: CGPoint(x: bodyMinX + corner, y: rect.maxY), control: CGPoint(x: bodyMinX, y: rect.maxY))
         path.addLine(to: CGPoint(x: bodyMaxX - corner, y: rect.maxY))
         path.addQuadCurve(to: CGPoint(x: bodyMaxX, y: rect.maxY - corner), control: CGPoint(x: bodyMaxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: bodyMaxX, y: rect.minY + flare))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: bodyMaxX, y: rect.minY))
+        if rightFlare > 0 {
+            path.addLine(to: CGPoint(x: bodyMaxX, y: rect.minY + rightFlare))
+            path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: bodyMaxX, y: rect.minY))
+        } else {
+            path.addLine(to: CGPoint(x: bodyMaxX, y: rect.minY))
+        }
         path.closeSubpath()
         return path
     }
@@ -122,6 +137,10 @@ public struct NotchView: View {
     /// Set for offscreen renders: the logo is drawn at this moment instead of animating.
     let fixedAnimationDate: Date?
     let style: NotchStyle
+    /// The hosting window's left edge in global points, when the app knows it: the pill is then drawn at its own panel
+    /// frame inside the window (beside a notch it may be off-centre, and the window may still be the bigger frame of a
+    /// shrink). Nil: the pill is centred in the view (renders, previews, the plain screen).
+    let hostOriginX: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
 
     public static let expandSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
@@ -129,8 +148,9 @@ public struct NotchView: View {
     public static let springSettleSeconds: TimeInterval = 0.5
 
     public init(content: NotchContent, layout: NotchLayout, isExpanded: Bool, actions: NotchActions, fixedAnimationDate: Date? = nil,
-                style: NotchStyle = .default) {
+                style: NotchStyle = .default, hostOriginX: CGFloat? = nil) {
         self.style = style
+        self.hostOriginX = hostOriginX
         self.content = content
         self.layout = layout
         self.isExpanded = isExpanded
@@ -163,9 +183,28 @@ public struct NotchView: View {
 
     static func color(_ hex: UInt32) -> Color { Color(cgColor: CompanionIconStyle.color(hex)) }
 
+    /// Beside a camera notch (not floating): one black shape with the notch, no outline, no shadow, no glow.
+    private var isBesideCameraNotch: Bool { layout.hasPhysicalNotch && !style.isFloating }
+
     private var pillShape: NotchShape {
-        NotchShape(topFlareRadius: NotchGeometry.topFlareRadius,
-                   bottomCornerRadius: isExpanded ? NotchGeometry.expandedBottomCornerRadius : NotchGeometry.collapsedBottomCornerRadius)
+        if isBesideCameraNotch && !isExpanded {
+            let slots = slots
+            return NotchShape(leftFlareRadius: slots.leftFlare, rightFlareRadius: slots.rightFlare,
+                              bottomCornerRadius: NotchGeometry.hardwareNotchCornerRadius)
+        }
+        return NotchShape(topFlareRadius: NotchGeometry.topFlareRadius,
+                          bottomCornerRadius: isExpanded ? NotchGeometry.expandedBottomCornerRadius : NotchGeometry.collapsedBottomCornerRadius)
+    }
+
+    /// Pure black beside a notch (#000, like the hardware); the theme's fill elsewhere.
+    private var fillColor: Color {
+        isBesideCameraNotch ? Color.black : Color(cgColor: CompanionIconStyle.color(style.fillHex))
+    }
+
+    /// Where the pill's left edge sits in the view (see `hostOriginX`).
+    private var pillOffsetX: CGFloat {
+        guard let hostOriginX else { return 0 }
+        return NotchGeometry.panelFrame(content: content, layout: layout, isExpanded: isExpanded).minX - hostOriginX
     }
 
     /// Busy: listening, thinking, speaking, or helpers running. The edge glows in the theme's accent.
@@ -183,8 +222,11 @@ public struct NotchView: View {
         let pillSize = Self.pillSize(content: content, layout: layout, isExpanded: isExpanded)
         let accent = Color(cgColor: CompanionIconStyle.color(style.accentHex))
         ZStack(alignment: .top) {
-            outline.fill(Color(cgColor: CompanionIconStyle.color(style.fillHex)))
-            if isBusy {
+            outline.fill(fillColor)
+            if isBesideCameraNotch {
+                // No stroke of any kind: an outline around a shape wider than the notch reads as a pill behind it.
+                EmptyView()
+            } else if isBusy {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: fixedAnimationDate != nil)) { timeline in
                     let seconds = (fixedAnimationDate ?? timeline.date).timeIntervalSinceReferenceDate
                     outline.stroke(AngularGradient(colors: [accent, accent.opacity(0.15), accent.opacity(0.6), accent.opacity(0.15), accent],
@@ -207,10 +249,13 @@ public struct NotchView: View {
         .frame(width: pillSize.width, height: pillSize.height, alignment: .top)
         .clipShape(outline)
         .contentShape(outline)
-        .shadow(color: isBusy ? accent.opacity(0.45) : .black.opacity(style.isFloating ? 0.35 : 0), radius: isBusy ? 10 : 8, y: style.isFloating ? 4 : 0)
+        .shadow(color: isBesideCameraNotch ? .clear : (isBusy ? accent.opacity(0.45) : .black.opacity(style.isFloating ? 0.35 : 0)),
+                radius: isBesideCameraNotch ? 0 : (isBusy ? 10 : 8), y: style.isFloating ? 4 : 0)
+        .offset(x: pillOffsetX)
         .animation(Self.expandSpring, value: isExpanded)
         .animation(Self.expandSpring, value: pillSize)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(Self.expandSpring, value: pillOffsetX)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hostOriginX == nil ? .top : .topLeading)
         .environment(\.colorScheme, .dark)
     }
 
@@ -226,6 +271,7 @@ public struct NotchView: View {
             if layout.hasPhysicalNotch {
                 // The hardware notch hides the middle: logo and bot chips in the left wing, status in the right,
                 // each in its slot, clear of the notch by NotchGeometry.notchClearance and clipped there.
+                // Resting (nothing to say), there are no slots: the pill is exactly the notch, all black.
                 ZStack(alignment: .topLeading) {
                     if let leftWing = slots.leftWing {
                         let drawn = slots.drawnChips(of: content.botTally)
@@ -237,11 +283,19 @@ public struct NotchView: View {
                             Spacer(minLength: 0)
                         }
                         .frame(width: leftWing.width, height: leftWing.height)
+                        .overlay(alignment: .bottom) {
+                            // Needs you / failed: a short coloured line inside the wing's bottom edge, never an outline.
+                            if let urgentEdgeColor {
+                                Rectangle().fill(urgentEdgeColor)
+                                    .frame(height: NotchGeometry.urgencyUnderlineHeight)
+                                    .padding(.bottom, 2)
+                            }
+                        }
                         .clipped()
                         .offset(x: leftWing.minX, y: leftWing.minY)
                     }
                     if let rightWing = slots.rightWing {
-                        statusLabel
+                        wingStatusLabel(slots.wingStatusText)
                             .frame(width: rightWing.width, height: rightWing.height, alignment: .leading)
                             .clipped()
                             .offset(x: rightWing.minX, y: rightWing.minY)
@@ -260,7 +314,7 @@ public struct NotchView: View {
                 .padding(.horizontal, 10)
             }
         }
-        .frame(width: bodySize.width, height: bodySize.height)
+        .frame(width: layout.hasPhysicalNotch ? pillSize.width : bodySize.width, height: bodySize.height)
         .contentShape(Rectangle())
         .onTapGesture { actions.expand() }
         .accessibilityElement(children: .combine)
@@ -273,8 +327,10 @@ public struct NotchView: View {
         (["Vello", content.statusText, content.botTally.spokenText]).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    private var statusLabel: some View {
-        Text(content.statusText)
+    private var statusLabel: some View { wingStatusLabel(content.statusText) }
+
+    private func wingStatusLabel(_ text: String) -> some View {
+        Text(text)
             .font(.system(size: 11.5, weight: .semibold, design: .rounded))
             .foregroundColor(.white.opacity(0.88))
             .lineLimit(1)

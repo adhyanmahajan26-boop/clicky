@@ -19,7 +19,7 @@ import SwiftUI
 @MainActor
 public enum NotchSimulationRender {
     /// The bottom corners of the drawn notch (the hardware's are about this round).
-    public static let notchBottomCornerRadius: CGFloat = 9
+    public static let notchBottomCornerRadius: CGFloat = NotchGeometry.hardwareNotchCornerRadius
 
     /// Bot names for sample boards.
     private static let sampleBotNames = ["Researcher", "Builder", "Ledger", "Scout", "Editor", "Planner", "Writer", "Tester", "Mailer", "Analyst"]
@@ -69,49 +69,67 @@ public enum NotchSimulationRender {
     /// The picture: a menu bar strip as tall as the notch (or 24 pt without one), the pill hanging from the top edge
     /// where the panel would put it, and the notch painted over it. `clearance` is the gap outlined in the x-ray.
     /// `hardwareNotchRect` is where the hardware notch is (default: the layout's, when it has one), so a layout that
-    /// misses the notch can be drawn with the real one over it.
+    /// misses the notch can be drawn with the real one over it. `statusItemFrames` (global x) are painted as light glyph
+    /// boxes on the menu bar, under the pill like the real ones (one level below it), so any overlap shows. `isDark`: the
+    /// menu bar and desktop of Dark mode (the pill is black in both). `pillFrameOverride`: where the pill goes instead of
+    /// the current layout rules (the BEFORE pictures pass the shipped code's frame).
     public static func pngData(content: NotchContent, layout: NotchLayout, isExpanded: Bool, style: NotchStyle = .default,
                                actions: NotchActions = .inert, hardwareNotchRect: CGRect? = nil, isXRay: Bool = false,
-                               clearance: CGFloat = 8, scale: CGFloat = 2) -> Data? {
-        let pillSize = NotchView.pillSize(content: content, layout: layout, isExpanded: isExpanded)
-        let panelFrame = NotchGeometry.panelFrame(layout: layout, size: pillSize)
+                               clearance: CGFloat = 8, scale: CGFloat = 2, statusItemFrames: [CGRect] = [], isDark: Bool = false,
+                               pillFrameOverride: CGRect? = nil) -> Data? {
+        let panelFrame = pillFrameOverride ?? NotchGeometry.panelFrame(content: content, layout: layout, isExpanded: isExpanded)
+        let pillSize = panelFrame.size
         let paintedNotchRect = hardwareNotchRect ?? (layout.hasPhysicalNotch ? layout.notchRect : nil)
         let notchRect = paintedNotchRect ?? layout.notchRect
-        let canvasWidth = max(560, pillSize.width + 160)
+        let canvasWidth = max(600, pillSize.width + 160)
         let canvasHeight = pillSize.height + 28
-        // The canvas is centred on the notch; the pill sits where the panel frame puts it relative to the notch.
-        let pillOffsetX = canvasWidth / 2 - (notchRect.midX - panelFrame.minX)
-        let notchOffsetX = canvasWidth / 2 - notchRect.width / 2
+        // The canvas is centred on the notch; everything else sits at its global x relative to the canvas's left edge.
+        let canvasMinX = notchRect.midX - canvasWidth / 2
         let menuBarHeight = paintedNotchRect?.height ?? 24
+        let desktopColor = isDark ? Color(red: 0.12, green: 0.13, blue: 0.17) : Color(red: 0.78, green: 0.84, blue: 0.93)
+        let menuBarColor = isDark ? Color(red: 0.16, green: 0.17, blue: 0.2).opacity(0.85) : Color(white: 0.93)
+        let glyphColor = isDark ? Color(white: 0.82) : Color(white: 0.35)
         let view = ZStack(alignment: .topLeading) {
-            Color(red: 0.78, green: 0.84, blue: 0.93)
-            Color(white: 0.93).frame(width: canvasWidth, height: menuBarHeight)
+            desktopColor
+            menuBarColor.frame(width: canvasWidth, height: menuBarHeight)
+            ForEach(Array(statusItemFrames.enumerated()), id: \.offset) { _, itemFrame in
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(glyphColor)
+                    .frame(width: max(4, itemFrame.width - 14), height: min(14, menuBarHeight - 8))
+                    .frame(width: itemFrame.width, height: menuBarHeight)
+                    .offset(x: itemFrame.minX - canvasMinX)
+            }
             NotchView(content: content, layout: layout, isExpanded: isExpanded, actions: actions,
                       fixedAnimationDate: Date(timeIntervalSinceReferenceDate: 0), style: style)
                 .frame(width: pillSize.width, height: pillSize.height)
-                .offset(x: pillOffsetX)
+                .offset(x: panelFrame.minX - canvasMinX)
             if paintedNotchRect != nil {
                 if isXRay {
                     Rectangle()
                         .stroke(Color(red: 1, green: 0.85, blue: 0.2), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
                         .frame(width: notchRect.width + 2 * clearance, height: notchRect.height + clearance)
-                        .offset(x: notchOffsetX - clearance)
+                        .offset(x: notchRect.minX - canvasMinX - clearance)
                     NotchCutoutShape(bottomCornerRadius: notchBottomCornerRadius)
                         .fill(Color.red.opacity(0.45))
                         .frame(width: notchRect.width, height: notchRect.height)
-                        .offset(x: notchOffsetX)
+                        .offset(x: notchRect.minX - canvasMinX)
+                    // The panel's frame, so its extent is visible even where it is black on black.
+                    Rectangle()
+                        .stroke(Color(red: 0.2, green: 0.9, blue: 1), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                        .frame(width: panelFrame.width, height: panelFrame.height)
+                        .offset(x: panelFrame.minX - canvasMinX)
                 } else {
                     NotchCutoutShape(bottomCornerRadius: notchBottomCornerRadius)
                         .fill(Color.black)
                         .frame(width: notchRect.width, height: notchRect.height)
-                        .offset(x: notchOffsetX)
+                        .offset(x: notchRect.minX - canvasMinX)
                 }
             }
         }
         .frame(width: canvasWidth, height: canvasHeight, alignment: .topLeading)
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, isDark ? .dark : .light)
         var data: Data?
-        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+        NSAppearance(named: isDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
             let renderer = ImageRenderer(content: view)
             renderer.scale = scale
             if let cgImage = renderer.cgImage {

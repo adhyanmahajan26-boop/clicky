@@ -978,6 +978,16 @@ struct AXGroundingLiveLookup: GroundingLiveLookup {
 /// CGWindowList → WindowStack (front to back), once per question.
 enum WindowListReader {
     static func read(displays: [DisplayInfo]) -> WindowStack {
+        stack(from: readWindowInfos(), displays: displays)
+    }
+
+    /// The same read as a stack (Clicky's own windows left out, as `read` does).
+    static func stack(from windows: [WindowInfo], displays: [DisplayInfo]) -> WindowStack {
+        WindowStack(windows: windows, ownProcessIdentifier: getpid(), displays: displays, keepingOwnWindowIDs: TheoMainWindows.numbers())
+    }
+
+    /// Every on-screen window (Clicky's own included: the notch needs its status item too). Bounds and layers need no permission.
+    static func readWindowInfos() -> [WindowInfo] {
         let windowInfos = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         let windows = windowInfos.compactMap { windowInfo -> WindowInfo? in
             guard let windowID = windowInfo[kCGWindowNumber as String] as? CGWindowID,
@@ -990,6 +1000,6 @@ enum WindowListReader {
                               ownerName: windowInfo[kCGWindowOwnerName as String] as? String ?? "",
                               title: windowInfo[kCGWindowName as String] as? String)
         }
-        return WindowStack(windows: windows, ownProcessIdentifier: getpid(), displays: displays, keepingOwnWindowIDs: TheoMainWindows.numbers())
+        return windows
     }
 }
