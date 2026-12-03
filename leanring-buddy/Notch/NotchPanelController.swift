@@ -196,7 +196,7 @@ final class NotchPanelController: NSObject {
         // The bots are always on the pill: chips for who needs you, who failed, who's working and who's ready,
         // and, with nothing else to say, the most urgent bot's name (or how many are ready).
         newContent.apply(botBoard: Self.botBoard(store: BotsStore.shared, now: Date()))
-        // Beside a notch the frame can move without changing size (a wing swapping sides), so compare frames.
+        // Compare frames, not sizes: beside a notch the drop's height changes while its x-extent stays the notch's.
         let sizeChanged = NotchGeometry.panelFrame(content: newContent, layout: viewModel.layout, isExpanded: viewModel.isExpanded)
             != NotchGeometry.panelFrame(content: viewModel.content, layout: viewModel.layout, isExpanded: viewModel.isExpanded)
         if newContent != viewModel.content { viewModel.content = newContent }

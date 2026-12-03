@@ -85,7 +85,7 @@ public struct NotchStyle: Equatable, Sendable {
 /// The pill outline: flush with the screen's top edge, with small outward
 /// flares where it meets the edge and rounded bottom corners.
 public struct NotchShape: Shape {
-    /// The flares on the left and right (beside a camera notch a side without a wing has none: it ends flush with the notch).
+    /// The flares on the left and right (the drop beside a camera notch has none: one path from the screen's top edge).
     public var leftFlareRadius: CGFloat
     public var rightFlareRadius: CGFloat
     public var bottomCornerRadius: CGFloat
