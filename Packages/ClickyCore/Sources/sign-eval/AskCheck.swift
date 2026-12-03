@@ -10,6 +10,9 @@
 //  A second table is the pick row (ClickyCore SignGuessPicking.swift) at the shipped gate, for a few least
 //  probabilities to show a guess: of the clips asked about, how often the row shows, how many guesses it shows, and
 //  how often the signed word is among them, and first. For never-taught clips, how often it shows at all.
+//  A third table is basics first (ClickyCore SignBasicWords.swift) at a grid of preferences and lower offer bars: for
+//  clips of a basic word, how often it is option 1 and among the first 4 options; for other signs (and never-taught
+//  ones), how often a basic word is option 1 instead; and that nothing more is sent at once.
 //
 
 import ClickyCore
@@ -23,6 +26,17 @@ struct AskGateTally {
     var askedRightFirst = 0
     var askedRightOffered = 0
     var nothing = 0
+}
+
+struct BasicsTally {
+    var basicClips = 0
+    var basicAsked = 0
+    var basicFirst = 0
+    var basicWithinFour = 0
+    var otherClips = 0
+    var otherAsked = 0
+    var otherGotABasicFirst = 0
+    var sentAtOnce = 0
 }
 
 struct PickRowTally {
@@ -52,8 +66,23 @@ func evaluateAskGate(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
         grid.append(("top 0.5 gap 0.25 offer \(offer)", SignAskSettings(leastSureWordProbability: 0.5, leastGapToTheNextGuess: 0.25, leastGuessProbabilityToOffer: offer)))
     }
     var tallies = [AskGateTally](repeating: AskGateTally(), count: grid.count)
-    let pickBars: [Float] = [0.05, 0.08, 0.12, 0.2]
-    var pickTallies = [PickRowTally](repeating: PickRowTally(), count: pickBars.count)
+    // The pick row at a few least probabilities to show a guess, with up to 4 guesses (shipped), and at the shipped
+    // 0.05 with up to 3 (before 2 Dec 2026) to compare.
+    let pickSettings: [(name: String, settings: SignAskSettings)] = [Float(0.05), 0.08, 0.12, 0.2].map {
+        (String(format: "%.2f, up to 4", $0), SignAskSettings(leastGuessProbabilityToPick: $0))
+    } + [("0.05, up to 3", SignAskSettings(mostGuessesToPick: 3, leastGuessProbabilityToPick: 0.05))]
+    var pickTallies = [PickRowTally](repeating: PickRowTally(), count: pickSettings.count)
+    // Basics first: off (preference 1, the shipped bars) and a grid of preferences and lower offer bars.
+    let basicLabels = SignBasicWords.labels(for: options.language)
+    let basicTexts = Set(basicLabels.map { comparableText(SignWordNames.displayText(for: $0)) })
+    var basicsSettings: [(name: String, settings: SignAskSettings)] = [("off", SignAskSettings())]
+    for preference in [Float(1.5), 2, 3, 4] {
+        for offerBar in [Float(0.12), 0.06] {
+            basicsSettings.append(("preference \(preference), offer basics from \(offerBar)",
+                                   SignAskSettings(basicWordLabels: basicLabels, basicWordPreference: preference, leastBasicGuessProbabilityToOffer: offerBar)))
+        }
+    }
+    var basicsTallies = [BasicsTally](repeating: BasicsTally(), count: basicsSettings.count)
     for row in rows {
         let clipURL = clipsFolderURL.appendingPathComponent("\(row.clipID).npy")
         guard let frames = try? SignLandmarkClipFile.read(from: clipURL), !frames.isEmpty else { continue }
@@ -77,9 +106,30 @@ func evaluateAskGate(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
                 if offered.contains(expected) { tallies[index].askedRightOffered += 1 }
             }
         }
-        for (index, bar) in pickBars.enumerated() {
+        let isBasicClip = basicLabels.contains(row.label)
+        for (index, basicsSetting) in basicsSettings.enumerated() {
+            if isBasicClip { basicsTallies[index].basicClips += 1 } else { basicsTallies[index].otherClips += 1 }
+            switch SignedLineGate.decide(entries: entries, settings: basicsSetting.settings) {
+            case .send:
+                basicsTallies[index].sentAtOnce += 1
+            case .nothingToSend:
+                break
+            case .ask(let conversation):
+                // The options as shown: the pick row's guesses when there is one, else the readings offered in turn.
+                let optionTexts = (conversation.pickRow?.readings ?? conversation.readings).map { comparableText($0.line.plainText) }
+                if isBasicClip {
+                    basicsTallies[index].basicAsked += 1
+                    if optionTexts.first == expected { basicsTallies[index].basicFirst += 1 }
+                    if optionTexts.prefix(4).contains(expected) { basicsTallies[index].basicWithinFour += 1 }
+                } else {
+                    basicsTallies[index].otherAsked += 1
+                    if let first = optionTexts.first, basicTexts.contains(first) { basicsTallies[index].otherGotABasicFirst += 1 }
+                }
+            }
+        }
+        for (index, pickSetting) in pickSettings.enumerated() {
             pickTallies[index].clips += 1
-            guard case .ask(let conversation) = SignedLineGate.decide(entries: entries, settings: SignAskSettings(leastGuessProbabilityToPick: bar)) else { continue }
+            guard case .ask(let conversation) = SignedLineGate.decide(entries: entries, settings: pickSetting.settings) else { continue }
             pickTallies[index].asked += 1
             if conversation.readings.contains(where: { comparableText($0.line.plainText) == expected }) { pickTallies[index].askedRightOffered += 1 }
             guard let row = conversation.pickRow else { continue }
@@ -102,12 +152,20 @@ func evaluateAskGate(options: EvaluationOptions, scorer: SignCoreMLScorer) throw
     }
     print("")
     print("pick row: least to show\tclips\tasked%\trow shown, of asked%\trow shown, of all%\tguesses shown (mean)\trow right first, of rows%\trow right among shown, of rows%\trow right among shown, of asked%\tyes/no right offered, of asked%")
-    for (index, bar) in pickBars.enumerated() {
+    for (index, pickSetting) in pickSettings.enumerated() {
         let tally = pickTallies[index]
         let meanGuesses = tally.rowShown == 0 ? "-" : String(format: "%.2f", Double(tally.guessesShown) / Double(tally.rowShown))
-        print([String(format: "%.2f", bar), String(tally.clips), share(tally.asked, tally.clips), share(tally.rowShown, tally.asked),
+        print([pickSetting.name, String(tally.clips), share(tally.asked, tally.clips), share(tally.rowShown, tally.asked),
                share(tally.rowShown, tally.clips), meanGuesses, share(tally.rowRightFirst, tally.rowShown),
                share(tally.rowRightAmongShown, tally.rowShown), share(tally.rowRightAmongShown, tally.asked),
                share(tally.askedRightOffered, tally.asked)].joined(separator: "\t"))
+    }
+    print("")
+    print("basics first\tbasic clips\tbasic asked\tbasic option 1, of asked%\tbasic within 4, of asked%\tother clips\tother asked\tother got a basic as option 1, of asked%\tsent at once%")
+    for (index, basicsSetting) in basicsSettings.enumerated() {
+        let tally = basicsTallies[index]
+        print([basicsSetting.name, String(tally.basicClips), String(tally.basicAsked), share(tally.basicFirst, tally.basicAsked),
+               share(tally.basicWithinFour, tally.basicAsked), String(tally.otherClips), String(tally.otherAsked),
+               share(tally.otherGotABasicFirst, tally.otherAsked), share(tally.sentAtOnce, tally.basicClips + tally.otherClips)].joined(separator: "\t"))
     }
 }

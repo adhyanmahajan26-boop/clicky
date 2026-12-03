@@ -94,6 +94,9 @@ class SentenceTrainingSettings:
     device: str = "auto"
     resume: str | None = None
     no_augment: bool = False
+    # The same person and camera changes word models train with (AugmentSettings), applied to the whole sentence.
+    person_changes: str = ""
+    camera_changes: str = ""
 
 
 def parse_arguments(argument_list=None) -> SentenceTrainingSettings:
@@ -149,6 +152,8 @@ def parse_arguments(argument_list=None) -> SentenceTrainingSettings:
     argument_parser.add_argument("--device", choices=DEVICE_CHOICES, default=defaults.device)
     argument_parser.add_argument("--resume", default=None, help="checkpoint file or run folder to carry on from")
     argument_parser.add_argument("--no-augment", action="store_true", help="no augmentation of the built sentences")
+    argument_parser.add_argument("--person-changes", default="", help="as train_words --person-changes")
+    argument_parser.add_argument("--camera-changes", default="", help="as train_words --camera-changes")
     return SentenceTrainingSettings(**vars(argument_parser.parse_args(argument_list)))
 
 
@@ -340,6 +345,10 @@ def main(argument_list=None) -> None:
         raise SystemExit("no word has enough single-sign training clips; lower --min-clips-per-word")
 
     augment_settings = None if settings.no_augment else AugmentSettings()
+    if augment_settings is not None and settings.person_changes:
+        augment_settings = augment_settings.with_person_changes([name for name in settings.person_changes.split(",") if name])
+    if augment_settings is not None and settings.camera_changes:
+        augment_settings = augment_settings.with_camera_changes([name for name in settings.camera_changes.split(",") if name])
     single_sign_training_clip_count = default_measuring_sentence_count(training_references, word_list)
     sentences_per_epoch = settings.sentences_per_epoch or max(
         1, math.ceil(single_sign_training_clip_count / sentence_settings.mean_sign_count())
@@ -410,6 +419,7 @@ def main(argument_list=None) -> None:
             collate_function=collate_spelling_batch,
             drop_last=len(training_dataset) > settings.batch_size,
         )
+        epoch_statistics = {}
         training_loss = train_one_epoch(
             model,
             training_loader,
@@ -419,8 +429,10 @@ def main(argument_list=None) -> None:
             exponential_moving_average,
             device,
             settings.gradient_clip_norm,
+            epoch_statistics,
         )
         log_entry = {"epoch": epoch, "train_loss": training_loss, "learning_rate": scheduler.get_last_lr()[0]}
+        log_entry.update(epoch_statistics)
         if len(validation_dataset) > 0:
             validation_results = evaluate_sentence_model(
                 exponential_moving_average.averaged_model,

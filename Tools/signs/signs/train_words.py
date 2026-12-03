@@ -61,6 +61,9 @@ class WordTrainingSettings:
     gradient_clip_norm: float = 1.0
     ema_decay: float = 0.999
     width: int = 256
+    # Encoder stages (each: convolution blocks then attention) and attention heads; see model.EncoderSettings.
+    stage_count: int = 2
+    head_count: int = 4
     drop_path_rate: float = 0.1
     dropout_rate: float = 0.1
     seed: int = 7
@@ -92,6 +95,8 @@ def parse_arguments(argument_list=None) -> WordTrainingSettings:
     argument_parser.add_argument("--gradient-clip-norm", type=float, default=defaults.gradient_clip_norm)
     argument_parser.add_argument("--ema-decay", type=float, default=defaults.ema_decay)
     argument_parser.add_argument("--width", type=int, default=defaults.width)
+    argument_parser.add_argument("--stage-count", type=int, default=defaults.stage_count)
+    argument_parser.add_argument("--head-count", type=int, default=defaults.head_count)
     argument_parser.add_argument("--drop-path-rate", type=float, default=defaults.drop_path_rate)
     argument_parser.add_argument("--dropout-rate", type=float, default=defaults.dropout_rate)
     argument_parser.add_argument("--seed", type=int, default=defaults.seed)
@@ -194,7 +199,8 @@ def main(argument_list=None) -> None:
     else:
         word_list = build_word_list(training_references, settings.min_clips_per_word)
         encoder_settings_dict = EncoderSettings(
-            width=settings.width, drop_path_rate=settings.drop_path_rate, dropout_rate=settings.dropout_rate
+            width=settings.width, stage_count=settings.stage_count, head_count=settings.head_count,
+            drop_path_rate=settings.drop_path_rate, dropout_rate=settings.dropout_rate,
         ).to_dict()
     if not word_list:
         raise SystemExit("no word has enough training clips; lower --min-clips-per-word")
@@ -256,6 +262,7 @@ def main(argument_list=None) -> None:
             seed=settings.seed * 1000 + epoch,
             drop_last=len(training_dataset) > settings.batch_size,
         )
+        epoch_statistics = {}
         training_loss = train_one_epoch(
             model,
             training_loader,
@@ -265,8 +272,10 @@ def main(argument_list=None) -> None:
             exponential_moving_average,
             device,
             settings.gradient_clip_norm,
+            epoch_statistics,
         )
         log_entry = {"epoch": epoch, "train_loss": training_loss, "learning_rate": scheduler.get_last_lr()[0]}
+        log_entry.update(epoch_statistics)
         if len(validation_dataset) > 0:
             validation_results = evaluate_word_model(
                 exponential_moving_average.averaged_model, validation_dataset, word_list, device, settings.batch_size, settings.workers

@@ -72,7 +72,7 @@ struct EvaluationOptions {
     /// measuring against labels sign-eval can't compare itself (an English sentence for a continuous clip).
     var readsOutputPath: String?
     /// `--stretches <file>`: clips also writes one line per stretch read (times, kind, text, the spelling model's guess
-    /// and confidence, the top word's probability), to see where a clip was cut.
+    /// and confidence, the top word's probability and label, every kept guess as label:probability), to see where a clip was cut.
     var stretchesOutputPath: String?
     /// `stream --never-taught`: streams built from clips of any label (signs the models never learned), and the share
     /// of signed signs read as some word is printed (every such word is wrong).
@@ -424,7 +424,7 @@ func evaluateClips(options: EvaluationOptions, scorer: SignCoreMLScorer) throws 
     var clipsReadAsMoreThanOneSign = 0
     var mixUpCounts: [String: Int] = [:]
     var readLines: [String] = []
-    var stretchLines: [String] = ["clip_id\tframes\tfps\tindex\tstart\tend\tkind\ttext\tspelling\tspelling_confidence\ttop_word_probability"]
+    var stretchLines: [String] = ["clip_id\tframes\tfps\tindex\tstart\tend\tkind\ttext\tspelling\tspelling_confidence\ttop_word_probability\ttop_word\tguesses"]
     let startTime = Date()
 
     for row in rows {
@@ -444,9 +444,11 @@ func evaluateClips(options: EvaluationOptions, scorer: SignCoreMLScorer) throws 
         readLines.append("\(row.clipID)\t\(entries.map { $0.displayText }.joined(separator: " "))")
         for (index, entry) in entries.enumerated() {
             let topWord = entry.wordGuesses.map(\.probability).max() ?? 0
+            let topWordLabel = entry.wordGuesses.max(by: { $0.probability < $1.probability })?.label ?? ""
             stretchLines.append([row.clipID, String(frames.count), String(framesPerSecond), String(index), String(format: "%.3f", entry.startTime),
                                  String(format: "%.3f", entry.endTime), entry.kind.rawValue, entry.displayText, entry.spelling?.text ?? "",
-                                 String(format: "%.3f", entry.spelling?.confidence ?? 0), String(format: "%.3f", topWord)].joined(separator: "\t"))
+                                 String(format: "%.3f", entry.spelling?.confidence ?? 0), String(format: "%.3f", topWord), topWordLabel,
+                                 entry.wordGuesses.map { String(format: "%@:%.4f", $0.label, $0.probability) }.joined(separator: " ")].joined(separator: "\t"))
         }
         if entries.count > 1 { clipsReadAsMoreThanOneSign += 1 }
         if line.isEmpty {

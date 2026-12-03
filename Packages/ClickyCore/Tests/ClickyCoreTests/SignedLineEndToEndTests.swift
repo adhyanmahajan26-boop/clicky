@@ -205,4 +205,82 @@ struct SignedLineEndToEndTests {
         }
         #expect(conversation.question == "Safari?")
     }
+    // MARK: Answering with the head
+
+    /// A nod (or shake) as the camera would see it: a still head for a second, then two dips, hands resting.
+    private static func headTrack(nod: Bool) -> [SignHeadPlace] {
+        (0..<75).map { frameNumber in
+            let time = Double(frameNumber) / 30
+            let swing = time < 1.0 ? 0 : 0.4 * sin((time - 1.0) * 2 * Double.pi)
+            return SignHeadPlace(down: 2.0 + (nod ? swing : 0), across: nod ? 0 : swing, shouldersX: 320, shouldersY: 300, eyeDistance: 20)
+        }
+    }
+
+    private static func readHead(_ track: [SignHeadPlace]) -> SignHeadGesture? {
+        var reader = SignHeadGestureReader()
+        for (frameNumber, place) in track.enumerated() {
+            if let gesture = reader.observe(place, at: Double(frameNumber) / 30) { return gesture }
+        }
+        return nil
+    }
+
+    @Test func aGuessQuestionAnsweredByANodReachesTheBrain() {
+        let scorer = ScriptedScorer()
+        scorer.rightWordIsSure = false
+        let (reader, _) = Self.signTwoWords(scorer: scorer)
+        guard case .ask(var conversation) = SignedLineGate.decide(reader.line) else {
+            Issue.record("an unsure line should be asked about")
+            return
+        }
+        var dryRun = DryRun()
+        let gesture = Self.readHead(Self.headTrack(nod: true))
+        #expect(gesture == .nod)
+        // The app's rule: a nod says yes to what was signed.
+        #expect(SignQuestionAnswerRules.nodMayApprove(.whatWasSigned))
+        guard gesture == .nod, case .send(let line) = conversation.answerOnThePanel(.yes) else {
+            Issue.record("a nod should say yes")
+            return
+        }
+        Self.deliver(SignedLineDelivery(line: line, language: .asl, confirmedByYes: true), into: &dryRun)
+        #expect(dryRun.brainMessages.count == 1)
+        #expect(dryRun.brainMessages[0].hasPrefix("open safari\n\n"))
+        #expect(dryRun.brainSections[0].contains("they said yes to these words"))
+        #expect(dryRun.stepTiers.map(\.step) == ["open Safari"])
+    }
+
+    @Test func aShakeSendsNothing() {
+        let scorer = ScriptedScorer()
+        scorer.rightWordIsSure = false
+        let (reader, _) = Self.signTwoWords(scorer: scorer)
+        guard case .ask(var conversation) = SignedLineGate.decide(reader.line) else {
+            Issue.record("an unsure line should be asked about")
+            return
+        }
+        var dryRun = DryRun()
+        let gesture = Self.readHead(Self.headTrack(nod: false))
+        #expect(gesture == .shake)
+        #expect(SignQuestionAnswerRules.shakeMayRefuse(.whatWasSigned))
+        if case .send(let line) = conversation.answerOnThePanel(.no) {
+            Self.deliver(SignedLineDelivery(line: line, language: .asl, confirmedByYes: true), into: &dryRun)
+        }
+        #expect(dryRun.brainMessages.isEmpty && dryRun.stepTiers.isEmpty)
+    }
+
+    @Test func aNodNeverApprovesAStepThatSendsPaysOrDeletes() {
+        // Each button a step might press, classified as Vello would before running it: every one of these waits in
+        // the confirm tier (or is refused), and a nod may not approve it; a thumbs up, a click or a key still can.
+        let riskyLabels = ["Send", "Post", "Buy now", "Pay now", "Book with IndiGo", "Delete", "Discard", "Merge", "Deploy",
+                           "Uninstall", "Sign out"]
+        for label in riskyLabels {
+            let target = ActionTargetFacts(bundleIdentifier: "com.google.Chrome", applicationName: "Google Chrome", windowTitle: "Page",
+                                           role: "AXButton", label: label)
+            let tier = ActionTierClassifier.classify(.click(elementID: 1), target: target, context: ActionTurnContext(ownerTranscript: "open that")).tier
+            #expect(tier >= .confirm, "\(label) was \(tier)")
+            #expect(!SignQuestionAnswerRules.nodMayApprove(.actionStep(tier)), "a nod approved \(label)")
+            #expect(SignQuestionAnswerRules.shakeMayRefuse(.actionStep(tier)))
+            #expect(SignQuestionAnswerRules.hint(for: .actionStep(tier)) == "Thumbs up to send. Shake for no")
+        }
+        // A free step (opening an app) may be nodded through.
+        #expect(SignQuestionAnswerRules.nodMayApprove(.actionStep(.free)))
+    }
 }

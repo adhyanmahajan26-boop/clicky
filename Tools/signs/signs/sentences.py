@@ -37,7 +37,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .augment import AugmentSettings, augment_clip
+from .augment import AugmentSettings, augment_clip_and_picture
 from .data import SampleReference, ctc_frames_needed
 from .features import compute_feature_details, compute_features, thin_evenly_frame_indices, trim_frames_without_hands
 from .landmarks import (
@@ -384,7 +384,10 @@ class SentenceDataset(Dataset):
         landmarks, width, height = self.item_landmarks(item_number, generator)
         if self.augment_settings is not None and landmarks.shape[0] > 0:
             picture_aspect = width / height if width > 0 and height > 0 else 1.0
-            landmarks = augment_clip(landmarks, generator, self.augment_settings, picture_aspect)
+            landmarks, framed_aspect = augment_clip_and_picture(landmarks, generator, self.augment_settings, picture_aspect)
+            if framed_aspect is not None:
+                # Framing cut a new picture out of the sentence: features measure distances in its shape.
+                width, height = framed_aspect, 1.0
         features = compute_features(landmarks, width, height)
         features = features[thin_evenly_frame_indices(features.shape[0], self.frame_count)]
         target_numbers = [word_number + 1 for word_number in self.items[item_number].word_numbers if word_number >= 0]

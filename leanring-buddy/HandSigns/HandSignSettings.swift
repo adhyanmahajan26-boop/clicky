@@ -33,6 +33,8 @@ struct HandSignSettingsSection: View {
     @ObservedObject var controller: HandSignController
     @State private var phrases = HandSignController.phrases
     @State private var signToTeach = ""
+    @AppStorage(SignGuessAsker.answersWithHeadKey) private var answersWithHead = true
+    @AppStorage(SignGuessAsker.brainWordsTheGuessKey) private var brainWordsTheGuess = true
 
     var body: some View {
         TheoSection(title: "Hand signs", hint: "On this Mac only: the camera picture is read by Apple's hand tracking and never saved or sent. The camera stops while the screen is locked.") {
@@ -85,6 +87,18 @@ struct HandSignSettingsSection: View {
                 .pickerStyle(.segmented).labelsHidden().frame(width: 240)
                 .pointerCursor()
             }
+            if SignAskBeforeSending.hasLevels(for: controller.signLanguage) {
+                RowDivider()
+                SettingRow(title: "Ask before sending", detail: Self.askBeforeSendingDetail(controller.signsAskBeforeSending)) {
+                    Picker("Ask before sending", selection: $controller.signsAskBeforeSending) {
+                        ForEach(SignAskBeforeSending.allCases, id: \.self) { level in Text(Self.askBeforeSendingName(level)).tag(level) }
+                    }
+                    .labelsHidden().frame(width: 300)
+                    .pointerCursor()
+                    .accessibilityLabel("Ask before sending")
+                    .accessibilityValue(Self.askBeforeSendingName(controller.signsAskBeforeSending))
+                }
+            }
             RowDivider()
             SettingRow(title: "Sign to text: send to", detail: controller.signsDestination.detail) {
                 Picker("Sign to text: send to", selection: $controller.signsDestination) {
@@ -105,6 +119,18 @@ struct HandSignSettingsSection: View {
                 .help("How long your hands rest before the line sends by itself")
                 .accessibilityLabel("Sign to text: send by itself")
                 .accessibilityValue(controller.signsAutoSendSeconds <= 0 ? "Off" : String(format: "After %.1f seconds", controller.signsAutoSendSeconds))
+            }
+            RowDivider()
+            SettingRow(title: "Answer with a nod or a shake",
+                       detail: "When Vello asks what you signed: nod for yes, shake your head for no. A nod never approves sending, buying or deleting: those keep a thumbs up, a click or a key.") {
+                Toggle("Answer with a nod or a shake", isOn: $answersWithHead).toggleStyle(.switch).labelsHidden()
+                .pointerCursor()
+            }
+            RowDivider()
+            SettingRow(title: "Let Vello word its guess",
+                       detail: "When it isn't sure what you signed, Vello's helper brain turns the reader's guesses into one short line to ask you, like \"press that\" for push and that. It may only use words from the guesses, and nothing is sent until you say yes. Off: the reader's own guess is asked.") {
+                Toggle("Let Vello word its guess", isOn: $brainWordsTheGuess).toggleStyle(.switch).labelsHidden()
+                .pointerCursor()
             }
             RowDivider()
             HandQuickCommandsSettingsRows(runner: controller.quickCommands)
@@ -140,6 +166,23 @@ struct HandSignSettingsSection: View {
     }
 
     /// "Sign to text (Experimental)": the word beside the names of what has only been shown on a few signers.
+    /// The two levels of Sign to text's "Ask before sending", in plain words.
+    static func askBeforeSendingName(_ level: SignAskBeforeSending) -> String {
+        switch level {
+        case .wheneverUnsure: return "Whenever Vello isn't sure (fewest mistakes)"
+        case .lessOften: return "Less often (a few lines may go out wrong)"
+        }
+    }
+
+    static func askBeforeSendingDetail(_ level: SignAskBeforeSending) -> String {
+        switch level {
+        case .wheneverUnsure:
+            return "Vello asks before most lines and you answer with a nod, a thumbs up or a click. Measured on people Vello never saw: no wrong lines were sent."
+        case .lessOften:
+            return "Vello sends more lines on its own. Measured on people Vello never saw: about 8 in 100 lines went out wrong."
+        }
+    }
+
     static func experimentalName(_ name: String, _ isExperimental: Bool) -> String {
         isExperimental ? "\(name) (Experimental)" : name
     }

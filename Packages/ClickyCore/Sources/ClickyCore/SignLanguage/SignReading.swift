@@ -117,6 +117,10 @@ public struct SignReadingSettings: Equatable, Sendable {
     /// streams: word error rate 7.8% -> 16.4%, and 97.1% of the words read are right (2 Dec 2026).
     public var leastSentenceWordConfidence: Float = 0.93
 
+    /// When set, the word model's bar is at least this, whatever the model's own reading.json says (the "careful"
+    /// level of `SignAskBeforeSending`); nil uses the model's bar as it is.
+    public var leastWordProbabilityFloor: Float? = nil
+
     /// A stretch the sentence model didn't read as a run is searched for a run of signs by the word model
     /// (SignRuns.swift), with these numbers.
     public var readsRunsOfSigns: Bool = true
@@ -142,6 +146,39 @@ public struct SignReadingSettings: Equatable, Sendable {
         self.mostShareOfFramesWithTheOtherHand = mostShareOfFramesWithTheOtherHand
         self.mostSpellingWristTravelInBodySizes = mostSpellingWristTravelInBodySizes
         self.shortestSpellingSeconds = shortestSpellingSeconds
+    }
+}
+
+// MARK: - How sure before sending
+
+/// How sure Sign to text must be before a sign counts as read, in two named levels (Settings › Accessibility › "Ask
+/// before sending"). "Careful" asks whenever Vello isn't sure; "quicker" asks less often and a few lines may go out
+/// wrong. Measured on ISL with `sign-eval ask` on the strangers' tuning halves (3 Dec 2026, docs/SIGN-LANGUAGE.md
+/// "Ask before sending"): careful sent 0 wrong lines on 95 ISL strangers (quicker: 8.4%), with the signed line right in
+/// the end 44.2% against 41.1%; the cost is more questions (asked 95.8% against 82.1%; on familiar signers 63% against
+/// 23%). ASL keeps one level until its own bars are fitted.
+public enum SignAskBeforeSending: String, CaseIterable, Codable, Sendable {
+    /// Whenever Vello isn't sure (fewest mistakes): words 0.98, words in a run 0.97.
+    case wheneverUnsure
+    /// Less often (a few lines may go out wrong): the models' own bars (words 0.95 from reading.json, runs 0.93).
+    case lessOften
+
+    /// The default level, in one place.
+    public static let standard: SignAskBeforeSending = .wheneverUnsure
+
+    public static let carefulLeastWordProbability: Float = 0.98
+    public static let carefulLeastSentenceWordConfidence: Float = 0.97
+
+    /// Whether this language has two levels (bars fitted for "careful").
+    public static func hasLevels(for language: SignLanguage) -> Bool { language == .isl }
+
+    /// The reading settings for a language at this level.
+    public func readingSettings(for language: SignLanguage, base: SignReadingSettings = SignReadingSettings()) -> SignReadingSettings {
+        var settings = base
+        guard self == .wheneverUnsure, Self.hasLevels(for: language) else { return settings }
+        settings.leastWordProbabilityFloor = Self.carefulLeastWordProbability
+        settings.leastSentenceWordConfidence = max(settings.leastSentenceWordConfidence, Self.carefulLeastSentenceWordConfidence)
+        return settings
     }
 }
 
@@ -391,6 +428,16 @@ public struct SignedLine: Equatable, Sendable {
             let alternativeTexts = token.alternativeTexts
             guard !alternativeTexts.isEmpty else { continue }
             noteSentences.append("Word \(tokenIndex + 1) may also be: \(alternativeTexts.joined(separator: ", ")).")
+        }
+        // A basic sign whose usual meaning at a computer differs from its gloss (SignBasicWords.swift): letter is
+        // mail, push is press, find and look are search, write is type.
+        let meaningsByLabel = language == .asl ? SignBasicWords.americanLabels : SignBasicWords.indianLabels
+        for token in tokens {
+            guard case .word(guesses: let guesses) = token, let label = guesses.max(by: { $0.probability < $1.probability })?.label,
+                  let meaning = meaningsByLabel[label] else { continue }
+            let gloss = SignWordNames.displayText(for: label)
+            guard meaning != gloss, !gloss.contains(meaning), !["good", "morning", "how", "are", "hello"].contains(meaning) else { continue }
+            noteSentences.append("At a computer, \"\(gloss)\" usually means \(meaning).")
         }
         noteSentences.append("Read it as the most sensible meaning.")
         let wordsWithUnclearSigns = tokens.map { token in token.unclearDescription() ?? token.text }.filter { !$0.isEmpty }.joined(separator: " ")
