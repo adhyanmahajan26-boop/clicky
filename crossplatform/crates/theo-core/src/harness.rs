@@ -894,6 +894,11 @@ impl Harness {
                 let (text, question) = crate::vmscreens::research::extract(&said);
                 if question.is_some() { answer = Some(text); research_question = question; }
             }
+            // ```checkout: a cart ready to order. Placing it is the Mac's checkout card for now (shopping.rs).
+            if let Some(said) = answer.clone() {
+                let (text, found) = crate::shopping::extract(&said);
+                if found { answer = Some(text); }
+            }
             // ```team: the CEO making the new bots and categories the owner asked for (team_build.rs).
             let mut team_order: Option<crate::team_build::TeamBuildOrder> = None;
             if let Some(said) = answer.clone() {

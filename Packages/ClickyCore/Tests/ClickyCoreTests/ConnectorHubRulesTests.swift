@@ -74,6 +74,15 @@ struct ConnectorHubRulesTests {
             #expect(HubToolEffect.of(toolName: name, listedAsWriting: true) == .change, "\(name)")
         }
         #expect(HubToolEffect.of(toolName: "search_threads", listedAsWriting: false) == .read)
+        // Placing an order or paying is no bot's, at any level (the hub's spends_money).
+        for name in ["place_food_order", "checkout", "confirm_order", "buy_now", "pay_invoice"] {
+            #expect(HubToolEffect.of(toolName: name, listedAsWriting: true) == .spends, "\(name)")
+        }
+        for name in ["check_payment_status", "get_payment_options", "get_food_order_details"] {
+            #expect(HubToolEffect.of(toolName: name, listedAsWriting: false) == .read, "\(name)")
+        }
+        for level in HubAccessLevel.allCases { #expect(!HubToolEffect.spends.allowed(at: level)) }
+        #expect(HubToolEffect(rawValue: "spends") == .spends)
         #expect(HubToolEffect.words(inToolName: "getFileMetadata") == ["get", "file", "metadata"])
         #expect(HubToolEffect.words(inToolName: "notion-calendar-list-events") == ["notion", "calendar", "list", "events"])
     }

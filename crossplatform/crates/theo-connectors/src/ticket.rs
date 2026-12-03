@@ -27,6 +27,22 @@ pub struct Ticket {
     pub owner_asked: bool,
     /// When the ticket stops working (RFC 3339).
     pub expires_at: String,
+    /// The owner's approval of one order, written only when they pressed Place order on Vello's checkout card. Without it
+    /// no tool that spends money (`ToolEffect::Spends`) ever runs, whatever the level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purchase: Option<PurchaseApproval>,
+}
+
+/// One order the owner approved in the moment: the app, and the spending tools it may run once each (Instamart's `checkout`
+/// then `confirm_order`). Each tool is taken off the list once it has run, so one press never places two orders.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseApproval {
+    pub app: String,
+    pub tools: Vec<String>,
+    /// The checkout card's id, so the hub's answer and the card's log name the same order.
+    #[serde(default)]
+    pub approval_id: String,
 }
 
 impl Ticket {
@@ -40,6 +56,14 @@ impl Ticket {
     /// The level this turn really has for an app, or None when the bot wasn't given it.
     pub fn level_for(&self, app_id: &str) -> Option<AccessLevel> {
         self.apps.get(app_id).map(|granted_level| effective_level(*granted_level, self.owner_asked))
+    }
+
+    /// True when the owner approved this order and this spending tool hasn't run for it yet.
+    pub fn approves_spending(&self, app_id: &str, tool_name: &str) -> bool {
+        match &self.purchase {
+            Some(approval) => self.owner_asked && approval.app == app_id && approval.tools.iter().any(|tool| tool == tool_name),
+            None => false,
+        }
     }
 
     /// True when the bot's own level for the app would have let this tool run, and it's held back only because the turn
@@ -77,6 +101,20 @@ pub fn issue_ticket(paths: &HubPaths, ticket: &Ticket) -> Result<PathBuf, String
     let ticket_file = ticket_folder.join(format!("{safe_bot_id}-{}.json", uuid::Uuid::new_v4().simple()));
     write_json_file(&ticket_file, ticket).map_err(|error| format!("Couldn't write the ticket: {error}"))?;
     Ok(ticket_file)
+}
+
+/// Takes a spending tool off a ticket's approval once it has run, so the same press can't run it again. Done before the call
+/// goes out: a call that fails half-way still used the approval, and the owner presses again for another try.
+pub fn use_up_spending(paths: &HubPaths, ticket_file: &Path, app_id: &str, tool_name: &str) -> Result<(), String> {
+    let mut ticket = load_ticket(paths, ticket_file)?;
+    if !ticket.approves_spending(app_id, tool_name) {
+        return Err("This order wasn't approved, or its approval was already used.".into());
+    }
+    if let Some(approval) = ticket.purchase.as_mut() {
+        approval.tools.retain(|tool| tool != tool_name);
+    }
+    let canonical_file = std::fs::canonicalize(ticket_file).map_err(|error| error.to_string())?;
+    write_json_file(&canonical_file, &ticket).map_err(|error| format!("Couldn't update the ticket: {error}"))
 }
 
 /// Deletes a ticket. Only files inside the ticket folder are ever deleted.
@@ -120,7 +158,31 @@ mod tests {
             apps: BTreeMap::from([("echo".to_string(), AccessLevel::Full)]),
             owner_asked: true,
             expires_at: (chrono::Utc::now() + chrono::Duration::seconds(seconds)).to_rfc3339(),
+            purchase: None,
         }
+    }
+
+    #[test]
+    fn an_approved_order_runs_each_spending_tool_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = HubPaths::new(folder.path());
+        let mut ticket = ticket_expiring_in(600);
+        ticket.apps = BTreeMap::from([("swiggy-instamart".to_string(), AccessLevel::Read)]);
+        assert!(!ticket.approves_spending("swiggy-instamart", "checkout"));
+        ticket.purchase = Some(PurchaseApproval { app: "swiggy-instamart".into(), tools: vec!["checkout".into(), "confirm_order".into()], approval_id: "card-1".into() });
+        assert!(ticket.approves_spending("swiggy-instamart", "checkout"));
+        assert!(!ticket.approves_spending("swiggy-food", "checkout"));
+        assert!(!ticket.approves_spending("swiggy-instamart", "place_food_order"));
+        let file = issue_ticket(&paths, &ticket).unwrap();
+        use_up_spending(&paths, &file, "swiggy-instamart", "checkout").unwrap();
+        let after = load_ticket(&paths, &file).unwrap();
+        assert!(!after.approves_spending("swiggy-instamart", "checkout"));
+        assert!(after.approves_spending("swiggy-instamart", "confirm_order"));
+        assert!(use_up_spending(&paths, &file, "swiggy-instamart", "checkout").is_err());
+        // A turn not from the owner's own words never carries an approval that counts.
+        let mut not_from_owner = ticket.clone();
+        not_from_owner.owner_asked = false;
+        assert!(!not_from_owner.approves_spending("swiggy-instamart", "checkout"));
     }
 
     #[test]

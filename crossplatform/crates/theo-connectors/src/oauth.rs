@@ -186,8 +186,17 @@ pub fn pkce_challenge_for(code_verifier: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(code_verifier.as_bytes()))
 }
 
-fn loopback_redirect_uri(port: u16) -> String {
-    format!("http://127.0.0.1:{port}/callback")
+/// `host`: 127.0.0.1 unless the app's settings ask for `localhost` (a server that only allows `http://localhost`). The hub
+/// listens on 127.0.0.1 either way, which is where the browser's `localhost` goes.
+fn loopback_redirect_uri(host: &str, port: u16) -> String {
+    format!("http://{host}:{port}/callback")
+}
+
+fn loopback_host_for(entry: &AppEntry) -> &str {
+    match entry.oauth.as_ref().and_then(|settings| settings.loopback_host.as_deref()) {
+        Some("localhost") => "localhost",
+        _ => "127.0.0.1",
+    }
 }
 
 fn port_of_redirect_uri(redirect_uri: &str) -> Option<u16> {
@@ -221,7 +230,7 @@ pub fn begin_sign_in(entry: &AppEntry, vault: &Vault, server: AuthorizationServe
             client_id,
             token_endpoint_auth_method: if client_secret.is_some() { "client_secret_post".into() } else { "none".into() },
             client_secret,
-            redirect_uri: Some(loopback_redirect_uri(port)),
+            redirect_uri: Some(loopback_redirect_uri(loopback_host_for(entry), port)),
             issuer: server.issuer.clone(),
             registered_by_hub: false,
         };
@@ -231,7 +240,9 @@ pub fn begin_sign_in(entry: &AppEntry, vault: &Vault, server: AuthorizationServe
             .oauth
             .as_ref()
             .and_then(|record| record.client.clone())
-            .filter(|client| client.registered_by_hub && client.issuer == server.issuer);
+            .filter(|client| client.registered_by_hub && client.issuer == server.issuer)
+            // A client registered for the other loopback name is registered again, since redirect addresses match exactly.
+            .filter(|client| client.redirect_uri.as_deref().map(|uri| uri.starts_with(&format!("http://{}:", loopback_host_for(entry)))).unwrap_or(false));
         // The earlier client is kept when its port is free, since most servers only accept the exact redirect address
         // a client registered with.
         let reused = earlier_client.and_then(|client| {
@@ -250,7 +261,7 @@ pub fn begin_sign_in(entry: &AppEntry, vault: &Vault, server: AuthorizationServe
                 })?;
                 let listener = TcpListener::bind("127.0.0.1:0").map_err(|error| format!("Couldn't listen for the browser: {error}"))?;
                 let port = listener.local_addr().map_err(|error| error.to_string())?.port();
-                let client = register_client(&registration_endpoint, &loopback_redirect_uri(port), &server.issuer, server.scopes_to_ask_for.as_deref())?;
+                let client = register_client(&registration_endpoint, &loopback_redirect_uri(loopback_host_for(entry), port), &server.issuer, server.scopes_to_ask_for.as_deref())?;
                 let record = secrets.oauth.get_or_insert_with(OAuthRecord::default);
                 record.client = Some(client.clone());
                 vault.write(&entry.id, &secrets)?;

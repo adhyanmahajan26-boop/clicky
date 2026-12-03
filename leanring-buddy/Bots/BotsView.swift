@@ -949,6 +949,9 @@ struct BotChatScreen: View {
                                     BotMemoryNoteRow(messageID: message.id, text: message.text, note: memoryNote)
                                 } else if let suggestion = BotSuggestion.card(from: message.card) {
                                     BotSuggestionCardView(card: suggestion, at: message.at)
+                                } else if let checkout = ShoppingCheckoutCard.card(from: message.card) {
+                                    // A cart ready to order: only the owner's press places it (Shopping/ShoppingCheckoutCard.swift).
+                                    ShoppingCheckoutCardView(card: checkout, conversationID: conversationID)
                                 } else if let filePath = BotFileOrder.path(card: message.card, noteText: message.text) {
                                     // A file a bot made: the note's words, then the file as an attachment (BotFileCards.swift).
                                     ChatNote(text: BotFileOrder.noteWithoutPath(message.text))

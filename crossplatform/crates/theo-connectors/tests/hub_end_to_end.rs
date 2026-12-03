@@ -572,3 +572,84 @@ fn composio_takes_one_key_connects_apps_by_link_and_judges_each_run_by_what_it_r
     assert_eq!(composio.stats()["keyOutsideItsHeader"], false);
     assert!(!everything_under(data.path()).contains("ck-test-key"));
 }
+
+/// Shopping: a bot fills the cart, but only a ticket carrying the owner's approval of one order places it, once.
+#[test]
+fn a_bot_never_places_an_order_and_the_owners_approval_places_one_once() {
+    let data = tempfile::tempdir().unwrap();
+    let stub_state = data.path().join("swiggy-stub-state.json");
+    let instamart = json!({
+        "id": "swiggy-instamart",
+        "name": "Swiggy Instamart",
+        "kind": "local",
+        "command": python(),
+        "args": [stand_in_folder().join("swiggy_stub_mcp.py")],
+        "env": {"SWIGGY_STUB_STATE": stub_state.to_string_lossy(), "SWIGGY_STUB_PENDING_POLLS": "1"},
+        "spendingTools": ["checkout", "confirm_order"],
+    });
+    let (added, _) = hub(data.path(), &["add", "--json", &instamart.to_string()]);
+    assert_eq!(added["ok"], true, "{added}");
+
+    let (tools, _) = hub(data.path(), &["tools", "swiggy-instamart"]);
+    let effect_of = |name: &str| tools["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == name).unwrap()["effect"].clone();
+    assert_eq!(effect_of("search_products"), "read");
+    assert_eq!(effect_of("update_cart"), "change");
+    assert_eq!(effect_of("checkout"), "spends");
+    assert_eq!(effect_of("confirm_order"), "spends");
+
+    // A bot with every right fills the cart through serve, and is never even offered checkout.
+    let bot_ticket = issue_ticket(data.path(), json!({"swiggy-instamart": "full"}), true, 600);
+    let mut server = McpServerUnderTest::start(data.path(), &bot_ticket);
+    let offered = server.tool_names();
+    assert!(offered.contains(&"swiggy-instamart__update_cart".to_string()), "{offered:?}");
+    assert!(!offered.iter().any(|name| name.ends_with("__checkout") || name.ends_with("__confirm_order")), "{offered:?}");
+    let filled = server.call("swiggy-instamart__update_cart", json!({"items": [{"itemId": "milk-1l", "quantity": 2}, {"itemId": "bread", "quantity": 1}]}));
+    assert!(result_text(&filled).contains("to pay"), "{filled}");
+    let refused = server.call("swiggy-instamart__checkout", json!({"addressId": "addr-home-1"}));
+    assert_eq!(refused["isError"], true, "{refused}");
+    drop(server);
+
+    // Nor through call, at any level.
+    let (refused, printed) = hub(data.path(), &["call", "swiggy-instamart", "checkout", "--args", r#"{"addressId":"addr-home-1"}"#, "--ticket", &bot_ticket]);
+    assert_eq!(refused["ok"], false, "{printed}");
+    assert!(refused["error"].as_str().unwrap_or("").contains("No bot can do that"), "{refused}");
+
+    // The owner's press: one ticket that approves this order's checkout and confirm_order, each once.
+    let approval = json!({
+        "botId": "vello-checkout",
+        "apps": {"swiggy-instamart": "read"},
+        "ownerAsked": true,
+        "expiresAt": (chrono::Utc::now() + chrono::Duration::seconds(600)).to_rfc3339(),
+        "purchase": {"app": "swiggy-instamart", "tools": ["checkout", "confirm_order"], "approvalId": "card-1"},
+    });
+    let (issued, _) = hub(data.path(), &["ticket", "issue", "--json", &approval.to_string()]);
+    let purchase_ticket = issued["ticket"].as_str().unwrap().to_string();
+    let (placed, printed) = hub(data.path(), &["call", "swiggy-instamart", "checkout", "--args", r#"{"addressId":"addr-home-1","paymentMethod":"UPI"}"#, "--ticket", &purchase_ticket]);
+    assert_eq!(placed["ok"], true, "{printed}");
+    let order = &placed["result"]["structuredContent"]["data"];
+    assert_eq!(order["status"], "PENDING_PAYMENT");
+    assert!(order["upiIntentUrl"].as_str().unwrap().starts_with("upi://pay?"));
+    let paas_id = order["paasId"].as_str().unwrap().to_string();
+    let order_id = order["orderId"].as_str().unwrap().to_string();
+
+    // The same press can't check out twice.
+    let (again, _) = hub(data.path(), &["call", "swiggy-instamart", "checkout", "--args", r#"{"addressId":"addr-home-1","paymentMethod":"UPI"}"#, "--ticket", &purchase_ticket]);
+    assert_eq!(again["ok"], false, "{again}");
+
+    // Polling only reads; then the approved confirm_order runs once.
+    let status_arguments = json!({"paasId": paas_id, "orderId": order_id}).to_string();
+    let (pending, _) = hub(data.path(), &["call", "swiggy-instamart", "check_payment_status", "--args", &status_arguments, "--ticket", &purchase_ticket]);
+    assert_eq!(pending["result"]["structuredContent"]["data"]["terminal"], false, "{pending}");
+    let (paid, _) = hub(data.path(), &["call", "swiggy-instamart", "check_payment_status", "--args", &status_arguments, "--ticket", &purchase_ticket]);
+    assert_eq!(paid["result"]["structuredContent"]["data"]["isTerminalSuccess"], true, "{paid}");
+    let (confirmed, printed) = hub(data.path(), &["call", "swiggy-instamart", "confirm_order", "--args", &status_arguments, "--ticket", &purchase_ticket]);
+    assert_eq!(confirmed["ok"], true, "{printed}");
+    assert_eq!(confirmed["result"]["structuredContent"]["data"]["status"], "CONFIRMED");
+    let (confirmed_again, _) = hub(data.path(), &["call", "swiggy-instamart", "confirm_order", "--args", &status_arguments, "--ticket", &purchase_ticket]);
+    assert_eq!(confirmed_again["ok"], false, "{confirmed_again}");
+
+    let calls: Value = serde_json::from_str(&std::fs::read_to_string(&stub_state).unwrap()).unwrap();
+    let calls: Vec<&str> = calls["calls"].as_array().unwrap().iter().filter_map(|call| call.as_str()).collect();
+    assert_eq!(calls.iter().filter(|call| **call == "checkout").count(), 1, "{calls:?}");
+    assert_eq!(calls.iter().filter(|call| **call == "confirm_order").count(), 1, "{calls:?}");
+}

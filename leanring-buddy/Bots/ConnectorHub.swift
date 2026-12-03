@@ -365,15 +365,27 @@ enum ConnectorHub {
     /// name, for Grok, whose config names the ticket file ahead of time.
     static func issueTicket(botID: String, apps: [String: HubAccessLevel], ownerAsked: Bool, expiresIn: TimeInterval,
                             fileName: String? = nil) throws -> URL {
+        let name = fileName ?? ConnectorHubTicket.fileName(botID: botID, unique: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
+        let data = ConnectorHubTicket.json(botID: botID, apps: apps, ownerAsked: ownerAsked, expiresAt: Date().addingTimeInterval(expiresIn))
+        return try writeTicket(data, named: name)
+    }
+
+    /// The ticket for one order the owner approved by pressing Place order on a checkout card: the hub runs each of that
+    /// order's spending tools once under it, and nothing else that spends (Shopping/ShoppingCheckoutCard.swift).
+    static func issuePurchaseTicket(appID: String, spendingTools: [String], approvalID: String, expiresIn: TimeInterval) throws -> URL {
+        let name = ConnectorHubTicket.fileName(botID: "vello-checkout", unique: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
+        let data = ConnectorHubTicket.purchaseJSON(appID: appID, spendingTools: spendingTools, approvalID: approvalID, expiresAt: Date().addingTimeInterval(expiresIn))
+        return try writeTicket(data, named: name)
+    }
+
+    private static func writeTicket(_ data: Data, named name: String) throws -> URL {
         let folder = ticketFolder
         let fileManager = FileManager.default
         for privateFolder in [folder.deletingLastPathComponent(), folder] {
             try fileManager.createDirectory(at: privateFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: privateFolder.path)
         }
-        let name = fileName ?? ConnectorHubTicket.fileName(botID: botID, unique: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
         let ticket = folder.appendingPathComponent(name)
-        let data = ConnectorHubTicket.json(botID: botID, apps: apps, ownerAsked: ownerAsked, expiresAt: Date().addingTimeInterval(expiresIn))
         // Written beside, made private, then moved in place: the hub never reads half a ticket, and nobody else can read it at all.
         let temporary = folder.appendingPathComponent(".\(name).\(UUID().uuidString).tmp")
         guard fileManager.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {

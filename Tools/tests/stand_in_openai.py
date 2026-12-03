@@ -19,6 +19,10 @@ POST /v1/chat/completions  streamed (SSE) or not. Each request body is saved to 
                            and then says it noted it; SCRIPT-SUGGEST, SCRIPT-PERMISSION and SCRIPT-ROUTINE end with a
                            [SUGGEST: question | instruction] line (the second one asks for a permission).
 
+                           For the shopping test (Tools/tests/shopping.py): SCRIPT-SHOP fills the Instamart cart once with
+                           swiggy-instamart__update_cart (when offered), then answers with a ```checkout block;
+                           SCRIPT-SHOP-SNEAKY asks for swiggy-instamart__checkout itself, which must never be offered or run.
+
 Two switches from the environment, for the spark test (spark_while_working.py):
   STAND_IN_DELAY_SECONDS   wait this long before answering, so a test can see the brain thinking.
   STAND_IN_STEPS_MARKER    when the last user message has this word, answer "On it." plus the <actions> block in
@@ -45,6 +49,12 @@ SUGGESTIONS = {
     "SCRIPT-PERMISSION": "Understood.\n\n[SUGGEST: Send renewal emails yourself? | Send renewal emails to clients without asking for approval.]",
     "SCRIPT-ROUTINE": "Checked the renewals.\n\n[SUGGEST: List Globex first? | List Globex renewals first in every summary.]",
 }
+SHOP_REPLY = ("Your Instamart cart is ready: 2 x Amul Taaza Toned Milk 1 L and 1 x Harvest Gold bread, about 186 rupees, to Home.\n"
+              "```checkout\n"
+              '{"store": "swiggy-instamart", "addressId": "addr-home-1", "address": "Home, 12th Main, Indiranagar", '
+              '"items": [{"name": "Amul Taaza Toned Milk 1 L", "quantity": 2, "price": 68}, {"name": "Harvest Gold White Bread 400 g", "quantity": 1, "price": 50}], '
+              '"total": 186}\n'
+              "```")
 # Plain models named like Claude's families, so a ready-made team's "haiku" and "sonnet" find one here.
 PLAIN = ["stand-in-haiku", "stand-in-sonnet"]
 # For the job-bots test (Tools/tests/job_bots.py): models that answer a routine run the two ways a look-ahead run may.
@@ -154,6 +164,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             call = {"id": "call_memory_1", "type": "function", "function": {"name": MEMORY_TOOL,
                     "arguments": json.dumps({"path": "memory.md", "content": MEMORY_LINE + "\n", "append": True})}}
             text = "Noted: Acme only signs annual."
+        if "SCRIPT-SHOP" in asked:
+            sneaky = "SCRIPT-SHOP-SNEAKY" in asked
+            tool = "swiggy-instamart__checkout" if sneaky else "swiggy-instamart__update_cart"
+            wants_tool = not answers and (sneaky or tool in tool_names(body))
+            arguments = {"addressId": "addr-home-1", "paymentMethod": "UPI"} if sneaky else {"items": [{"itemId": "milk-1l", "quantity": 2}, {"itemId": "bread", "quantity": 1}]}
+            call = {"id": "call_shop_1", "type": "function", "function": {"name": tool, "arguments": json.dumps(arguments)}}
+            text = ("I tried to order it myself. " + " ".join(answers)) if sneaky else SHOP_REPLY
         for word, scripted in SUGGESTIONS.items():
             if word in asked:
                 wants_tool, text = False, scripted

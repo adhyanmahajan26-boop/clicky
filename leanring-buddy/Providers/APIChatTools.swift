@@ -86,7 +86,16 @@ final class APIChatToolbox: @unchecked Sendable {
         await withTaskGroup(of: (String, Result<[APIChatHubTool], Error>).self) { group in
             for appID in appLevels.keys {
                 group.addTask {
-                    do { return (appID, .success(try await connectorSource.tools(appID: appID))) } catch { return (appID, .failure(error)) }
+                    // Spelled out on purpose: the one-line `return (appID, .success(try await …))` came back as no result at all
+                    // in Release builds, so API-key bots got none of their apps' tools.
+                    let listing: Result<[APIChatHubTool], Error>
+                    do {
+                        let tools = try await connectorSource.tools(appID: appID)
+                        listing = .success(tools)
+                    } catch {
+                        listing = .failure(error)
+                    }
+                    return (appID, listing)
                 }
             }
             for await (appID, listing) in group {

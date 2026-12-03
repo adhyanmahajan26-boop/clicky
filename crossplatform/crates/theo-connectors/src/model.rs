@@ -55,6 +55,10 @@ pub struct OAuthClientSettings {
     /// The scopes to ask for. Without this, the server's own advertised scopes are used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scopes: Option<Vec<String>>,
+    /// The loopback name the browser comes back to: `127.0.0.1` (the default, RFC 8252) or `localhost`, for a server that only
+    /// accepts `http://localhost` as a redirect address (Swiggy's). The hub listens on 127.0.0.1 either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback_host: Option<String>,
 }
 
 /// A Composio app: one API key that reaches every app the owner connects on Composio (Gmail, Slack, GitHub, …). The app is a
@@ -113,6 +117,12 @@ pub struct AppEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub write_tools: Vec<String>,
 
+    /// Tools that place an order or pay (Swiggy's `place_food_order`, `checkout`, `confirm_order`). No bot ever runs one: only
+    /// the owner's own press of Place order on Vello's checkout card does, with a one-order approval in that call's ticket.
+    /// Tool names that say so (`safety::spends_money`) count without being listed here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spending_tools: Vec<String>,
+
     /// The starter catalog entry this app came from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_id: Option<String>,
@@ -157,6 +167,11 @@ impl AppEntry {
                 let is_loopback = matches!(parsed_address.host_str(), Some("127.0.0.1") | Some("localhost") | Some("[::1]") | Some("::1"));
                 if parsed_address.scheme() != "https" && !(parsed_address.scheme() == "http" && is_loopback) {
                     return Err("A remote app's address must start with https:// (plain http only on this computer).".into());
+                }
+                if let Some(host) = self.oauth.as_ref().and_then(|settings| settings.loopback_host.as_deref()) {
+                    if host != "localhost" && host != "127.0.0.1" {
+                        return Err(format!("\"{host}\" can't be where the sign-in comes back: use localhost or 127.0.0.1."));
+                    }
                 }
                 if self.composio.is_some() && self.auth != RemoteSignIn::PastedToken {
                     return Err("A Composio app signs in with its API key: its auth must be \"token\".".into());
@@ -249,6 +264,10 @@ pub enum ToolEffect {
     /// Can't be taken back: sends, replies, deletes, shares, cancels.
     #[serde(rename = "irreversible")]
     Irreversible,
+    /// Spends the owner's money: places an order or pays. No level lets a bot run it; only a ticket carrying the owner's
+    /// approval of one order (`Ticket::purchase`, written when they press Place order on Vello's checkout card) does.
+    #[serde(rename = "spends")]
+    Spends,
 }
 
 impl AccessLevel {
@@ -257,6 +276,7 @@ impl AccessLevel {
             ToolEffect::Reads => true,
             ToolEffect::Changes => *self >= AccessLevel::ReadAndDraft,
             ToolEffect::Irreversible => *self == AccessLevel::Full,
+            ToolEffect::Spends => false,
         }
     }
 }
@@ -354,6 +374,7 @@ mod tests {
         assert!(AccessLevel::ReadAndDraft.allows(ToolEffect::Changes));
         assert!(!AccessLevel::ReadAndDraft.allows(ToolEffect::Irreversible));
         assert!(AccessLevel::Full.allows(ToolEffect::Irreversible));
+        assert!(!AccessLevel::Full.allows(ToolEffect::Spends));
     }
 
     #[test]

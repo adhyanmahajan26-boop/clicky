@@ -226,11 +226,24 @@ impl Hub {
     /// What one call really does: for most tools what they were listed as; for a Composio tool that runs other tools, the
     /// most any tool it runs does.
     pub fn effect_of_call(&self, entry: &AppEntry, tool_name: &str, listed_effect: ToolEffect, arguments: &Value) -> ToolEffect {
+        if Self::is_spending_tool(entry, tool_name) {
+            return ToolEffect::Spends;
+        }
         if entry.is_composio() {
             crate::composio::call_effect(tool_name, listed_effect, arguments)
         } else {
             listed_effect
         }
+    }
+
+    /// True when the app's catalog entry names this tool as one that places an order or pays, or its name says so.
+    pub fn is_spending_tool(entry: &AppEntry, tool_name: &str) -> bool {
+        entry.spending_tools.iter().any(|spending_tool| spending_tool == tool_name) || crate::safety::spends_money(tool_name)
+    }
+
+    /// What a listed tool does, with the app's own list of spending tools taken into account.
+    pub fn listed_effect(entry: &AppEntry, tool_name: &str, effect: ToolEffect) -> ToolEffect {
+        if Self::is_spending_tool(entry, tool_name) { ToolEffect::Spends } else { effect }
     }
 
     /// Reconnects to one app and records what it found.

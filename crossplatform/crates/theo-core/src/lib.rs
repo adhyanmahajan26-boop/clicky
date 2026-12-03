@@ -39,6 +39,7 @@ pub mod setup;
 pub mod routine_edit;
 pub mod pdf;
 pub mod files;
+pub mod shopping;
 pub mod harness_chats;
 pub mod run_choices;
 pub mod chat_controls;

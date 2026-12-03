@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Only apps whose address and sign-in have been tested go here (Composio is checked against its documented API; see docs/CONNECTORS.md). Anything else is added with \"Add your own\" (a URL or a command). Google's own MCP servers (gmailmcp.googleapis.com and the Drive, Docs and Sheets ones) need a Google OAuth client registered by the app's owner, so until there is one they come through a Claude account. See docs/CONNECTORS.md.",
+  "note": "Only apps whose address and sign-in have been tested go here (Composio and Swiggy are checked against its documented APIs; see docs/CONNECTORS.md). Anything else is added with \"Add your own\" (a URL or a command). Google's own MCP servers (gmailmcp.googleapis.com and the Drive, Docs and Sheets ones) need a Google OAuth client registered by the app's owner, so until there is one they come through a Claude account. See docs/CONNECTORS.md.",
   "apps": [
     {
       "id": "composio",
@@ -14,6 +14,40 @@
       "description": "One key for hundreds of apps: Gmail, Slack, GitHub, Notion, Google Calendar, Linear and more. Paste your Composio API key, then connect each app once with a link.",
       "via": "Your Composio API key (composio.dev, free plan available)",
       "tested": "Built 19 November 2026 against Composio's documented tool-router API (POST /api/v3.1/tool_router/session, its MCP address with x-api-key, and /link) and a local stand-in (crossplatform/tests/composio_stub.py)."
+    },
+    {
+      "id": "swiggy-food",
+      "name": "Swiggy Food",
+      "kind": "remote",
+      "url": "https://mcp.swiggy.com/food",
+      "auth": "oauth",
+      "oauth": {
+        "loopbackHost": "localhost"
+      },
+      "spendingTools": [
+        "place_food_order",
+        "confirm_order"
+      ],
+      "description": "Find restaurants and dishes, build a cart in your own Swiggy account, track orders. Vello never places an order: you press Place order on its checkout card and pay by UPI from your phone.",
+      "via": "Swiggy's official connector (sign in with your Swiggy phone number)",
+      "tested": "Built 3 December 2026 from Swiggy's MCP reference (mcp.swiggy.com/builders): OAuth 2.1 with PKCE and dynamic registration, sign-in with your Swiggy phone number and OTP, http://localhost redirects. Not yet signed in to from Vello on a real account."
+    },
+    {
+      "id": "swiggy-instamart",
+      "name": "Swiggy Instamart",
+      "kind": "remote",
+      "url": "https://mcp.swiggy.com/im",
+      "auth": "oauth",
+      "oauth": {
+        "loopbackHost": "localhost"
+      },
+      "spendingTools": [
+        "checkout",
+        "confirm_order"
+      ],
+      "description": "Search groceries, build an Instamart cart in your own Swiggy account, track orders. Vello never places an order: you press Place order on its checkout card and pay by UPI from your phone.",
+      "via": "Swiggy's official connector (sign in with your Swiggy phone number)",
+      "tested": "Built 3 December 2026 from Swiggy's MCP reference (mcp.swiggy.com/builders): OAuth 2.1 with PKCE and dynamic registration, sign-in with your Swiggy phone number and OTP, http://localhost redirects. Not yet signed in to from Vello on a real account."
     },
     {
       "id": "gmail",
