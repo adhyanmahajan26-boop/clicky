@@ -1478,6 +1478,27 @@ struct UserBubble: View {
     }
 }
 
+/// Hugs its content up to `maxWidth`: a short line keeps a short bubble, a code block or table may take it all. A plain
+/// `.frame(maxWidth:)` would take the whole width it's offered.
+struct HugWidth: ViewModifier {
+    let maxWidth: CGFloat
+    func body(content: Content) -> some View { HugWidthLayout(maxWidth: maxWidth) { content } }
+}
+
+private struct HugWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = min(proposal.width ?? maxWidth, maxWidth)
+        let size = subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+        return CGSize(width: min(size.width, width), height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
 /// While a bot works with nothing streamed yet: a small left bubble with three dots and its live status word.
 struct ThinkingLine: View {
     let bot: NativeBot
@@ -1556,8 +1577,7 @@ struct BotLine: View {
                         RichBlock(text: text).equatable()
                     }
                 }
-                .frame(maxWidth: ChatLayout.bubbleMaxWidth - 2 * ChatLayout.bubblePaddingHorizontal, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+                .modifier(HugWidth(maxWidth: ChatLayout.bubbleMaxWidth - 2 * ChatLayout.bubblePaddingHorizontal))
                 .padding(.horizontal, ChatLayout.bubblePaddingHorizontal).padding(.vertical, ChatLayout.bubblePaddingVertical)
                 .background(RoundedRectangle(cornerRadius: ChatLayout.bubbleRadius, style: .continuous).fill(DS.Colors.surface1))
                 .help(at.map { ChatTimeLine.exact($0) } ?? "")
