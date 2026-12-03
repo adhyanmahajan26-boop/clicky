@@ -45,7 +45,7 @@ struct BotDMCard: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(BotDMCardText.headline(sender: sender.name, target: target.name))
-                                    .font(.system(size: 12.5, weight: .medium)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
+                                    .font(.system(size: 13, weight: .medium)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
                                 Text(at.formatted(date: .omitted, time: .shortened)).font(TheoType.caption).foregroundColor(DS.Colors.textTertiary).lineLimit(1)
                             }
                             if let statusLine {
@@ -85,10 +85,10 @@ struct BotDMCard: View {
                     .padding(12)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(hovering && !isOpen ? DS.Colors.hover : DS.Colors.surface1))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Colors.borderSubtle, lineWidth: 1))
-            .frame(maxWidth: 560, alignment: .leading)
-            .padding(.leading, 36)
+            .background(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).fill(hovering && !isOpen ? DS.Colors.hover : DS.Colors.surface1))
+            .overlay(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).strokeBorder(DS.Colors.borderSubtle, lineWidth: 1))
+            .frame(maxWidth: ChatLayout.cardMaxWidth, alignment: .leading)
+            .padding(.leading, ChatLayout.cardIndent)
         }
     }
 
@@ -131,7 +131,8 @@ struct ChatNote: View {
             Image(systemName: "info.circle").font(.system(size: 11)).foregroundColor(DS.Colors.textTertiary).padding(.top, 1)
             Text(text).font(TheoType.caption).foregroundColor(DS.Colors.textSecondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.leading, 36)
+        // Lines up with the bubbles' text, not indented past them.
+        .padding(.leading, ChatLayout.cardIndent + DS.Space.xxs)
     }
 }
 

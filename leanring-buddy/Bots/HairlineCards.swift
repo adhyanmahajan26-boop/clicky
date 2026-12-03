@@ -298,20 +298,21 @@ struct BriefCardView: View {
                 Button { reading = true } label: {
                     HStack(spacing: 6) { HairlineIcon(name: "open", size: 15, color: DS.Colors.textOnAccent); Text("Open") }
                 }
-                .buttonStyle(.theoPrimary)
+                .buttonStyle(.theoPrimary).pointerCursor()
                 Button { share() } label: {
                     HStack(spacing: 6) { HairlineIcon(name: "share", size: 15, color: DS.Colors.textPrimary); Text("Share") }
                 }
-                .buttonStyle(.theoSecondary).help("Copy the document")
+                .buttonStyle(.theoGhost).pointerCursor().help("Copy the document")
                 Spacer()
                 CrewAvatar(look: author.crewLook, size: 18, moves: false, interactive: false)
                 Text("by \(author.name)").font(.system(size: 11.5)).foregroundColor(DS.Colors.textTertiary)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DS.Colors.surface1))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(hovering ? DS.Colors.borderStrong : DS.Colors.borderSubtle, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(maxWidth: ChatLayout.cardMaxWidth, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).fill(DS.Colors.surface1))
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous).strokeBorder(hovering ? DS.Colors.borderStrong : DS.Colors.borderSubtle, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: ChatLayout.cardRadius, style: .continuous))
         .onHover { hovering = $0 }
         .sheet(isPresented: $reading) { BriefReaderSheet(card: card, text: text, author: author) { reading = false } }
     }

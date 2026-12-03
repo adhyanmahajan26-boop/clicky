@@ -1248,7 +1248,7 @@ struct BotChatComposer: View {
         let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
         let dictating = dictation.isActive(for: conversationID)
         let isFinishing = dictating && dictation.phase == .finishing
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: DS.Space.xs) {
             if case .problem(let problem) = dictation.phase, dictation.ownerID == conversationID {
                 ComposerDictationNote(problem: problem, onOpenSettings: dictation.openPermissionSettings, onDismiss: dictation.dismissNote)
             }
@@ -1274,37 +1274,45 @@ struct BotChatComposer: View {
                 ComposerDictationField(live: dictation.live, isFinishing: isFinishing)
                 ComposerDictationBar(live: dictation.live, isFinishing: isFinishing, onCancel: dictation.cancel, onKeep: dictation.stop)
             } else {
-            TextField(bot.map { "Message \($0.name), or type / for commands" } ?? "Message \(groupName ?? "the group")",
-                      text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .lineLimit(1...8)
-                .focused($composerFocused)
-                .onSubmit(send)
-                .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 2)
-            HStack(spacing: 6) {
-                Button(action: chooseAttachments) {
-                    HairlineIcon(name: "plus", size: 18, color: DS.Colors.textSecondary)
-                        .frame(width: 30, height: 30).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Attach files")
-                HairlineIcon(name: "at", size: 18, color: DS.Colors.textSecondary).frame(width: 30, height: 30)
-                    .coverMenu(help: "Mention a bot, or send work to the coding agent") {
-                        ForEach(mentionable) { member in
-                            Button("@\(member.name)") { draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + "@\(member.name) " }
+            // One calm row (docs/DESIGN.md › Chat): + (attach, mention), the field, the model, the mic, send.
+            HStack(alignment: .bottom, spacing: DS.Space.xxs) {
+                HairlineIcon(name: "plus", size: 18, color: DS.Colors.textSecondary)
+                    .frame(width: ChatLayout.iconButton, height: ChatLayout.iconButton)
+                    .pointerCursor()
+                    .coverMenu(help: "Attach a file or mention a bot") {
+                        Button("Attach file…", action: chooseAttachments)
+                        Menu("Mention a bot…") {
+                            ForEach(mentionable) { member in
+                                Button("@\(member.name)") { draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + "@\(member.name) " }
+                            }
+                            Button("@code (straight to the coding agent)") { draft += "@code " }
                         }
-                        Button("@code (straight to the coding agent)") { draft += "@code " }
+                    }
+                TextField(bot.map { "Message \($0.name)" } ?? "Message \(groupName ?? "the group")",
+                          text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(ChatText.font)
+                    .lineLimit(1...8)
+                    .focused($composerFocused)
+                    .onSubmit(send)
+                    .padding(.vertical, (ChatLayout.iconButton - 19) / 2)
+                    .padding(.horizontal, DS.Space.xxs)
+                    // The commands hint shows only once the field has focus and is empty, quietly at its end.
+                    .overlay(alignment: .trailing) {
+                        if bot != nil, composerFocused, draft.isEmpty {
+                            Text("/ for commands").font(.system(size: 12)).foregroundColor(DS.Colors.textTertiary)
+                                .allowsHitTesting(false).padding(.trailing, DS.Space.xxs)
+                        }
                     }
                 if let bot {
                     ModelSelectorChip(store: store, bot: bot)
                 }
-                Spacer()
                 if dictationEnabled && products.isOn(.dictation) {
                     Button { dictation.toggle(conversationID) } label: {
                         HairlineIcon(name: "mic", size: 18, color: DS.Colors.textSecondary)
-                            .frame(width: 30, height: 30).contentShape(Rectangle())
+                            .frame(width: ChatLayout.iconButton, height: ChatLayout.iconButton).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help(dictationHelp)
+                    .buttonStyle(.plain).pointerCursor().help(dictationHelp)
                 }
                 if canStop && isEmpty {
                     Button {
@@ -1316,32 +1324,34 @@ struct BotChatComposer: View {
                         }
                     } label: {
                         HairlineIcon(name: "stop", size: 16, color: DS.Colors.textPrimary)
-                            .frame(width: 32, height: 32).background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colors.surface))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.Colors.borderStrong, lineWidth: 1))
+                            .frame(width: ChatLayout.iconButton, height: ChatLayout.iconButton)
+                            .background(Circle().fill(DS.Colors.surface))
+                            .overlay(Circle().strokeBorder(DS.Colors.borderStrong, lineWidth: 1))
                     }
-                    .buttonStyle(.plain).help("Stop")
+                    .buttonStyle(.plain).pointerCursor().help("Stop")
                 } else {
                     Button(action: send) {
-                        HairlineIcon(name: "send", size: 18, color: isEmpty ? DS.Colors.textTertiary : DS.Colors.textOnAccent)
-                            .frame(width: 32, height: 32)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isEmpty ? DS.Colors.surface : DS.Colors.accent))
+                        HairlineIcon(name: "send", size: 16, color: isEmpty ? DS.Colors.textTertiary : DS.Colors.textOnAccent)
+                            .frame(width: ChatLayout.iconButton, height: ChatLayout.iconButton)
+                            .background(Circle().fill(isEmpty ? DS.Colors.surface : DS.Colors.accent))
                     }
-                    .buttonStyle(.plain).disabled(isEmpty).help("Send")
+                    .buttonStyle(.plain).pointerCursor(isEnabled: !isEmpty).disabled(isEmpty).help("Send")
                     .keyboardShortcut(.return, modifiers: .command)
                 }
             }
             }
         }
-        .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(DS.Colors.surface1))
+        .padding(.horizontal, DS.Space.xs - 2).padding(.vertical, DS.Space.xs - 3)
+        .background(RoundedRectangle(cornerRadius: ChatLayout.composerRadius, style: .continuous).fill(DS.Colors.surface1))
         .background(ComposerDictationAnchor())
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .strokeBorder(dictating || composerFocused ? DS.Colors.accent.opacity(dictating ? 1 : 0.6) : DS.Colors.borderStrong, lineWidth: dictating || composerFocused ? 1.5 : 1))
+        // A hairline, stronger only on focus; the accent only while dictating.
+        .overlay(RoundedRectangle(cornerRadius: ChatLayout.composerRadius, style: .continuous)
+            .strokeBorder(dictating ? DS.Colors.accent : composerFocused ? DS.Colors.borderStrong : DS.Colors.borderSubtle, lineWidth: 1))
         .onAppear { attachDictation() }
         .onDisappear { dictation.detach(conversationID) }
         .onChange(of: composerFocused) { _, focused in dictation.noteFocus(conversationID, focused: focused) }
-        .frame(maxWidth: 704)
-        .padding(.horizontal, 24).padding(.bottom, 18).padding(.top, 6)
+        .frame(maxWidth: ChatLayout.columnMaxWidth)
+        .padding(.horizontal, ChatLayout.gutter).padding(.bottom, DS.Space.medium).padding(.top, DS.Space.xs)
         .frame(maxWidth: .infinity)
         .dropDestination(for: URL.self) { files, _ in
             let local = files.filter(\.isFileURL)
