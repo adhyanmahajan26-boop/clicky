@@ -32,21 +32,26 @@ public enum NotchFullScreenPolicy {
         "QuickTime Player", "TV", "IINA", "VLC", "Infuse", "Plex", "Netflix", "YouTube", "Prime Video", "Disney+", "Music"
     ]
 
+    /// `cameraBandHeight` is the display's camera-notch band (its top safe-area inset, 0 without a notch): on a notched
+    /// display a full-screen app stops below that band, which stays black, so covering everything under it counts.
     public static func isFullScreenAppCovering(displayBoundsCG: CGRect, windows: [WindowInfo], frontmostProcessIdentifier: pid_t?,
-                                               onlyOwners: Set<String>? = mediaOwnerNames) -> Bool {
+                                               onlyOwners: Set<String>? = mediaOwnerNames, cameraBandHeight: CGFloat = 0) -> Bool {
         let appWindowsOnDisplay = windows.filter { window in
             window.layer == 0 && window.alpha > 0.01 && window.boundsCG.intersection(displayBoundsCG).area > 0
         }.filter { window in onlyOwners.map { $0.contains(window.ownerName) } ?? true }
-        if let topmostWindow = appWindowsOnDisplay.first, covers(topmostWindow.boundsCG, displayBoundsCG) {
+        if let topmostWindow = appWindowsOnDisplay.first, covers(topmostWindow.boundsCG, displayBoundsCG, cameraBandHeight: cameraBandHeight) {
             return true
         }
         guard let frontmostProcessIdentifier else { return false }
-        return appWindowsOnDisplay.contains { $0.processIdentifier == frontmostProcessIdentifier && covers($0.boundsCG, displayBoundsCG) }
+        return appWindowsOnDisplay.contains {
+            $0.processIdentifier == frontmostProcessIdentifier && covers($0.boundsCG, displayBoundsCG, cameraBandHeight: cameraBandHeight)
+        }
     }
 
-    static func covers(_ windowBounds: CGRect, _ displayBounds: CGRect) -> Bool {
+    /// CG bounds (y down): the window covers the display, or everything below its camera band.
+    static func covers(_ windowBounds: CGRect, _ displayBounds: CGRect, cameraBandHeight: CGFloat = 0) -> Bool {
         windowBounds.minX <= displayBounds.minX + coverageTolerance
-            && windowBounds.minY <= displayBounds.minY + coverageTolerance
+            && windowBounds.minY <= displayBounds.minY + max(0, cameraBandHeight) + coverageTolerance
             && windowBounds.maxX >= displayBounds.maxX - coverageTolerance
             && windowBounds.maxY >= displayBounds.maxY - coverageTolerance
     }

@@ -17,9 +17,9 @@ public final class NotchPanel: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
-    /// Just above the menu bar (mainMenu is 24, statusBar 25), below the
-    /// cursor overlay (screenSaver) so the companion spark still draws over it.
-    public static let windowLevel = NSWindow.Level.statusBar
+    /// One above the menu bar and its status items (mainMenu is 24, statusBar 25: an item at the same level could
+    /// draw over the pill's wings), below the cursor overlay (screenSaver) so the companion spark still draws over it.
+    public static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
 
     public static func collectionBehavior(showsOverFullScreenApps: Bool) -> NSWindow.CollectionBehavior {
         var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]

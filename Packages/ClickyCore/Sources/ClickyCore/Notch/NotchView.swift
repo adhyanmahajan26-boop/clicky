@@ -140,17 +140,17 @@ public struct NotchView: View {
 
     /// The pill's size for this content (the app sizes the panel the same way).
     public static func pillSize(content: NotchContent, layout: NotchLayout, isExpanded: Bool) -> CGSize {
-        guard isExpanded else {
-            return NotchGeometry.collapsedSize(layout: layout, isIdle: isIdle(content), botChipCount: content.botTally.chips.count)
-        }
-        return NotchGeometry.expandedSize(layout: layout, agentRowCount: content.agentRows.count, hasMoreAgentsLine: content.hiddenAgentCount > 0,
-                                          hasCaption: content.captionText != nil, actionStepLineCount: content.actionStepLines.count,
-                                          botRowCount: content.botLines.count, hasMoreBotsLine: content.hiddenBotCount > 0)
+        NotchGeometry.pillSize(content: content, layout: layout, isExpanded: isExpanded)
     }
 
     /// Nothing to show beside the logo: no status, no helpers orbiting it, no bot working, failed or waiting.
     private static func isIdle(_ content: NotchContent) -> Bool {
-        content.phase == .idle && content.statusText.isEmpty && content.orbitingAgentIDs.isEmpty && content.botTally.isEmpty
+        NotchGeometry.isIdle(content)
+    }
+
+    /// Where each piece goes; beside a real notch nothing is drawn outside these.
+    private var slots: NotchContentSlots {
+        NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: isExpanded)
     }
 
     /// While the companion is quiet, the edge says the most urgent thing about the bots:
@@ -220,26 +220,34 @@ public struct NotchView: View {
         let isIdle = Self.isIdle(content)
         let chips = content.botTally.chips
         let bodySize = NotchGeometry.collapsedBodySize(layout: layout, isIdle: isIdle, botChipCount: chips.count)
-        let wingWidth = NotchGeometry.collapsedWingWidth(layout: layout, isIdle: isIdle, botChipCount: chips.count)
+        let pillSize = Self.pillSize(content: content, layout: layout, isExpanded: false)
+        let slots = slots
         return Group {
             if layout.hasPhysicalNotch {
-                // The hardware notch hides the middle: logo and bot chips in the left wing, status in the right.
-                HStack(spacing: 0) {
-                    if chips.isEmpty {
-                        logo.frame(width: wingWidth)
-                    } else {
+                // The hardware notch hides the middle: logo and bot chips in the left wing, status in the right,
+                // each in its slot, clear of the notch by NotchGeometry.notchClearance and clipped there.
+                ZStack(alignment: .topLeading) {
+                    if let leftWing = slots.leftWing {
+                        let drawn = slots.drawnChips(of: content.botTally)
                         HStack(spacing: NotchGeometry.botChipsLeadingGap) {
                             logo
-                            NotchBotChipsView(chips: chips)
+                            if !drawn.chips.isEmpty || drawn.overflowBotCount > 0 {
+                                NotchBotChipsView(chips: drawn.chips, overflowBotCount: drawn.overflowBotCount)
+                            }
                             Spacer(minLength: 0)
                         }
-                        .frame(width: wingWidth)
+                        .frame(width: leftWing.width, height: leftWing.height)
+                        .clipped()
+                        .offset(x: leftWing.minX, y: leftWing.minY)
                     }
-                    Spacer().frame(width: layout.notchRect.width)
-                    statusLabel
-                        .frame(width: max(0, wingWidth - 10), alignment: .leading)
-                        .padding(.trailing, 10)
+                    if let rightWing = slots.rightWing {
+                        statusLabel
+                            .frame(width: rightWing.width, height: rightWing.height, alignment: .leading)
+                            .clipped()
+                            .offset(x: rightWing.minX, y: rightWing.minY)
+                    }
                 }
+                .frame(width: pillSize.width, height: pillSize.height, alignment: .topLeading)
             } else if content.statusText.isEmpty && chips.isEmpty {
                 logo
             } else {
@@ -298,10 +306,13 @@ public struct NotchView: View {
     private var expandedContent: some View {
         VStack(spacing: 0) {
             header.frame(height: layout.headerHeight)
-            Spacer().frame(height: NotchGeometry.expandedTopPadding)
+            Spacer().frame(height: NotchGeometry.expandedTopPadding(layout: layout))
             if !content.botLines.isEmpty {
+                // Top-aligned: the "+N more" line's spacing makes the stack a few points taller than its frame, and
+                // centring it would push the first row up into the notch's clearance.
                 botsSection
-                    .frame(height: NotchGeometry.botsSectionHeight(botRowCount: content.botLines.count, hasMoreBotsLine: content.hiddenBotCount > 0))
+                    .frame(height: NotchGeometry.botsSectionHeight(botRowCount: content.botLines.count, hasMoreBotsLine: content.hiddenBotCount > 0),
+                           alignment: .top)
                 Spacer().frame(height: NotchGeometry.sectionSpacing)
             }
             if let captionText = content.captionText {
@@ -314,7 +325,8 @@ public struct NotchView: View {
             }
             if NotchGeometry.showsAgentsSection(agentRowCount: content.agentRows.count, botRowCount: content.botLines.count) {
                 agentsSection
-                    .frame(height: NotchGeometry.agentsSectionHeight(agentRowCount: content.agentRows.count, hasMoreAgentsLine: content.hiddenAgentCount > 0))
+                    .frame(height: NotchGeometry.agentsSectionHeight(agentRowCount: content.agentRows.count, hasMoreAgentsLine: content.hiddenAgentCount > 0),
+                           alignment: .top)
                 Spacer().frame(height: NotchGeometry.sectionSpacing)
             }
             actionsRow.frame(height: NotchGeometry.actionsRowHeight)
@@ -326,19 +338,38 @@ public struct NotchView: View {
     @ViewBuilder
     private var header: some View {
         if layout.hasPhysicalNotch {
-            // Nothing may sit under the hardware notch: one group each side of it.
-            let innerWidth = NotchView.pillSize(content: content, layout: layout, isExpanded: true).width
-                - 2 * (NotchGeometry.expandedHorizontalPadding + NotchGeometry.topFlareRadius)
-            let sideWidth = max(0, (innerWidth - layout.notchRect.width) / 2)
-            HStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    logo
-                    headerTitle(content.statusText.isEmpty ? "Vello" : content.statusText, isPrimary: content.statusText.isEmpty)
+            // Nothing may sit under the hardware notch or within NotchGeometry.notchClearance of it: one slot each side,
+            // and each side is clipped to its slot.
+            let slots = slots
+            let inset = NotchGeometry.expandedHorizontalPadding + NotchGeometry.topFlareRadius
+            let innerWidth = slots.pillSize.width - 2 * inset
+            ZStack(alignment: .topLeading) {
+                if let headerLeft = slots.headerLeft {
+                    HStack(spacing: NotchGeometry.expandedHeaderLogoTitleSpacing) {
+                        logo
+                        headerTitle(content.statusText.isEmpty ? "Vello" : content.statusText, isPrimary: content.statusText.isEmpty)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: headerLeft.width, height: headerLeft.height)
+                    .clipped()
+                    .offset(x: headerLeft.minX - inset)
                 }
-                .frame(width: sideWidth, alignment: .leading)
-                Spacer(minLength: 0)
-                headerTrailing.frame(width: sideWidth, alignment: .trailing)
+                if let headerRight = slots.headerRight {
+                    Group {
+                        if content.botTally.isEmpty {
+                            runningSummaryLabel
+                        } else {
+                            let drawn = slots.drawnChips(of: content.botTally)
+                            NotchBotChipsView(chips: drawn.chips, overflowBotCount: drawn.overflowBotCount)
+                        }
+                    }
+                    .frame(width: headerRight.width, height: headerRight.height, alignment: .trailing)
+                    .clipped()
+                    .offset(x: headerRight.minX - inset)
+                }
             }
+            .frame(width: innerWidth, height: layout.headerHeight, alignment: .topLeading)
         } else {
             HStack(spacing: 7) {
                 logo
@@ -550,6 +581,8 @@ struct NotchLogoView: View {
 /// The count chips: a dot in the lane's colour and the number, one per lane with bots in it.
 struct NotchBotChipsView: View {
     let chips: [NotchBotChip]
+    /// Bots in the lanes whose chips didn't fit: drawn as one "+N" chip after the others (0: none).
+    var overflowBotCount: Int = 0
 
     var body: some View {
         HStack(spacing: NotchGeometry.botChipSpacing) {
@@ -569,6 +602,17 @@ struct NotchBotChipsView: View {
                 .frame(width: NotchGeometry.botChipWidth, height: 16)
                 .background(Capsule().fill(laneColor.opacity(0.2)))
                 .accessibilityLabel(chip.lane == .needsYou && chip.count == 1 ? "1 needs you" : "\(chip.count) \(chip.lane.countWord)")
+            }
+            if overflowBotCount > 0 {
+                Text("+" + NotchBotTally.countText(overflowBotCount))
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundColor(.white.opacity(0.8))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: NotchGeometry.botChipWidth, height: 16)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .accessibilityLabel("\(overflowBotCount) more")
             }
         }
         .fixedSize()
