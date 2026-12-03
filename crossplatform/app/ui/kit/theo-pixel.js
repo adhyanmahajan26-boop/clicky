@@ -41,7 +41,7 @@ const TP = (() => {
   const EXTRAS = ['none', 'bowtie', 'tie', 'scarf', 'bezel', 'pencil', 'star'];
 
   const CREW = {
-    theo:       { name: 'Theo', role: 'CEO', fin: 'onyx', trim: '#FF7A45', eye: 'block', top: 'ball', extra: 'tie' },
+    theo:       { name: 'Theo', role: 'CEO', fin: 'onyx', trim: '#F4F4F5', eye: 'block', top: 'ball', extra: 'tie' },
     clicky:     { name: 'Clicky', role: 'Screen companion', fin: 'bone', trim: '#FF9A5C', eye: 'round', top: 'cursor', extra: 'none' },
     builder:    { name: 'Builder', role: 'Engineering', fin: 'bone', trim: '#5B8DEF', eye: 'wide', top: 'handle', extra: 'none' },
     researcher: { name: 'Researcher', role: 'Growth', fin: 'sky', trim: '#F4F4F5', eye: 'round', top: 'twin', extra: 'none' },

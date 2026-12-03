@@ -159,7 +159,7 @@ final class PixelLookMappingTests: XCTestCase {
     }
 
     func testPresetsAreThePixelCrew() {
-        XCTAssertEqual(CrewLook.theo.pixel, PixelLook(finish: "onyx", trim: 0xFF7A45, eye: "block", top: "ball", extra: "tie"))
+        XCTAssertEqual(CrewLook.theo.pixel, PixelLook(finish: "onyx", trim: 0xF4F4F5, eye: "block", top: "ball", extra: "tie"))
         XCTAssertEqual(CrewLook.clicky.pixel, PixelLook(finish: "bone", trim: 0xFF9A5C, eye: "round", top: "cursor", extra: "none"))
         XCTAssertEqual(CrewLook.builder.pixel, PixelLook(finish: "bone", trim: 0x5B8DEF, eye: "wide", top: "handle", extra: "none"))
         XCTAssertEqual(CrewLook.inbox.pixel, PixelLook(finish: "sand", trim: 0x45C8E6, eye: "round", top: "headset", extra: "none"))

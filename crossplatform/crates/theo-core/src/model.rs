@@ -86,7 +86,7 @@ impl Look {
     /// Theo's own face, and a stable one for any other bot from its id. No finish or trim is a status colour.
     pub fn for_bot(id: &str) -> Look {
         if id == "theo" {
-            return Look { fin: "onyx".into(), trim: "#FF7A45".into(), eye: "block".into(), top: "ball".into(), extra: "tie".into() };
+            return Look { fin: "onyx".into(), trim: "#F4F4F5".into(), eye: "block".into(), top: "ball".into(), extra: "tie".into() };
         }
         let mut h: u64 = 1469598103934665603;
         for b in id.bytes() {

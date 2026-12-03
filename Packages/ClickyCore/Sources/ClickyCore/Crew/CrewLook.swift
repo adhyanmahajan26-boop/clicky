@@ -80,7 +80,11 @@ public struct CrewLook: Codable, Equatable, Sendable {
 
     // The Pixel crew (pixel-faces.json, "crew"). Eyes and extras keep their old names: pill is tall, pixel is block, visor
     // is wide, glasses is the bezel and badge is the star.
-    public static let theo = CrewLook(shell: "black", glow: "#ff7a45", hat: .none, hatColor: "#ff7a45", antenna: .ball, eyes: .pixel, extra: .tie)
+    /// Vello wears the brand since December 2026: a black shell with off-white trim (vellionix.com's ink and paper).
+    public static let theo = CrewLook(shell: "black", glow: "#f4f4f5", hat: .none, hatColor: "#f4f4f5", antenna: .ball, eyes: .pixel, extra: .tie)
+    /// Vello's look before the brand, with an orange antenna and tie. A saved look still exactly this one was never
+    /// changed by the owner, so it moves to `theo` once (`BotsStore`).
+    public static let theoBeforeVellionix = CrewLook(shell: "black", glow: "#ff7a45", hat: .none, hatColor: "#ff7a45", antenna: .ball, eyes: .pixel, extra: .tie)
     public static let clicky = CrewLook(shell: "white", glow: "#ff9a5c", hat: .none, hatColor: "#ff9a5c", antenna: .cursor, eyes: .round, extra: .none)
     public static let manager = CrewLook(shell: "graphite", glow: "#f4d7c4", hat: .tophat, hatColor: "#f4d7c4", eyes: .pill, extra: .bowtie)
     public static let accountant = CrewLook(shell: "white", glow: "#45c8e6", hatColor: "#45c8e6", eyes: .round, extra: .glasses)

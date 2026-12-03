@@ -105,6 +105,7 @@ extension BotsStore {
         let file = folder.appendingPathComponent("offered.json")
         var offered = Set((try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
         renameTeamCategoryOnce(offered: &offered, file: file)
+        recolourTeamCategoryOnce(offered: &offered, file: file)
         guard !offered.contains(ClickyDuty.provisionKey) else { return }
         var newBots = bots
         var newLayout = layout
@@ -126,6 +127,22 @@ extension BotsStore {
         }
         if renamedLayout != layout { setTeamSetup(bots: bots, layout: renamedLayout) }
         offered.insert(renameKey)
+        try? JSONEncoder().encode(Array(offered).sorted()).write(to: file, options: .atomic)
+    }
+
+    /// Once: the team's category tile, still the orange it was given before the Vellionix brand, becomes graphite.
+    /// Only the team's own category, and only while it still has that orange.
+    private func recolourTeamCategoryOnce(offered: inout Set<String>, file: URL) {
+        let recolourKey = "vellionix-pointer-assistant-tile"
+        guard !offered.contains(recolourKey) else { return }
+        var recolouredLayout = layout
+        for index in recolouredLayout.sections.indices
+        where recolouredLayout.sections[index].leaderID == Self.clickyID
+            && recolouredLayout.sections[index].swatch == ClickyDuty.categorySwatchBeforeVellionix {
+            recolouredLayout.sections[index].swatch = ClickyDuty.categorySwatch
+        }
+        if recolouredLayout != layout { setTeamSetup(bots: bots, layout: recolouredLayout) }
+        offered.insert(recolourKey)
         try? JSONEncoder().encode(Array(offered).sorted()).write(to: file, options: .atomic)
     }
 

@@ -60,7 +60,9 @@ public enum ClickyDuty: String, CaseIterable, Codable, Sendable {
     public static let categoryNameBeforeRename = "Clicky"
     public static let categoryPurpose = "Pointer Assistant's own team: memory, research and getting things run."
     public static let categorySymbol = "cursorarrow.rays"
-    public static let categorySwatch = "ember"
+    /// Graphite, the brand's ink, since December 2026. The orange it had before is moved once (`ClickyTeamStore`).
+    public static let categorySwatch = "graphite"
+    public static let categorySwatchBeforeVellionix = "ember"
     /// Marks the setup as done, so a bot the owner removed stays removed.
     public static let provisionKey = "clicky-team-v1"
 }

@@ -20,6 +20,15 @@ import Testing
         #expect(rect.insetBy(dx: -0.001, dy: -0.001).contains(bounds))
     }
 
+    @Test func theOneColourMarkIsOneOutlineSoItsRimHasNoLineInside() {
+        // The rim is stroked round this path; two overlapping strokes would draw an off-white line where they cross.
+        var contours = 0
+        VellionixMark.path(in: CGRect(x: 0, y: 0, width: 64, height: 64), tight: true).applyWithBlock { element in
+            if element.pointee.type == .moveToPoint { contours += 1 }
+        }
+        #expect(contours == 1)
+    }
+
     @Test func theVellionixVIsTheCompanionsDefaultAndReadsOnAnyBackdrop() {
         #expect(CompanionIconStyle.allCases.first == .vellionix)
         #expect(CompanionIconStyle.vellionix.displayName == "Vellionix V")

@@ -2013,6 +2013,15 @@ final class BotsStore: ObservableObject {
             let bot = upgraded[index]
             upgraded[index].look = .standard(id: bot.id, name: bot.name, isPrimary: bot.primary, role: bot.description)
         }
+        // Once: Vello's figure from before the brand (orange antenna and tie), if the owner never changed it, wears the
+        // brand's off-white trim. A look the owner picked later, even the orange one, stays.
+        let brandLookKey = "vellionix-vello-look"
+        if !offered.contains(brandLookKey) {
+            for index in upgraded.indices where upgraded[index].look == .theoBeforeVellionix {
+                upgraded[index].look = .theo
+            }
+            offered.insert(brandLookKey)
+        }
         try? JSONEncoder().encode(Array(offered).sorted()).write(to: offeredFile, options: .atomic)
         bots = upgraded
         writeBots()

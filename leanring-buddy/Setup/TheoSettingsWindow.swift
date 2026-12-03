@@ -249,6 +249,13 @@ struct LookSettingsContent: View {
                         Button { accent = swatch.id } label: {
                             Circle().fill(Color(hex: scheme == .dark ? swatch.dark : swatch.light)).frame(width: 24, height: 24)
                                 .overlay(Circle().strokeBorder(DS.Colors.borderStrong, lineWidth: 1))
+                                // The brand's own accent wears the V, so it isn't read as a second Mono beside it.
+                                .overlay {
+                                    if swatch.id == TheoPalette.defaultAccentID {
+                                        VellionixMarkView(color: Color(hex: TheoPalette.onAccent(swatch.id, dark: scheme == .dark)), tight: true)
+                                            .frame(width: 11, height: 10)
+                                    }
+                                }
                                 .padding(3)
                                 .overlay(Circle().strokeBorder(accent == swatch.id ? DS.Colors.textPrimary : .clear, lineWidth: 2))
                                 .contentShape(Circle())

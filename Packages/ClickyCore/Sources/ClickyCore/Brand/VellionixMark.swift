@@ -37,12 +37,10 @@ public enum VellionixMark {
         polygon(rightStrokePoints, in: rect, tight: tight)
     }
 
-    /// Both strokes as one filled path (one colour: the companion and the notch use this).
+    /// Both strokes as one filled path (one colour: the companion and the notch use this). It is their union, one
+    /// outline, so a rim stroked round it (the companion's off-white edge) doesn't draw a line where they overlap.
     public static func path(in rect: CGRect, tight: Bool = false) -> CGPath {
-        let both = CGMutablePath()
-        both.addPath(leftStroke(in: rect, tight: tight))
-        both.addPath(rightStroke(in: rect, tight: tight))
-        return both
+        leftStroke(in: rect, tight: tight).union(rightStroke(in: rect, tight: tight), using: .winding)
     }
 
     private static func polygon(_ points: [CGPoint], in rect: CGRect, tight: Bool) -> CGPath {
