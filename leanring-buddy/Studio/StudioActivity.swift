@@ -65,7 +65,6 @@ final class StudioActivity {
             guard desks[bot.id] == nil, studio.roster.tile(of: bot.id) == nil, let tile = studio.freeTiles(for: bot.id).first else { continue }
             desks[bot.id] = tile
             studio.assign(botID: bot.id, to: tile)
-            if !studio.panelVisible { studio.panelVisible = true }
         }
         if !finishedAt.isEmpty {
             lingerTask?.cancel()

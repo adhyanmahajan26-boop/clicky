@@ -91,6 +91,15 @@ enum DS {
         static let panel: CGFloat = 16
     }
 
+    /// The spacing scale (docs/DESIGN.md › Layout). New layout uses these, never a one-off number.
+    enum Space {
+        static let xxs: CGFloat = 4
+        static let xs: CGFloat = 8
+        static let small: CGFloat = 12
+        static let medium: CGFloat = 16
+        static let large: CGFloat = 24
+    }
+
     enum Motion {
         /// Settings › Look › Motion, with macOS's Reduce Motion counting as Off.
         static var level: TheoMotionLevel {
@@ -101,6 +110,38 @@ enum DS {
         static var hover: Animation { isReduced ? .linear(duration: 0) : .snappy(duration: 0.18) }
         static var panel: Animation { isReduced ? .linear(duration: 0) : .spring(response: 0.35, dampingFraction: 0.86) }
     }
+}
+
+/// The chat's measures (docs/DESIGN.md › Chat): a calm messenger column, bubbles that hug their words, cards at one width
+/// and one indent.
+enum ChatLayout {
+    /// The column that holds the messages and the composer.
+    static let columnMaxWidth: CGFloat = 720
+    /// A bubble hugs its words up to this width; a code block or table may take it all.
+    static let bubbleMaxWidth: CGFloat = 560
+    /// Every card in the chat, at most.
+    static let cardMaxWidth: CGFloat = 520
+    /// Cards line up with the bot bubbles' leading edge: no indent in a bot's own chat.
+    static let cardIndent: CGFloat = 0
+    /// Between runs (a change of author, or a card).
+    static let runGap: CGFloat = 14
+    /// Between bubbles of one run.
+    static let inRunGap: CGFloat = DS.Space.xxs
+    static let bubbleRadius: CGFloat = 16
+    /// The owner's bubble always leaves this much room on its left.
+    static let bubbleMinimumLeadingSpace: CGFloat = 80
+    static let bubblePaddingHorizontal: CGFloat = 14
+    static let bubblePaddingVertical: CGFloat = 10
+    static let cardRadius: CGFloat = DS.CornerRadius.large
+    static let cardPadding: CGFloat = DS.Space.medium
+    static let headerHeight: CGFloat = 56
+    static let headerAvatar: CGFloat = 32
+    /// A group chat's face beside the name above a run.
+    static let groupAuthorFace: CGFloat = 20
+    static let iconButton: CGFloat = 30
+    static let composerRadius: CGFloat = 20
+    /// The chat's gutter at each side of the column.
+    static let gutter: CGFloat = DS.Space.large
 }
 
 /// The accent swatch in Settings › Look.

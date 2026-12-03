@@ -88,8 +88,23 @@ struct BotsRootView: View {
             }
             Rectangle().fill(DS.Colors.borderSubtle).frame(width: 1).ignoresSafeArea(.container, edges: .top)
             detail
-                .frame(minWidth: showsStudioPanel ? 460 : nil, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(DS.Colors.background)
+                // The VM screens slide over the chat from the right like bot settings, so they never squeeze it. They open
+                // only when asked (the header's live button or ⋯, the sidebar row).
+                .overlay {
+                    if showsStudioPanel {
+                        ZStack(alignment: .trailing) {
+                            Color.black.opacity(0.18).ignoresSafeArea()
+                                .onTapGesture { withAnimation(DS.Motion.panel) { studio.panelVisible = false } }
+                            StudioPanel(store: store, selection: selection)
+                                .frame(width: 344)
+                                .background(DS.Colors.background)
+                                .overlay(alignment: .leading) { Rectangle().fill(DS.Colors.borderSubtle).frame(width: 1).ignoresSafeArea(.container, edges: .top) }
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
+                }
                 .overlay {
                     if showsInspector, let target = inspectorTarget {
                         ZStack(alignment: .trailing) {
@@ -116,12 +131,6 @@ struct BotsRootView: View {
                         }
                     }
                 }
-            if showsStudioPanel {
-                Rectangle().fill(DS.Colors.borderSubtle).frame(width: 1).ignoresSafeArea(.container, edges: .top)
-                StudioPanel(store: store, selection: selection)
-                    .frame(width: 344)
-                    .transition(.move(edge: .trailing))
-            }
         }
         .background(DS.Colors.background)
         .modifier(TheoAppearanceRoot())
@@ -897,7 +906,12 @@ struct BotChatScreen: View {
                 ScrollView {
                     // A plain VStack: a lazy one guesses the heights of long replies it hasn't drawn, and
                     // scrolling to the end then lands in empty space until something redraws.
-                    VStack(alignment: .leading, spacing: 14) {
+                    // Like an everyday messenger (docs/DESIGN.md › Chat): bubbles of one run sit 4 pt apart, runs 14 pt, and a
+                    // quiet time line comes before the first message and wherever 15 minutes passed or the day changed.
+                    let timeIndexes = ChatTimeLine.indexesWithTime(record.messages.map(\.at))
+                    let firstShown = max(0, record.messages.count - shownMessages)
+                    let now = Date()
+                    VStack(alignment: .leading, spacing: 0) {
                         if record.messages.count > shownMessages {
                             Button("Show earlier messages (\(record.messages.count - shownMessages) more)") { shownMessages += Self.messagesPerPage }
                                 .buttonStyle(.theo(.ghost, .small))
@@ -905,7 +919,11 @@ struct BotChatScreen: View {
                                 .frame(maxWidth: .infinity)
                         }
                         ForEach(Array(record.messages.enumerated()).suffix(shownMessages), id: \.element.id) { index, message in
+                            let beginsRun = startsRun(at: index, hasTimeLine: timeIndexes.contains(index))
+                            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                            if timeIndexes.contains(index) { ChatTimeStamp(date: message.at, now: now) }
                             if let macName = macToName(before: index) { ChatMacDivider(macName: macName) }
+                            Group {
                             if let job = BotsStore.delegationID(of: message).flatMap({ store.delegation($0) }) {
                                 // The pending card gives way to the finished one, which lands at the end of the chat.
                                 if !message.text.isEmpty || job.isLive { DelegationCard(job: job) }
@@ -922,7 +940,7 @@ struct BotChatScreen: View {
                                     ChatNote(text: message.text)
                                 }
                             } else if message.author == "user" {
-                                UserBubble(text: message.text)
+                                UserBubble(text: message.text, at: message.at)
                             } else if message.author == "routine" {
                                 RoutineMarker(text: message.text, at: message.at)
                             } else if let author = store.bot(message.author) {
@@ -934,9 +952,9 @@ struct BotChatScreen: View {
                                     ReplyFailureCard(bot: author, message: message)
                                 } else if call?.remainingText.isEmpty != true {
                                     BotLine(bot: author, text: call?.remainingText ?? message.text,
-                                            showsName: index == 0 || record.messages[index - 1].author != message.author || record.messages[index - 1].card != nil,
+                                            showsName: beginsRun,
                                             namesAuthor: bot == nil,
-                                            animatesIn: !settledIDs.contains(message.id), isLive: false)
+                                            animatesIn: !settledIDs.contains(message.id), isLive: false, at: message.at)
                                 }
                                 if let call {
                                     BotCallCard(call: call, author: author, at: message.at,
@@ -945,7 +963,7 @@ struct BotChatScreen: View {
                                     }
                                 }
                                 if let runID = message.runID, let run = store.t3Runs.first(where: { $0.id == runID }) {
-                                    T3ResultCard(run: run).padding(.leading, 36)
+                                    T3ResultCard(run: run)
                                 }
                                 if message.card == "settings" { BotSettingsChatCard(botID: author.id) }
                                 if let card = message.card, card.hasPrefix("screen|") { BotScreenGiftCard(card: card) }
@@ -957,19 +975,29 @@ struct BotChatScreen: View {
                                                     alreadySent: sentRun != nil, sentRunHarness: sentRun?.harness)
                                 }
                             }
+                            }
+                            // Cards keep one width and one indent; a plain bubble hugs its words (ChatLayout).
+                            .frame(maxWidth: isPlainBubble(message) ? .infinity : ChatLayout.cardMaxWidth, alignment: .leading)
+                            .padding(.leading, isPlainBubble(message) ? 0 : ChatLayout.cardIndent)
+                            }
+                            .padding(.top, index == firstShown ? 0 : beginsRun ? ChatLayout.runGap : ChatLayout.inRunGap)
                         }
-                        if let bot { ChatStatusCards(bot: store.bot(bot.id) ?? bot) }
-                        ForEach(store.t3Runs.filter { ($0.phase == "running" || $0.phase == "waiting" || $0.phase == "reporting") && ($0.room ?? BotsStore.teamID) == conversationID }) { run in
-                            T3RunCard(run: run, bot: bot ?? store.primary)
+                        Group {
+                            if let bot { ChatStatusCards(bot: store.bot(bot.id) ?? bot) }
+                            ForEach(store.t3Runs.filter { ($0.phase == "running" || $0.phase == "waiting" || $0.phase == "reporting") && ($0.room ?? BotsStore.teamID) == conversationID }) { run in
+                                T3RunCard(run: run, bot: bot ?? store.primary).padding(.top, ChatLayout.runGap)
+                            }
                         }
+                        .frame(maxWidth: ChatLayout.cardMaxWidth, alignment: .leading)
                         ForEach(inProgress, id: \.id) { pending in
                             LiveReplyLine(bot: pending, showsName: record.messages.last?.author != pending.id, namesAuthor: bot == nil,
                                           proxy: proxy, lastLive: $lastLive)
+                                .padding(.top, record.messages.last?.author == pending.id ? ChatLayout.inRunGap : ChatLayout.runGap)
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .frame(maxWidth: 704)
-                    .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 10)
+                    .frame(maxWidth: ChatLayout.columnMaxWidth, alignment: .leading)
+                    .padding(.horizontal, ChatLayout.gutter).padding(.top, DS.Space.medium).padding(.bottom, DS.Space.small)
                     .frame(maxWidth: .infinity)
                 }
                 // A reply typing itself out, or a card opening under it, keeps the newest line in view.
@@ -1001,6 +1029,23 @@ struct BotChatScreen: View {
         .onAppear { store.viewing = conversationID }
     }
 
+    /// A plain bubble: the owner's words, or a bot's with no card under them. Everything else is a card at the card width.
+    private func isPlainBubble(_ message: BotChatMessage) -> Bool {
+        if message.author == "user" { return true }
+        guard store.bot(message.author) != nil, message.card == nil, message.runID == nil, !message.text.hasPrefix("Couldn't reply: ") else { return false }
+        return BotsStore.delegationID(of: message) == nil && BotMessageCards.call(for: message) == nil && BotMessageCards.brief(for: message) == nil
+            && BotMessageCards.promptBlock(for: message) == nil && BrowserResearcher.checkID(of: message) == nil
+    }
+
+    /// Whether the message at `index` starts a run (ClickyCore `ChatRuns`): a new author, a card before it, or a time line.
+    private func startsRun(at index: Int, hasTimeLine: Bool) -> Bool {
+        let messages = record.messages
+        guard index > 0, messages.indices.contains(index) else { return true }
+        let previous = messages[index - 1]
+        return ChatRuns.startsRun(author: messages[index].author, previousAuthor: previous.author,
+                                  previousWasCard: !isPlainBubble(previous) || !isPlainBubble(messages[index]), hasTimeLine: hasTimeLine)
+    }
+
     /// "On MacBook Air" before a message written on another Mac than the one before it (ClickyCore `ChatMacMarker`).
     private func macToName(before index: Int) -> String? {
         let messages = record.messages
@@ -1023,22 +1068,23 @@ struct BotChatScreen: View {
         BotMessageCards.castIDs(for: message, authorID: author.id, bots: store.bots).compactMap { store.bot($0) }
     }
 
-    /// The chat's header: its figure, name, role, a live status line, Studio and everything else under ⋯.
+    /// The chat's header (docs/DESIGN.md › Chat): a small face, the name, a pill only while the bot is working, needs you or
+    /// failed, and one short status line. Right: the live screens button (only while tiles are live), Call, then ⋯.
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: DS.Space.small) {
             if let bot {
                 let shown = store.pixelState(of: bot, state: inProgress.isEmpty ? .idle : .thinking).state
-                BotAvatar(bot: bot, size: 44, state: inProgress.isEmpty ? .idle : .thinking)
+                BotAvatar(bot: bot, size: ChatLayout.headerAvatar, state: inProgress.isEmpty ? .idle : .thinking)
                 Button { NotificationCenter.default.post(name: .theoShowBotSettings, object: nil) } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text(bot.name).font(.system(size: 15, weight: .semibold)).foregroundColor(DS.Colors.textPrimary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: DS.Space.xs) {
+                            Text(bot.name).font(.system(size: 15, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
                             if bot.primary {
                                 Text("CEO").font(.system(size: 9.5, weight: .semibold, design: .monospaced)).tracking(0.76).foregroundColor(DS.Colors.accentText)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(DS.Colors.accentSoft))
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(DS.Colors.accentSoft))
                             }
-                            StatusPill(state: shown)
+                            if Self.headerShowsPill(shown) { StatusPill(state: shown) }
                         }
                         TimelineView(.periodic(from: .now, by: 30)) { context in
                             Text(headerDetail(for: bot, state: shown, now: context.date)).font(.system(size: 12)).foregroundColor(DS.Colors.textSecondary).lineLimit(1)
@@ -1047,44 +1093,48 @@ struct BotChatScreen: View {
                 }
                 .buttonStyle(.plain).help("Settings for \(bot.name)")
             } else {
-                GroupAvatar(bots: groupBots, size: 36)
+                GroupAvatar(bots: groupBots, size: ChatLayout.headerAvatar)
                 Button { editsGroup = true } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(group?.name ?? "Group chat").font(.system(size: 15, weight: .semibold)).foregroundColor(DS.Colors.textPrimary)
-                        Text("Led by \(group.flatMap { store.head(of: $0) }?.name ?? "nobody") · \(groupBots.count) bots")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(group?.name ?? "Group chat").font(.system(size: 15, weight: .semibold)).foregroundColor(DS.Colors.textPrimary).lineLimit(1)
+                        Text(inProgress.first.map { store.liveStatus(of: $0) } ?? "\(groupBots.count) bots")
                             .font(.system(size: 12)).foregroundColor(DS.Colors.textSecondary).lineLimit(1)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).help("Edit this group")
                 .sheet(isPresented: $editsGroup) {
                     if let group { GroupEditor(store: store, group: group) { _ in editsGroup = false } }
                 }
             }
-            Spacer()
-            // Every bot's own chat: the call is one click away, not only under More. Group chats have none, and Pointer
-            // Assistant has its own push-to-talk.
+            Spacer(minLength: DS.Space.small)
+            // The VM screens never open by themselves: while tiles are live a small button says how many.
+            if StudioController.hasPanel, studio.liveTileCount > 0 {
+                Button { withAnimation(DS.Motion.panel) { studio.panelVisible.toggle() } } label: {
+                    HStack(spacing: DS.Space.xxs) {
+                        HairlineIcon(name: "studio", size: 16, color: DS.Colors.textSecondary, selected: studio.panelVisible, live: true)
+                        Text("\(studio.liveTileCount)").font(.system(size: 12, weight: .medium, design: .rounded)).foregroundColor(DS.Colors.textSecondary)
+                    }
+                    .padding(.horizontal, DS.Space.xs).frame(height: ChatLayout.iconButton).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).pointerCursor()
+                .help(studio.panelVisible ? "Hide VM screens" : "Show the \(studio.liveTileCount) live VM screen\(studio.liveTileCount == 1 ? "" : "s")")
+            }
+            // Every bot's own chat: the call is one click away. Group chats have none, and Pointer Assistant has its own
+            // push-to-talk. Neutral: Send is the view's one accent.
             if let callableBot = bot, callableBot.id != BotsStore.clickyID {
                 Button { TheoCallController.start(botID: callableBot.primary ? nil : callableBot.id) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "phone.fill").font(.system(size: 12, weight: .semibold))
-                        Text("Call")
-                    }
+                    Image(systemName: "phone").font(.system(size: 14, weight: .regular)).foregroundColor(DS.Colors.textSecondary)
+                        .frame(width: ChatLayout.iconButton, height: ChatLayout.iconButton).contentShape(Rectangle())
                 }
-                .buttonStyle(.theoPrimary).pointerCursor().help("Start a voice call with \(bot?.name ?? "Vello")")
+                .buttonStyle(.plain).pointerCursor().help("Call \(callableBot.name)")
             }
-            if StudioController.hasPanel {
-                Button { withAnimation(DS.Motion.panel) { studio.panelVisible.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        HairlineIcon(name: "studio", size: 16, color: DS.Colors.textPrimary, selected: studio.panelVisible, live: studio.isOn && studio.liveCount > 0)
-                        Text("VM screens")
-                    }
-                }
-                .buttonStyle(.theoSecondary).help("Show or hide your bots' screens")
-            }
-            HairlineIcon(name: "more", size: 18, color: DS.Colors.textSecondary).frame(width: 30, height: 30)
+            HairlineIcon(name: "more", size: 18, color: DS.Colors.textSecondary).frame(width: ChatLayout.iconButton, height: ChatLayout.iconButton)
+                .pointerCursor()
                 .coverMenu(help: "More") {
-                    if let callableBot = bot, callableBot.id != BotsStore.clickyID {
-                        Button { TheoCallController.start(botID: callableBot.primary ? nil : callableBot.id) } label: { Label("Call \(callableBot.name)", systemImage: "phone") }
+                    if StudioController.hasPanel {
+                        Button { withAnimation(DS.Motion.panel) { studio.panelVisible.toggle() } } label: {
+                            Label(studio.panelVisible ? "Hide VM screens" : "Show VM screens", systemImage: "rectangle.split.2x2")
+                        }
                     }
                     Button {
                         store.clearConversation(conversationID)
@@ -1097,13 +1147,21 @@ struct BotChatScreen: View {
                     }
                 }
         }
-        .padding(.horizontal, 22).padding(.top, 12).frame(height: 72)
+        .padding(.horizontal, DS.Space.large).padding(.top, DS.Space.xs).frame(height: ChatLayout.headerHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(DS.Colors.borderSubtle).frame(height: 1) }
         // Runs up under the window's title bar, level with the traffic lights.
         .ignoresSafeArea(.container, edges: .top)
     }
 
-    /// One line under the name: "Paused, waiting for you · 4 min", what it's doing, why it failed, or who it is.
+    /// The header shows a pill only when there's something to see: working, needs you, failed. Nothing when idle.
+    static func headerShowsPill(_ state: PixelState) -> Bool {
+        switch state {
+        case .working, .thinking, .needs, .failed: return true
+        default: return false
+        }
+    }
+
+    /// One line under the name: what it's doing, why it waits or failed, else "Online" or "Asleep".
     private func headerDetail(for bot: NativeBot, state: PixelState, now: Date) -> String {
         let since = store.stateSince(of: bot)
         let age = since.map { " · " + Self.minutes(since: $0, now: now) } ?? ""
@@ -1114,10 +1172,13 @@ struct BotChatScreen: View {
         case .failed:
             return (bot.lastFailure?.firstSentence ?? "It stopped") + age
         case .working, .thinking:
-            let live = store.liveStatus(of: bot)
-            return live + age
+            return store.liveStatus(of: bot) + age
+        case .off:
+            return "Off"
+        case .idle:
+            return "Asleep"
         default:
-            return statusLine(for: bot)
+            return "Online"
         }
     }
 
@@ -1127,20 +1188,6 @@ struct BotChatScreen: View {
         if seconds < 60 { return "just now" }
         if seconds < 3600 { return "\(Int(seconds / 60)) min" }
         return "\(Int(seconds / 3600)) h"
-    }
-
-    /// "Online · Claude Sonnet 5.5 · high · 2 routines" under the bot's name.
-    private func statusLine(for bot: NativeBot) -> String {
-        var parts = [!bot.isOn ? "Off" : inProgress.isEmpty ? "Online" : "Working"]
-        parts.append(bot.modelLabel.replacingOccurrences(of: "Claude ", with: ""))
-        if let effort = bot.effort { parts.append(effort) }
-        if bot.primary { parts.append("leads \(store.bots.filter { !$0.primary }.count) bots") }
-        for team in store.categories(of: bot.id) {
-            parts.append(team.leaderID == bot.id ? "Manages \(team.name)" : "In \(team.name)")
-        }
-        let routines = store.routines.filter { $0.target == bot.id && !$0.paused }.count
-        if routines > 0 { parts.append("\(routines) routine" + (routines == 1 ? "" : "s")) }
-        return parts.joined(separator: " · ")
     }
 
     private var emptyState: some View {
@@ -1389,34 +1436,74 @@ struct ChatMacDivider: View {
     }
 }
 
+/// The quiet centred time line: "Today 7:48 AM" (ClickyCore `ChatTimeLine`).
+struct ChatTimeStamp: View {
+    let date: Date
+    let now: Date
+
+    var body: some View {
+        Text(ChatTimeLine.label(for: date, now: now))
+            .font(.system(size: 11)).foregroundColor(DS.Colors.textTertiary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, DS.Space.xs)
+            .help(ChatTimeLine.exact(date))
+    }
+}
+
+/// The owner's words: a right bubble in the inverse colour, no border.
 struct UserBubble: View {
     let text: String
+    var at: Date? = nil
     var body: some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 4, topTrailingRadius: 16, style: .continuous)
-        HStack {
-            Spacer(minLength: 120)
+        HStack(spacing: 0) {
+            Spacer(minLength: ChatLayout.bubbleMinimumLeadingSpace)
             Text(text)
-                .font(.system(size: 14)).foregroundColor(DS.Colors.textPrimary).lineSpacing(3)
+                .font(ChatText.font).foregroundColor(DS.Colors.background).lineSpacing(ChatText.lineSpacing)
                 .textSelection(.enabled)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(shape.fill(DS.Colors.surface))
-                .overlay(shape.strokeBorder(DS.Colors.borderSubtle, lineWidth: 1))
+                .padding(.horizontal, ChatLayout.bubblePaddingHorizontal).padding(.vertical, ChatLayout.bubblePaddingVertical)
+                .background(RoundedRectangle(cornerRadius: ChatLayout.bubbleRadius, style: .continuous).fill(DS.Colors.textPrimary))
+                .frame(maxWidth: ChatLayout.bubbleMaxWidth, alignment: .trailing)
+                .help(at.map { ChatTimeLine.exact($0) } ?? "")
         }
     }
 }
 
+/// While a bot works with nothing streamed yet: a small left bubble with three dots and its live status word.
 struct ThinkingLine: View {
     let bot: NativeBot
     let showsName: Bool
+    @ObservedObject private var headlines = BotLiveHeadline.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                BotAvatar(bot: bot, size: 28, state: .thinking, badge: false)
-                if showsName { Text(bot.name).font(.system(size: 13, weight: .semibold)).foregroundColor(DS.Colors.textPrimary) }
+        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+            if showsName { ChatAuthorLine(bot: bot) }
+            HStack(spacing: DS.Space.xs) {
                 TypingDots()
+                Text(status).font(.system(size: 13)).foregroundColor(DS.Colors.textSecondary).lineLimit(1)
             }
+            .padding(.horizontal, ChatLayout.bubblePaddingHorizontal).padding(.vertical, ChatLayout.bubblePaddingVertical)
+            .background(RoundedRectangle(cornerRadius: ChatLayout.bubbleRadius, style: .continuous).fill(DS.Colors.surface1))
+            .frame(maxWidth: ChatLayout.bubbleMaxWidth, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "Thinking", or what it's doing when that's known.
+    private var status: String {
+        let live = (headlines.line[bot.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return live.isEmpty ? "Thinking" : live
+    }
+}
+
+/// A group chat's face and name above the first bubble of a run.
+struct ChatAuthorLine: View {
+    let bot: NativeBot
+    var body: some View {
+        HStack(spacing: DS.Space.xs - 2) {
+            BotAvatar(bot: bot, size: ChatLayout.groupAuthorFace, state: .idle, badge: false)
+            Text(bot.name).font(.system(size: 12, weight: .semibold)).foregroundColor(DS.Colors.textSecondary).lineLimit(1)
+        }
+        .padding(.leading, DS.Space.xxs)
     }
 }
 
@@ -1430,6 +1517,8 @@ struct BotLine: View {
     let animatesIn: Bool
     /// Still streaming from the engine.
     let isLive: Bool
+    /// When it was written, for the exact time on hover.
+    var at: Date? = nil
     /// The reveal is time-based: `anchorCount` characters were showing at `anchorDate`, and it advances
     /// at `rate` characters a second from there (faster when far behind the stream).
     @State private var anchorDate = Date()
@@ -1441,33 +1530,32 @@ struct BotLine: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if showsName {
-                BotAvatar(bot: bot, size: 28, state: typing ? .typing : .idle, badge: false)
-            } else {
-                Color.clear.frame(width: 26, height: 1)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-            if showsName && namesAuthor {
-                Text(bot.name).font(.system(size: 13, weight: .semibold)).foregroundColor(DS.Colors.textPrimary)
-            }
-            Group {
-                if typing {
-                    // About 30 redraws a second, and only the paragraph being typed is laid out again:
-                    // finished paragraphs are drawn once, with their final formatting.
-                    TimelineView(.animation(minimumInterval: 1 / 30, paused: false)) { context in
-                        typedContent(count: shownCount(at: context.date))
-                    }
-                } else {
-                    RichBlock(text: text).equatable()
-                    if !isLive {
-                        BotMessageActions(text: text).opacity(hovering ? 1 : 0).padding(.top, 2)
+        // A left bubble that hugs its words up to 560 pt; in a group chat the face and name sit above a run's first one.
+        // Copy shows beside the bubble on hover, never shifting anything.
+        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+            if showsName && namesAuthor { ChatAuthorLine(bot: bot) }
+            HStack(alignment: .bottom, spacing: DS.Space.xs) {
+                Group {
+                    if typing {
+                        // About 30 redraws a second, and only the paragraph being typed is laid out again:
+                        // finished paragraphs are drawn once, with their final formatting.
+                        TimelineView(.animation(minimumInterval: 1 / 30, paused: false)) { context in
+                            typedContent(count: shownCount(at: context.date))
+                        }
+                    } else {
+                        RichBlock(text: text).equatable()
                     }
                 }
+                .frame(maxWidth: ChatLayout.bubbleMaxWidth - 2 * ChatLayout.bubblePaddingHorizontal, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, ChatLayout.bubblePaddingHorizontal).padding(.vertical, ChatLayout.bubblePaddingVertical)
+                .background(RoundedRectangle(cornerRadius: ChatLayout.bubbleRadius, style: .continuous).fill(DS.Colors.surface1))
+                .help(at.map { ChatTimeLine.exact($0) } ?? "")
+                if !isLive && !typing {
+                    BotMessageActions(text: text).opacity(hovering ? 1 : 0).padding(.bottom, DS.Space.xs)
+                        .allowsHitTesting(hovering)
+                }
             }
-            .frame(maxWidth: ChatText.measure, alignment: .leading)
-            }
-            .padding(.top, 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
