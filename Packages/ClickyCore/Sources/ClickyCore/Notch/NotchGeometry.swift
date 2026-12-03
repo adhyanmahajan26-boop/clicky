@@ -11,7 +11,11 @@
 //  inset without them, a centred notch `assumedNotchWidth` wide is assumed,
 //  never the small centred pill, which a real notch would hide whole. Any
 //  other display (the owner's ultrawide) gets a virtual notch flush with
-//  the top edge. The expanded panel grows downward from the notch and stays
+//  the top edge. Collapsed beside a real notch the pill rests as exactly the
+//  notch while there is nothing to say (`isResting`), and otherwise grows each
+//  side only as far as its own content (`wingPlan`), never closer than
+//  `menuBarItemGap` to the menu bar's items (`freeWidths`), so it may sit
+//  off-centre. The expanded panel grows downward from the notch and stays
 //  centred on it. Everything is in AppKit global points (y up); the panel
 //  frame's top is always the screen's top edge, except `NotchContentSlots`,
 //  which are pill-local (origin top-left, y down) like the SwiftUI drawing.

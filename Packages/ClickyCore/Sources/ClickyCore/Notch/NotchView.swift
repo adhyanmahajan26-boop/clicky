@@ -14,8 +14,13 @@
 //  edge turns red or yellow while a bot has failed or needs you. Expanded,
 //  the bots come first, most urgent first: face, name, one line, one button.
 //
-//  The pill is black in light and dark mode, like a hardware notch; dark
-//  mode adds a faint edge so it still reads against a dark menu bar. The
+//  Beside a camera notch the collapsed pill rests as exactly the notch (all
+//  black, nothing drawn) until there is something to say, then grows sideways
+//  only as far as each side's content (NotchGeometry.wingPlan): pure black,
+//  no outline, shadow or glow, one shape with the hardware notch.
+//
+//  The pill is black in light and dark mode, like a hardware notch; on a plain
+//  screen dark mode adds a faint edge so it still reads against a dark menu bar. The
 //  view fills its window and draws the pill top-centred at the collapsed or
 //  expanded size, springing between them, so the app can keep the window at
 //  the bigger size while the pill shrinks. Row heights come from
@@ -142,6 +147,7 @@ public struct NotchView: View {
     /// shrink). Nil: the pill is centred in the view (renders, previews, the plain screen).
     let hostOriginX: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     public static let expandSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
     /// How long the spring takes to settle (the app shrinks the window after it).
@@ -252,9 +258,10 @@ public struct NotchView: View {
         .shadow(color: isBesideCameraNotch ? .clear : (isBusy ? accent.opacity(0.45) : .black.opacity(style.isFloating ? 0.35 : 0)),
                 radius: isBesideCameraNotch ? 0 : (isBusy ? 10 : 8), y: style.isFloating ? 4 : 0)
         .offset(x: pillOffsetX)
-        .animation(Self.expandSpring, value: isExpanded)
-        .animation(Self.expandSpring, value: pillSize)
-        .animation(Self.expandSpring, value: pillOffsetX)
+        // Growing and shrinking (expand, and resting ↔ showing beside a notch) spring; with Reduce Motion they jump.
+        .animation(reducesMotion ? nil : Self.expandSpring, value: isExpanded)
+        .animation(reducesMotion ? nil : Self.expandSpring, value: pillSize)
+        .animation(reducesMotion ? nil : Self.expandSpring, value: pillOffsetX)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hostOriginX == nil ? .top : .topLeading)
         .environment(\.colorScheme, .dark)
     }
