@@ -463,7 +463,8 @@ W 80.9%, N 81.7%, pooled 76.9%.
 | --- | --- | --- | --- |
 | Careful bars | words 0.98, runs 0.97, fitted on strangers' tuning | 0 wrong lines on 95 ISL strangers (8.4% before), right in the end 41.1 → 44.2%, more questions | **Yes**: "Ask before sending" (default), above |
 | T0 | 193 ISL dictionary strangers (already on disk), split before tuning | tuning 83 (merged 95), final 110 (merged 118), unopened | measuring only |
-| T1 basics, ISL | basics model on an encoder that never saw K, Q, W, N, X, C (2 seeds averaged), bar 0.99 | held-out K, Q, W, N: 15 of 38 basic clips answered, 0 wrong (word model at a 0-wrong bar: 0 of 38); laptop tight 8 (1 wrong), loose 9 (0); strangers 1 of 5, 0 wrong; never-taught 0/500 + 0/5. Can't read "letter". | Not yet: the signer-group cross-fit must pool first |
+| T1 basics, ISL | basics model on an encoder that never saw K, Q, W, N, X, C (2 seeds averaged), bar 0.99 | held-out K, Q, W, N: 15 of 38 basic clips answered, 0 wrong (word model at a 0-wrong bar: 0 of 38); laptop tight 8 (1 wrong), loose 9 (0); strangers 1 of 5, 0 wrong; never-taught 0/500 + 0/5. Can't read "letter". | No, after the cross-fit (below) |
+| T1 basics, ISL, cross-fit | the same recipe on 4 signer groups (encoder and basics model trained without each group; Python tables, 'letter' left out) | no bar gives 0 wrong on the pooled bar-fitting signers (0.99: 1 wrong); held-out at 0.99: 46 of 211 basic clips answered with 2 wrong, and two of the four groups answer no basic word at all. The single-split win (15 of 38, 0 wrong) does not hold across signer groups | No |
 | T1 basics, ISL, all signers | same recipe from the shipped encoder | strangers at 0.99: 7 wrong of 11; 0 wrong only at 0.9995: overconfident weights, not the bar | No |
 | T1 basics, ASL | head-only and fine-tuned | no better than the word model at equal precision (PopSign test: fine-tuned 10 wrong at 0.99) | No |
 | T1 emergency words | 8 ISL emergency words (CC BY 4.0), hands-only clips, with a no-body guard on every class | 6 new words on held-out signers: 34 of 36 right, 0 wrong at 0.90; but hands-only strangers called an emergency word 2.1% (limit 1%) and never-taught INCLUDE signs called computer/doctor 26 times | Not as words Vello may send; "help" can be taught as a person's own sign |
@@ -482,8 +483,8 @@ epoch from commits 7d58eb1 / 084e2b0 on. Weight changes in the ISL basics full f
 (relative L2), growing with depth (7% at the input, 13% in the last block), the head 22-24%.
 
 **What remains, next session:** finish held-out signers W and N with the person-change recipe (they reached 3 of 120
-passes) and compare with the shipped recipe; pool the basics cross-fit (folds 2-4) and choose between the held-out
-basics candidate, an all-signers model at the pooled bar, or none; the emergency "offer only" check if not done; then
+passes) and compare with the shipped recipe; the basics cross-fit pooled to "no" (see the table), so basics stay read through the word model at the careful
+bars unless a new recipe holds across signer groups; the emergency "offer only" check if not done; then
 open the ISL final halves once for the chosen setup, export with the float16 check, and wire what ships. ASL: resume
 the PopSign download (48 GB left of its cap), retrain the word model with the new clips, try one larger ASL model.
 
