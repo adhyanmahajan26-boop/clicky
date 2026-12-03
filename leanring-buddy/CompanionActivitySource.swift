@@ -11,6 +11,7 @@
 //  the debug controls in the menu bar panel.
 //
 
+import ClickyCore
 import Foundation
 
 /// One worker (for example one thread) the coordinator has running.
@@ -77,6 +78,25 @@ final class SimulatedCompanionActivitySource: CompanionActivitySource {
         }
 
         workers = runningWorkers
+        onActivityChanged?()
+    }
+}
+
+/// Vello's call, as the spark sees it: the call session reports what it is doing (its brain thinking, a screen turn being
+/// captured, its answer being spoken, muted, ended) and the spark spins while Vello thinks or looks (ClickyCore
+/// `SparkWorkState.callSpins`). Only Vello's own call reports; other bots don't use the screen.
+@MainActor
+final class CallSparkActivitySource: CompanionActivitySource {
+    private(set) var callWork = SparkCallWork.noCall
+    var onActivityChanged: (() -> Void)?
+
+    var coordinatorIsThinking: Bool { SparkWorkState.callSpins(callWork) }
+    var workers: [CompanionWorkerActivity] { [] }
+
+    /// The call's latest state. Only a real change is passed on.
+    func update(_ newCallWork: SparkCallWork) {
+        guard newCallWork != callWork else { return }
+        callWork = newCallWork
         onActivityChanged?()
     }
 }

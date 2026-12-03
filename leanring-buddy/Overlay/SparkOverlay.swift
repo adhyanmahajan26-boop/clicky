@@ -342,7 +342,11 @@ struct SparkScreenLayer: View {
     // MARK: Pointing
 
     private func flyToTarget(_ target: CGPoint) {
-        guard greeting.isEmpty else { return }
+        // Ignored during the hello: let the target go, or the riding spark stays hidden on every screen (SparkFlightClearing).
+        guard greeting.isEmpty else {
+            if SparkFlightClearing.mustClear(after: .flightIgnoredDuringGreeting) { companionManager.clearDetectedElementLocation() }
+            return
+        }
         var destination = Self.local(target, in: screenFrame)
         destination.x = min(max(destination.x, 14), screenFrame.width - 14)
         destination.y = min(max(destination.y, 14), screenFrame.height - 14)

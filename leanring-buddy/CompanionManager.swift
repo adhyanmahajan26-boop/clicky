@@ -198,9 +198,189 @@ final class CompanionManager: ObservableObject {
         republishCompanionActivity()
     }
 
+    private var hasRegisteredCompanionActivitySources = false
+
+    /// Every source of what the spark shows. Called from start(); a test profile (which never starts the companion) gets
+    /// them when `sparkTest` puts its overlay up, so the spark can be tested there.
+    func registerCompanionActivitySourcesIfNeeded() {
+        guard !hasRegisteredCompanionActivitySources else { return }
+        hasRegisteredCompanionActivitySources = true
+        addCompanionActivitySource(companionWorkerRunner)
+        addCompanionActivitySource(simulatedCompanionActivitySource)
+        addCompanionActivitySource(researchController)
+        // Steps (Pointer Assistant's, Vello's call steps, text-chat orders) and Vello's call thinking or looking.
+        addCompanionActivitySource(actionTaskController)
+        addCompanionActivitySource(callSparkActivity)
+    }
+
     private func republishCompanionActivity() {
-        isCompanionCoordinatorThinking = companionActivitySources.contains { $0.coordinatorIsThinking }
-        visibleCompanionWorkers = CompanionActivityLimits.visibleWorkers(from: companionActivitySources.flatMap(\.workers))
+        // ClickyCore `SparkWorkState` decides: an action task spins unless a step waits for a yes; a call spins while
+        // Vello thinks or looks, not while it speaks, is muted or ended. Only real changes are written (perf rule).
+        let otherSourcesThinking = companionActivitySources.contains { source in
+            source !== actionTaskController && source !== callSparkActivity && source.coordinatorIsThinking
+        }
+        let inputs = SparkWorkInputs(actionTaskPhase: actionTaskController.sparkPhase, call: callSparkActivity.callWork,
+                                     otherSourcesThinking: otherSourcesThinking)
+        let spins = SparkWorkState.spins(inputs)
+        if spins != isCompanionCoordinatorThinking { isCompanionCoordinatorThinking = spins }
+        let workers = CompanionActivityLimits.visibleWorkers(from: companionActivitySources.flatMap(\.workers))
+        if workers != visibleCompanionWorkers { visibleCompanionWorkers = workers }
+        updateSparkForWork()
+    }
+
+    // MARK: - The spark while work goes on (steps, Vello's call)
+
+    /// Vello's call tells this what it is doing (thinking, looking at the screen, speaking), for the spark.
+    let callSparkActivity = CallSparkActivitySource()
+    /// The spark was hidden by choice and came up for this work; it fades again when the work ends.
+    private var isSparkShownForWork = false
+
+    /// Work that should bring a hidden spark up: an action task, or the call looking at the screen.
+    private var isScreenWorkGoingOn: Bool {
+        actionTaskController.isActive || (callSparkActivity.callWork.isCallLive && callSparkActivity.callWork.isLookingAtScreen)
+    }
+
+    /// With the spark hidden by choice it shows for the work, as the transient voice turn did, and fades after it.
+    private func updateSparkForWork() {
+        if isScreenWorkGoingOn {
+            guard !isClickyCursorEnabled, !isOverlayVisible else { return }
+            transientHideTask?.cancel()
+            transientHideTask = nil
+            putSparkOnScreens(greeting: false)
+            isSparkShownForWork = isOverlayVisible
+        } else if isSparkShownForWork {
+            isSparkShownForWork = false
+            scheduleTransientHideIfNeeded()
+        }
+    }
+
+    /// Where the spark last flew for a step, for the debug inbox's sparkStatus.
+    private(set) var lastStepFlight: [String: Any]?
+    /// The location this manager set for a step's or a call's flight, so only that one is let go by the watchdog.
+    private var stepFlightLocation: CGPoint?
+    private var stepFlightWatchdogTask: Task<Void, Never>?
+    /// How long the overlay holds the spark beside a target before flying home (SparkOverlay's pointHoldSeconds).
+    static let sparkPointHoldSeconds = 3.5
+
+    /// Flies the spark beside what a step is about to use (rect in CG). Returns how long the flight there takes, 0 when
+    /// nothing flies: no overlay, or the target is on a screen with no overlay (a VM screen). Never moves the real pointer.
+    @discardableResult
+    func flySparkToStepTarget(rectCG: CGRect, label: String) -> TimeInterval {
+        var flight: [String: Any] = ["label": label, "rect": [rectCG.minX, rectCG.minY, rectCG.width, rectCG.height],
+                                     "at": Date().timeIntervalSince1970]
+        defer { lastStepFlight = flight }
+        if !isOverlayVisible { updateSparkForWork() }
+        guard isOverlayVisible else {
+            flight["skipped"] = "the spark is not on screen"
+            return 0
+        }
+        let ownerScreenFramesCG = NSScreen.ownerScreens.map { ScreenTopology.cg(fromAppKit: $0.frame, flipH: ScreenTopology.mainDisplayHeight) }
+        guard SparkFlightClearing.screenFrame(holding: rectCG.center, among: ownerScreenFramesCG) != nil else {
+            flight["skipped"] = "no screen with the spark holds it"
+            return 0
+        }
+        let pointerCG = ScreenTopology.cg(fromAppKit: CGRect(origin: NSEvent.mouseLocation, size: .zero), flipH: ScreenTopology.mainDisplayHeight).origin
+        guard commitScreenFlight(rectCG: rectCG) else {
+            flight["skipped"] = "no screen took it"
+            return 0
+        }
+        let distance = hypot(rectCG.midX - pointerCG.x, rectCG.midY - pointerCG.y)
+        let seconds = min(max(Double(distance) / 900, 0.55), 1.3)
+        flight["flightSeconds"] = seconds
+        flight["labelShown"] = showStepFlightLabel(label)
+        return seconds
+    }
+
+    private var stepFlightLabelHideTask: Task<Void, Never>?
+    private var shownStepFlightLabel: String?
+
+    /// A short label beside the flying spark ("Send", "click #3"), in the caption bubble's status line. Never over an
+    /// answer's own caption; gone once the spark has held there and turned home.
+    private func showStepFlightLabel(_ label: String) -> Bool {
+        let showsOwnLabel = captionState.isVisible && captionState.current == nil
+            && shownStepFlightLabel != nil && captionState.statusText == shownStepFlightLabel
+        guard !captionState.isVisible || showsOwnLabel else { return false }
+        var caption = CaptionState()
+        caption.statusText = label
+        caption.isVisible = true
+        showCaption(caption)
+        shownStepFlightLabel = label
+        stepFlightLabelHideTask?.cancel()
+        stepFlightLabelHideTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((1.3 + Self.sparkPointHoldSeconds) * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.captionState.current == nil, self.captionState.statusText == label else { return }
+            self.hideCaption()
+        }
+        return true
+    }
+
+    /// An action task ended. A step's flight still under way finishes its hold (with the spark hidden by choice, clearing
+    /// it now would fade the spark mid-point) and its watchdog lets it go; with no flight under way it is let go now.
+    func actionTaskDidEndForSpark() {
+        guard SparkFlightClearing.mustClear(after: .actionTaskEnded) else { return }
+        if stepFlightWatchdogTask == nil { endStepFlights() }
+    }
+
+    /// A call started or ended: a step's flight still set is let go now, so the riding spark can't stay hidden.
+    func endStepFlights() {
+        stepFlightWatchdogTask?.cancel()
+        stepFlightWatchdogTask = nil
+        if let stepFlightLocation, detectedElementScreenLocation == stepFlightLocation {
+            clearDetectedElementLocation()
+        }
+        stepFlightLocation = nil
+    }
+
+    /// Sets the flight target for a rect on the real screen and starts the watchdog. False when no screen takes it.
+    @discardableResult
+    private func commitScreenFlight(rectCG: CGRect) -> Bool {
+        let displays = ScreenTopology.current()
+        guard let display = displays.first(where: { $0.boundsCG.contains(rectCG.center) }) else {
+            if SparkFlightClearing.mustClear(after: .noScreenTookTarget) { endStepFlights() }
+            return false
+        }
+        let markObstacles = markController.marks.map { MarkLayout.padded($0.rectCG) }
+        let landing = CompanionLanding.landing(target: rectCG, visible: display.visibleCG, obstacles: markObstacles)
+        var location = ScreenTopology.appKit(fromCG: landing.center, flipH: ScreenTopology.mainDisplayHeight)
+        // The same target again would change nothing, so nothing would fly and it would never clear: nudge it.
+        if SparkFlightClearing.mustClear(after: .sameTargetRepeated), location == detectedElementScreenLocation { location.x += 0.5 }
+        markController.companionRect = landing
+        detectedElementDisplayFrame = display.frameAppKit
+        detectedElementScreenLocation = location
+        pointTargetCG = rectCG
+        lastFlightSource = .screen
+        stepFlightLocation = location
+        stepFlightWatchdogTask?.cancel()
+        stepFlightWatchdogTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(SparkFlightClearing.watchdogSeconds(pointHoldSeconds: Self.sparkPointHoldSeconds) * 1_000_000_000))
+            guard !Task.isCancelled, let self, SparkFlightClearing.mustClear(after: .flightWatchdogExpired) else { return }
+            // Normally the spark landed and cleared it already; one that never flew (greeting, no overlay) is let go here.
+            if self.detectedElementScreenLocation == location { self.clearDetectedElementLocation() }
+            if self.stepFlightLocation == location { self.stepFlightLocation = nil }
+            self.stepFlightWatchdogTask = nil
+        }
+        return true
+    }
+
+    /// The debug inbox's sparkStatus: what the spark shows and why.
+    func sparkStatusSnapshot() -> [String: Any] {
+        let activeSources = companionActivitySources.filter { $0.coordinatorIsThinking || $0.workers.contains(where: \.isWorking) }
+            .map { String(describing: type(of: $0)) }
+        let callWork = callSparkActivity.callWork
+        return [
+            "isOverlayVisible": isOverlayVisible,
+            "isCompanionCoordinatorThinking": isCompanionCoordinatorThinking,
+            "spins": voiceState == .processing || isCompanionCoordinatorThinking,
+            "voiceState": String(describing: voiceState),
+            "detectedElementLocationSet": detectedElementScreenLocation != nil,
+            "activeSources": activeSources,
+            "actionTaskPhase": actionTaskController.sparkPhase.rawValue,
+            "call": ["live": callWork.isCallLive, "thinking": callWork.isBrainThinking, "looking": callWork.isLookingAtScreen,
+                     "speaking": callWork.isSpeaking, "muted": callWork.isMuted],
+            "isSparkShownForWork": isSparkShownForWork,
+            "isClickyCursorEnabled": isClickyCursorEnabled,
+            "lastFlightTarget": lastStepFlight ?? NSNull()
+        ]
     }
 
     // MARK: - First-run hint
@@ -482,9 +662,7 @@ final class CompanionManager: ObservableObject {
             DiagnosticSelfTests.probeInBackgroundIfNeeded(resolvedModelIdentifier: resolvedModelIdentifier, model: self.selectedModel)
         }
         speechOutputClient.warmUpIfNeeded()
-        addCompanionActivitySource(companionWorkerRunner)
-        addCompanionActivitySource(simulatedCompanionActivitySource)
-        addCompanionActivitySource(researchController)
+        registerCompanionActivitySourcesIfNeeded()
         updateController.startAutomaticChecks()
         TheoLink.shared.start()
         // Agents dashboard: the brain record follows voiceState; code tasks report in; the spark opens it.
@@ -547,6 +725,7 @@ final class CompanionManager: ObservableObject {
 
     /// Setup's "Test the spark": the overlay has to be up to show it.
     func showOverlayForSparkTest() {
+        registerCompanionActivitySourcesIfNeeded()
         guard !isOverlayVisible else { return }
         sparkOverlay.showOverlay(onScreens: NSScreen.ownerScreens, companionManager: self)
         isOverlayVisible = true
@@ -2206,15 +2385,9 @@ final class CompanionManager: ObservableObject {
 
     /// Flies the companion beside an element on the real screen (its rect, CG): Vello's point step on a call.
     func flyCompanion(toScreenRectCG rectCG: CGRect) {
-        let displays = ScreenTopology.current()
-        guard let display = displays.first(where: { $0.boundsCG.contains(rectCG.center) }) ?? displays.first else { return }
-        let markObstacles = markController.marks.map { MarkLayout.padded($0.rectCG) }
-        let landing = CompanionLanding.landing(target: rectCG, visible: display.visibleCG, obstacles: markObstacles)
-        markController.companionRect = landing
-        detectedElementScreenLocation = ScreenTopology.appKit(fromCG: landing.center, flipH: ScreenTopology.mainDisplayHeight)
-        detectedElementDisplayFrame = display.frameAppKit
-        pointTargetCG = rectCG
-        lastFlightSource = .screen
+        // The spark comes up if hidden by choice (a call's work), only a screen with the spark takes it, and a flight that
+        // never lands is let go by the watchdog, so the riding spark can't stay hidden.
+        flySparkToStepTarget(rectCG: rectCG, label: "point")
     }
 
     /// Flies the companion beside a board element (its rect on screen, CG).
@@ -2268,7 +2441,9 @@ final class CompanionManager: ObservableObject {
         guard !isClickyCursorEnabled && isOverlayVisible else { return }
         transientHideTask?.cancel()
         transientHideTask = Task {
-            @MainActor func stillBusy() -> Bool { speechOutputClient.isPlaying || detectedElementScreenLocation != nil || hasLiveScreenMarks }
+            @MainActor func stillBusy() -> Bool {
+                speechOutputClient.isPlaying || detectedElementScreenLocation != nil || hasLiveScreenMarks || isScreenWorkGoingOn
+            }
             while stillBusy() {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 if Task.isCancelled { return }
