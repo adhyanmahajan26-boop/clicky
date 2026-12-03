@@ -628,7 +628,8 @@ struct NotchLogoView: View {
         }
         let orbitDegrees = (seconds * 80).truncatingRemainder(dividingBy: 360)
         let visibleMiniCount = min(orbitingAgentCount, NotchGeometry.maximumAgentRows)
-        let gradient = iconStyle.gradientHexes.map { Color(cgColor: CompanionIconStyle.color($0)) }
+        // The notch is always dark, so a dark style (the Vellionix V) is drawn in its light colour here.
+        let gradient = iconStyle.gradientHexesOnBlack.map { Color(cgColor: CompanionIconStyle.color($0)) }
         let glow = Color(cgColor: CompanionIconStyle.color(iconStyle.glowHex))
         return ZStack {
             CompanionIconShape(style: iconStyle)
@@ -640,7 +641,7 @@ struct NotchLogoView: View {
                 .shadow(color: showsGlow ? glow.opacity(phase == .idle ? 0.35 : 0.8) : .clear, radius: showsGlow ? (phase == .idle ? 2 : 4) : 0)
             ForEach(0..<visibleMiniCount, id: \.self) { miniIndex in
                 CompanionIconShape(style: iconStyle)
-                    .fill(Color(cgColor: CompanionIconStyle.color(iconStyle.miniHex)))
+                    .fill(Color(cgColor: CompanionIconStyle.color(iconStyle.gradientHexesOnBlack.last ?? iconStyle.miniHex)))
                     .frame(width: miniDiameter, height: miniDiameter)
                     .offset(x: orbitRadius)
                     .rotationEffect(.degrees(-90 + Double(miniIndex) * 360 / Double(visibleMiniCount)))

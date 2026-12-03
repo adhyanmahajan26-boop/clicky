@@ -85,7 +85,7 @@ enum DS {
             Color(nsColor: NSColor(name: nil) { make($0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua) })
         }
 
-        private static var accentID: String { UserDefaults.standard.string(forKey: TheoAccent.settingKey) ?? "ember" }
+        private static var accentID: String { UserDefaults.standard.string(forKey: TheoAccent.settingKey) ?? TheoPalette.defaultAccentID }
     }
 
     enum CornerRadius {
@@ -168,7 +168,7 @@ enum TheoAppearance: String, CaseIterable, Identifiable {
 /// Applies the appearance setting to a window's root view.
 struct TheoAppearanceRoot: ViewModifier {
     @AppStorage(TheoAppearance.settingKey) private var appearance = TheoAppearance.dark.rawValue
-    @AppStorage(TheoAccent.settingKey) private var accent = "ember"
+    @AppStorage(TheoAccent.settingKey) private var accent = TheoPalette.defaultAccentID
     func body(content: Content) -> some View {
         // The accent is read when a colour draws, so a new swatch redraws the tree.
         content.id(accent).preferredColorScheme(TheoAppearance(rawValue: appearance)?.colorScheme)

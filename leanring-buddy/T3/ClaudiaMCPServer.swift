@@ -38,7 +38,7 @@ enum ClaudiaMCPServer {
              properties: [:], required: []),
         Tool(name: "claudia_show",
              description: """
-             Play an answer you wrote through Vello: the words are spoken and her tags run on the user's screen (ids from the last claudia_see_screen). Tags: [POINT:<id>] flies the spark to an element; [MARK:<n>:<id>:<label>|<short note>] draws numbered step <n> on it; ids can also be "x,y:screen2" pixels of that screenshot. A <whiteboard>…</whiteboard> block draws a whiteboard (JSON lines: a header {"wb":1,"title":…,"dir":"TB","sections":[…]}, then elements {"el":"box"|"arrow"|"list"|"text"|"table"|"code"|"math"|"chart",…}, then steps {"step":1,"show":[ids],"say":"…"}). An <actions>{"goal":"…","steps":[{"do":"open_app","name":"…"},{"do":"search","query":"…","engine":"google"},{"do":"open_url","url":"…"},{"do":"click","id":12},{"do":"type","id":12,"text":"…","enter":true},{"do":"highlight","targets":["exact sentence"]}]}</actions> block does things on screen.
+             Play an answer you wrote through Vello: the words are spoken and its tags run on the user's screen (ids from the last claudia_see_screen). Tags: [POINT:<id>] flies the spark to an element; [MARK:<n>:<id>:<label>|<short note>] draws numbered step <n> on it; ids can also be "x,y:screen2" pixels of that screenshot. A <whiteboard>…</whiteboard> block draws a whiteboard (JSON lines: a header {"wb":1,"title":…,"dir":"TB","sections":[…]}, then elements {"el":"box"|"arrow"|"list"|"text"|"table"|"code"|"math"|"chart",…}, then steps {"step":1,"show":[ids],"say":"…"}). An <actions>{"goal":"…","steps":[{"do":"open_app","name":"…"},{"do":"search","query":"…","engine":"google"},{"do":"open_url","url":"…"},{"do":"click","id":12},{"do":"type","id":12,"text":"…","enter":true},{"do":"highlight","targets":["exact sentence"]}]}</actions> block does things on screen.
              """,
              properties: ["text": ["type": "string", "description": "Spoken words with tags and blocks."],
                           "speak": ["type": "boolean", "description": "Speak the words (default true)."]],
@@ -47,7 +47,7 @@ enum ClaudiaMCPServer {
              description: "Vello says one line out loud (it also shows as a caption).",
              properties: ["text": ["type": "string"]], required: ["text"]),
         Tool(name: "claudia_research",
-             description: "Claudia's research agents: one Haiku agent reads each page, then a brief with [n] citations opens in her notes panel. Give urls, or just a question/topic to search for, or say e.g. 'the 3 links on my screen'. Waits for the brief (up to 5 minutes) and returns it.",
+             description: "Vello's research agents: one Haiku agent reads each page, then a brief with [n] citations opens in its notes panel. Give urls, or just a question/topic to search for, or say e.g. 'the 3 links on my screen'. Waits for the brief (up to 5 minutes) and returns it.",
              properties: ["question": ["type": "string"], "urls": ["type": "array", "items": ["type": "string"]],
                           "speak": ["type": "boolean", "description": "Say 'your research is ready' when done (default false)."]],
              required: ["question"]),

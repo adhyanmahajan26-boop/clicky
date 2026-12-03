@@ -51,8 +51,8 @@ struct WakeWordSettingsRow: View {
 
     private var statusText: String {
         switch wakeWordController.state {
-        case .armed: return "Say “hey Theo” or “hey Clicky”. Heard on this Mac only."
-        case .off(.disabledInSettings): return "Off. Turn on to start a question with “hey Theo”."
+        case .armed: return "Say “hey Vello”. Heard on this Mac only."
+        case .off(.disabledInSettings): return "Off. Turn on to start a question with “hey Vello”."
         default: return wakeWordController.state.displayText
         }
     }

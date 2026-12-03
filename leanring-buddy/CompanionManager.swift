@@ -1610,7 +1610,7 @@ final class CompanionManager: ObservableObject {
             return BoardExportLocation.noBoardLine
         }
         let savedURL = boardController.exportBoard()
-        showHandsFreeStatusMessage(savedURL == nil ? "Couldn't save the board" : "Saved the board to Pictures/Clicky")
+        showHandsFreeStatusMessage(savedURL == nil ? "Couldn't save the board" : "Saved the board to Pictures/Vello")
         return savedURL == nil ? BoardExportLocation.failedLine : BoardExportLocation.savedLine
     }
 

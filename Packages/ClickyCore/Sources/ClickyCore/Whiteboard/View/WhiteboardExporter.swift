@@ -117,7 +117,7 @@ public enum WhiteboardExporter {
         let pdfData = NSMutableData()
         var mediaBox = CGRect(origin: .zero, size: firstPage.pageSize)
         let documentInfo: [CFString: Any] = [kCGPDFContextTitle: scene.board.title.isEmpty ? "Whiteboard" : scene.board.title,
-                                             kCGPDFContextCreator: "Clicky"]
+                                             kCGPDFContextCreator: "Vello"]
         guard let consumer = CGDataConsumer(data: pdfData as CFMutableData),
               let pdfContext = CGContext(consumer: consumer, mediaBox: &mediaBox, documentInfo as CFDictionary) else { return nil }
         for (pageIndex, page) in pages.enumerated() {

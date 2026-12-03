@@ -301,7 +301,7 @@ private struct ArticleNotesTextButton: View {
             .background(Capsule().fill(ArticleNotesColors.highlighterYellow.opacity(isHovering ? 1 : 0.85)))
         }
         .buttonStyle(.plain)
-        .help("Save the notes as Markdown and PDF in ~/Clicky Notes")
+        .help("Save the notes as Markdown and PDF in ~/Vello Notes")
         .onHover { hovering in
             isHovering = hovering
             if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }

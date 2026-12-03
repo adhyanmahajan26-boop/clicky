@@ -158,8 +158,8 @@ struct SetupGuideView: View {
             HStack(spacing: 10) {
                 TheoMark(size: 32, state: setupState)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Vello").font(TheoType.headline).foregroundColor(DS.Colors.textPrimary)
-                    Text("Setup").font(TheoType.micro).foregroundColor(DS.Colors.textTertiary)
+                    VelloWordmark(size: 11, color: DS.Colors.textPrimary)
+                    Text("Setup").font(TheoType.micro).foregroundColor(DS.Colors.textTertiary).padding(.top, 3)
                 }
             }
             .padding(.bottom, 22)

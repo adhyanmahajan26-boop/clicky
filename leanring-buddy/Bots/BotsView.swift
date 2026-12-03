@@ -85,6 +85,7 @@ struct BotsRootView: View {
                 SettingsSidebar(selection: selection, current: section)
             } else {
                 sidebar
+                    .overlay(alignment: .top) { brandInTitleBar }
             }
             Rectangle().fill(DS.Colors.borderSubtle).frame(width: 1).ignoresSafeArea(.container, edges: .top)
             detail
@@ -560,6 +561,16 @@ struct BotsRootView: View {
     }
 
     /// Theo on top: its figure, how the team's doing, and the new-bot button.
+    /// The Vellionix V and "VELLO" in the title bar's empty strip above the sidebar, right of the window buttons.
+    private var brandInTitleBar: some View {
+        VelloWordmark(size: 9.5, color: DS.Colors.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.trailing, 16)
+            .frame(height: 28)
+            .ignoresSafeArea(.container, edges: .top)
+            .allowsHitTesting(false)
+    }
+
     private var workspaceRow: some View {
         let ceo = store.primary
         let on = ceo.map { selection.pane == .bot($0.id) } ?? false

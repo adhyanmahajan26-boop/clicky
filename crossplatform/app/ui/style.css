@@ -10,6 +10,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .btn.pri:hover { background: var(--acc); filter: brightness(1.08); }
 #sidebar { width: 264px; flex: none; border-right: 1px solid var(--line); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 10px; font: 600 15px/1 var(--display); padding: 4px 8px 8px; }
+/* The Vellionix split V and the wordmark: wide heavy capitals spaced 0.14em, as vellionix.com sets its name. */
+.brand .brand-mark { width: 15px; height: 14px; fill: var(--t1); flex: none; }
+.brand .brand-word { font: 800 11.5px/1 "Archivo", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-stretch: 125%; letter-spacing: .14em; color: var(--t1); }
 #counters { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 8px 8px; }
 #counters .pill { cursor: pointer; }
 .section-label { display: flex; justify-content: space-between; font: 500 10.5px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--t3); padding: 14px 8px 6px; }

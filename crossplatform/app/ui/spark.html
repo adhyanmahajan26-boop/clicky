@@ -13,7 +13,7 @@
     #spark .body { transform-origin: 50% 50%; transform-box: fill-box; }
     #spark.idle .body { animation: breathe 2.6s ease-in-out infinite; }
     #spark.speaking .body { animation: breathe 1.2s ease-in-out infinite; }
-    #spark.thinking .body { animation: spin 0.9s linear infinite; }
+    #spark.thinking .body { animation: spin 1.6s linear infinite; }
     #spark .ring { fill: none; stroke: var(--orange); stroke-width: 2.5; opacity: 0; transform-origin: 50% 50%; transform-box: fill-box; }
     #spark.listening .ring { opacity: 0.55; }
     @keyframes breathe { 0%, 100% { transform: scale(0.9); } 50% { transform: scale(1.04); } }
@@ -38,7 +38,7 @@
 </head>
 <body>
   <svg id="marks" aria-hidden="true"></svg>
-  <div id="spark" class="idle" aria-hidden="true"><svg viewBox="0 0 100 100"><circle class="ring" cx="50" cy="50" r="46"></circle><path class="body" fill="#D97757"></path></svg></div>
+  <div id="spark" class="idle" aria-hidden="true"><svg viewBox="0 0 100 100"><circle class="ring" cx="50" cy="50" r="46"></circle><path class="body" fill="#141414" stroke="#F2F0EC" stroke-width="5" stroke-linejoin="round" paint-order="stroke"></path></svg></div>
   <div id="label"></div>
   <div id="bubble" role="status" aria-live="polite"></div>
   <script src="spark.js"></script>

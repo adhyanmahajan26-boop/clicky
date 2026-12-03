@@ -31,7 +31,20 @@ final class HairlineTests: XCTestCase {
     func testAccentSwatches() {
         XCTAssertEqual(TheoPalette.accent("ember", dark: true), 0xFF7A45)
         XCTAssertEqual(TheoPalette.accent("ember", dark: false), 0xEC622B)
-        XCTAssertEqual(TheoPalette.accent("nonsense", dark: true), 0xFF7A45)
+        // Unknown or unset means the default: the Vellionix brand's off-white on black, its ink on white.
+        XCTAssertEqual(TheoPalette.defaultAccentID, "vellionix")
+        XCTAssertEqual(TheoPalette.accent("nonsense", dark: true), 0xF2F0EC)
+        XCTAssertEqual(TheoPalette.accent("vellionix", dark: true), 0xF2F0EC)
+        XCTAssertEqual(TheoPalette.accent("vellionix", dark: false), 0x141414)
+        XCTAssertEqual(TheoPalette.accents.first?.id, TheoPalette.defaultAccentID)
+    }
+
+    func testTheVellionixAccentKeepsReadableWordsAndAVisibleSwitch() {
+        XCTAssertEqual(TheoPalette.onAccent("vellionix", dark: true), 0x000000)
+        XCTAssertEqual(TheoPalette.onAccent("vellionix", dark: false), 0xFFFFFF)
+        XCTAssertTrue(TheoPalette.accentIsPale("vellionix", dark: true))
+        XCTAssertNotEqual(TheoPalette.switchTint("vellionix", dark: true), 0xF2F0EC)
+        XCTAssertEqual(TheoPalette.switchTint("vellionix", dark: false), 0x141414)
     }
 
     // MARK: Figure looks

@@ -27,7 +27,7 @@ final class HandsFreeSessionCaptureStore {
         let picturesFolderURL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
         return picturesFolderURL
-            .appendingPathComponent("Clicky", isDirectory: true)
+            .appendingPathComponent("Vello", isDirectory: true)
             .appendingPathComponent(sessionFolderName, isDirectory: true)
     }
 

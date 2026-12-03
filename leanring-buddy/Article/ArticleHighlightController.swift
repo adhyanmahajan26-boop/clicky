@@ -457,7 +457,7 @@ final class ArticleHighlightController {
             ownedFileNames.formUnion(result.paths.map { ($0 as NSString).lastPathComponent })
             lastSaveError = nil
             notesModel.state = notesViewState(for: notes)
-            companionManager.showHandsFreeStatusMessage("Saved notes to ~/Clicky Notes")
+            companionManager.showHandsFreeStatusMessage("Saved notes to ~/Vello Notes")
             note("saved \(result.paths)")
             return ArticleNotesFileNaming.savedLine(markdownFileName: result.markdownURL.lastPathComponent, savedPDF: result.pdfURL != nil)
         } catch {

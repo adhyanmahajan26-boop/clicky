@@ -176,7 +176,7 @@ struct DictationSettingsContent: View {
     }
 
     private var globeHint: String {
-        var hint = "Clicky's push-to-talk stays on Control + Option; the two never overlap."
+        var hint = "Pointer Assistant's push-to-talk stays on Control + Option; the two never overlap."
         if picked.usesFn, let sentence = DictationController.globeKeyAction.sentence {
             hint += " " + sentence + " If that pops up when you let go of the keys, turn it off in Keyboard Settings or pick a shortcut without Fn."
         }

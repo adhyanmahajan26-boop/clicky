@@ -34,7 +34,9 @@ struct SnapshotResult {
 
 @MainActor
 enum SnapshotCapture {
-    static let screenshotsFolderName = "Clicky Screenshots"
+    static let screenshotsFolderName = "Vello Screenshots"
+    /// Where screenshots went before the Vello rename (December 2026). Nothing is moved; the notes library still lists it.
+    nonisolated static let screenshotsFolderNameBeforeRename = "Clicky Screenshots"
 
     /// The PNG of the most recent snapshot this session (code mode can attach it later).
     private(set) static var lastSavedPNGURL: URL?

@@ -129,7 +129,7 @@ final class SetupModel: ObservableObject {
 
     /// Opens Terminal running Anthropic's installer for Claude Code.
     func installClaudeCode() {
-        Self.runInTerminal("curl -fsSL https://claude.ai/install.sh | bash && echo && echo 'Done. Go back to Claudia and press Check again.'")
+        Self.runInTerminal("curl -fsSL https://claude.ai/install.sh | bash && echo && echo 'Done. Go back to Vello and press Check again.'")
     }
 
     /// Opens Terminal running `claude auth login`.

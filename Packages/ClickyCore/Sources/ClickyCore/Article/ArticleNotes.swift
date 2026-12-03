@@ -101,11 +101,13 @@ public enum ArticleNotesMarkdown {
 // MARK: - Files
 
 public enum ArticleNotesFileNaming {
-    public static let folderName = "Clicky Notes"
+    public static let folderName = "Vello Notes"
+    /// Where notes went before the Vello rename (December 2026). Nothing is moved; the notes library still lists it.
+    public static let folderNameBeforeRename = "Clicky Notes"
     public static let fallbackBaseName = "Article notes"
     public static let maximumBaseNameLength = 80
 
-    /// ~/Clicky Notes (in the home folder, not Documents/Desktop: no protected-folder prompt).
+    /// ~/Vello Notes (in the home folder, not Documents/Desktop: no protected-folder prompt).
     public static func defaultDirectory(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         homeDirectory.appendingPathComponent(folderName, isDirectory: true)
     }

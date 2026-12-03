@@ -291,7 +291,8 @@ struct ArticleNotesTests {
         #expect(ArticleNotesFileNaming.fileName(baseName: "A", fileExtension: "md", existingFileNames: [], ownedFileNames: []) == "A.md")
         #expect(ArticleNotesFileNaming.fileName(baseName: "A", fileExtension: "md", existingFileNames: ["A.md", "A 2.md"], ownedFileNames: []) == "A 3.md")
         #expect(ArticleNotesFileNaming.fileName(baseName: "A", fileExtension: "md", existingFileNames: ["A.md"], ownedFileNames: ["A.md"]) == "A.md")
-        #expect(ArticleNotesFileNaming.defaultDirectory(homeDirectory: URL(fileURLWithPath: "/Users/x")).path == "/Users/x/Clicky Notes")
+        #expect(ArticleNotesFileNaming.defaultDirectory(homeDirectory: URL(fileURLWithPath: "/Users/x")).path == "/Users/x/Vello Notes")
+        #expect(ArticleNotesFileNaming.folderNameBeforeRename == "Clicky Notes")
     }
 
     @Test @MainActor func saveWritesMarkdownAndPDFIntoTheFolder() throws {

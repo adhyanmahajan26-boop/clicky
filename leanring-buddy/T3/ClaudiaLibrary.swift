@@ -82,10 +82,15 @@ enum ClaudiaLibrary {
                 scannedFiles.append(ScannedFile(kind: kind, title: url.deletingPathExtension().lastPathComponent, date: date, path: url.path))
             }
         }
-        scan(home.appendingPathComponent("Clicky Notes"), kind: "notes", extensions: ["md"])
-        scan(home.appendingPathComponent("Clicky Notes/Research"), kind: "research", extensions: ["md"])
-        scan(home.appendingPathComponent("Pictures/Clicky"), kind: "whiteboard", extensions: ["png"])
+        // The folders since the Vello rename, then the ones before it, which are left where they are.
+        for notesFolder in [ArticleNotesFileNaming.folderName, ArticleNotesFileNaming.folderNameBeforeRename] {
+            scan(home.appendingPathComponent(notesFolder), kind: "notes", extensions: ["md"])
+            scan(home.appendingPathComponent(notesFolder).appendingPathComponent("Research"), kind: "research", extensions: ["md"])
+        }
+        scan(BoardExportLocation.directory(home: home), kind: "whiteboard", extensions: ["png"])
+        scan(BoardExportLocation.directoryBeforeRename(home: home), kind: "whiteboard", extensions: ["png"])
         scan(home.appendingPathComponent("Desktop/\(screenshotsFolderName)"), kind: "screenshot", extensions: ["png"])
+        scan(home.appendingPathComponent("Desktop/\(SnapshotCapture.screenshotsFolderNameBeforeRename)"), kind: "screenshot", extensions: ["png"])
         return Array(scannedFiles.sorted { $0.date > $1.date }.prefix(200))
     }
 

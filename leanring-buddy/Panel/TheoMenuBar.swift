@@ -519,8 +519,8 @@ struct PulsingDot: View {
 
 // MARK: - The menu bar face
 
-/// What the menu bar icon shows: calm is Theo's `awake` micro face with no count; otherwise the most urgent of failed,
-/// needs you and working, with how many bots are in it.
+/// What the menu bar icon shows: calm is the Vellionix V (Vello's logo) with no count; otherwise the micro face of the
+/// most urgent of failed, needs you and working, with how many bots are in it.
 enum MenuBarFace {
     struct Summary: Equatable {
         let state: PixelState
@@ -539,12 +539,34 @@ enum MenuBarFace {
         return Summary(state: .awake, count: 0)
     }
 
-    /// The micro face as a menu bar image: a bone shell on a dark menu bar, onyx on a light one.
+    /// The menu bar image: the V while all is calm, else the micro face (a bone shell on a dark menu bar, onyx on a
+    /// light one).
     static func image(for state: PixelState, darkMenuBar: Bool) -> NSImage {
+        if state == .awake { return calmLogoImage() }
         let look = PixelLook(finish: darkMenuBar ? "bone" : "onyx", trim: 0xFF7A45, eye: "block", top: "none", extra: "none")
         let image = PixelDrawing.faceImage(look: look, state: state, size: 18, isDark: darkMenuBar, scale: 3)
         image.isTemplate = false
         image.accessibilityDescription = "Vello: \(state.label)"
+        return image
+    }
+
+    /// The split V as a template image, so macOS colours it for a light or dark menu bar like every other status item.
+    /// The see-through right stroke is drawn at the site's 42%, which a template keeps as lighter ink.
+    static func calmLogoImage() -> NSImage {
+        let side: CGFloat = 18
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let markRect = rect.insetBy(dx: 1, dy: 1.5)
+            context.setFillColor(NSColor.black.cgColor)
+            context.addPath(VellionixMark.leftStroke(in: markRect, tight: true))
+            context.fillPath()
+            context.setFillColor(NSColor.black.withAlphaComponent(VellionixMark.rightStrokeOpacity).cgColor)
+            context.addPath(VellionixMark.rightStroke(in: markRect, tight: true))
+            context.fillPath()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Vello"
         return image
     }
 }

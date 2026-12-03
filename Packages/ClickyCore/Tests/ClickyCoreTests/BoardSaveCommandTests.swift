@@ -48,9 +48,11 @@ func pdfQuestionsAreNotTheSaveCommand(utterance: String) {
     #expect(!narration.contains("SNAP") && !narration.contains("board]"))
 }
 
-@Test func boardsAreSavedToPicturesClicky() {
+@Test func boardsAreSavedToPicturesVello() {
     let home = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
-    #expect(BoardExportLocation.directory(home: home).path == "/Users/someone/Pictures/Clicky")
+    #expect(BoardExportLocation.directory(home: home).path == "/Users/someone/Pictures/Vello")
+    #expect(BoardExportLocation.directoryBeforeRename(home: home).path == "/Users/someone/Pictures/Clicky")
+    #expect(!BoardExportLocation.savedLine.contains("Clicky"))
     #expect(BoardExportLocation.savedLine.contains("PDF") && BoardExportLocation.savedLine.contains("Pictures"))
     #expect(!BoardExportLocation.savedLine.contains("/"))
 }

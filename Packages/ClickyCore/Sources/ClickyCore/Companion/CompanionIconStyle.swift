@@ -15,6 +15,8 @@ import Foundation
 import SwiftUI
 
 public enum CompanionIconStyle: String, CaseIterable, Sendable {
+    /// Vello's own: the Vellionix split V (ClickyCore `VellionixMark`), the default since December 2026.
+    case vellionix
     case claude
     case codex
     case antigravity
@@ -26,6 +28,7 @@ public enum CompanionIconStyle: String, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
+        case .vellionix: return "Vellionix V"
         case .claude: return "Claude spark"
         case .codex: return "Codex-style knot"
         case .antigravity: return "Antigravity-style sparkle"
@@ -48,6 +51,8 @@ public enum CompanionIconStyle: String, CaseIterable, Sendable {
     /// Gradient stops (sRGB hex), top-left to bottom-right; one stop = a solid fill.
     public var gradientHexes: [UInt32] {
         switch self {
+        // Ink, so it reads on white pages; its light rim (`rimHex`) carries it on dark ones.
+        case .vellionix: return [VellionixMark.inkHex]
         case .claude: return [0xD97757]
         case .codex: return [0xFFFFFF, 0xB8F2DE, 0x10A37F]
         case .antigravity: return [0x4F8DFD, 0x9B6BF6, 0xF25FAE]
@@ -64,6 +69,7 @@ public enum CompanionIconStyle: String, CaseIterable, Sendable {
 
     public var glowHex: UInt32 {
         switch self {
+        case .vellionix: return VellionixMark.paperHex
         case .claude: return 0xD97757
         case .codex: return 0x10A37F
         case .antigravity: return 0xB86BF0
@@ -73,6 +79,17 @@ public enum CompanionIconStyle: String, CaseIterable, Sendable {
         case .comet: return 0xFF9A3A
         case .atom: return 0x2EC4D6
         }
+    }
+
+    /// A line drawn around the shape's edge, for a style whose fill alone would vanish on half of all screens:
+    /// the ink V gets the site's warm off-white, so it shows on dark windows as well as white pages.
+    public var rimHex: UInt32? {
+        self == .vellionix ? VellionixMark.paperHex : nil
+    }
+
+    /// Where the backdrop is always black (the notch), a dark style is drawn light instead.
+    public var gradientHexesOnBlack: [UInt32] {
+        self == .vellionix ? [VellionixMark.paperHex] : gradientHexes
     }
 
     /// The sub-agent minis' colour (the gradient's last stop: they read as "helpers").
@@ -89,6 +106,8 @@ public enum CompanionIconStyle: String, CaseIterable, Sendable {
     /// Thinking spin speed relative to the Claude spark.
     public var spinSpeedMultiplier: Double {
         switch self {
+        // A slow turn: the V reads as a letter, so it shouldn't whirl.
+        case .vellionix: return 0.55
         case .claude: return 1
         case .codex: return 0.45
         case .antigravity: return 0.8
@@ -101,7 +120,7 @@ public enum CompanionIconStyle: String, CaseIterable, Sendable {
     }
 
     /// While thinking: a heartbeat pulse in scale.
-    public var pulsesWhileThinking: Bool { [.codex, .grok, .nebula, .atom].contains(self) }
+    public var pulsesWhileThinking: Bool { [.vellionix, .codex, .grok, .nebula, .atom].contains(self) }
     /// While thinking: a twinkle in brightness.
     public var twinklesWhileThinking: Bool { [.antigravity, .prism, .comet].contains(self) }
 
@@ -118,6 +137,10 @@ public enum CompanionIconStyle: String, CaseIterable, Sendable {
             path.addPath(shape.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 1))
         }
         switch self {
+        case .vellionix:
+            // Fitted to the strokes themselves, so the V is as big as the other styles at the same size.
+            return VellionixMark.path(in: rect, tight: true)
+
         case .claude:
             return ClaudeSparkShape().path(in: rect).cgPath
 
@@ -241,6 +264,12 @@ public struct CompanionIconPreview: View {
             }
             CompanionIconShape(style: style)
                 .fill(LinearGradient(colors: colors.count > 1 ? colors : colors + colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay {
+                    if let rimHex = style.rimHex {
+                        CompanionIconShape(style: style)
+                            .stroke(Color(cgColor: CompanionIconStyle.color(rimHex)), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
+                    }
+                }
                 .shadow(color: Color(cgColor: CompanionIconStyle.color(style.glowHex)).opacity(0.8), radius: 5)
         }
     }

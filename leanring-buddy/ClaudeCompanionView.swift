@@ -166,6 +166,10 @@ final class CompanionSparkLayerView: NSView {
             companionLayer.shadowColor = glowColor
             coordinatorLayer.fillColor = fillColor
             coordinatorLayer.shadowColor = glowColor
+            // A light rim for a dark style (the Vellionix V), so the companion reads on dark windows too.
+            coordinatorLayer.strokeColor = style.rimHex.map { CompanionIconStyle.color($0) }
+            coordinatorLayer.lineWidth = style.rimHex == nil ? 0 : 1.4
+            coordinatorLayer.lineJoin = .round
             let stops = style.gradientHexes.map { CompanionIconStyle.color($0) }
             gradientLayer.colors = stops.count > 1 ? stops : nil
             gradientLayer.isHidden = stops.count < 2
@@ -177,6 +181,8 @@ final class CompanionSparkLayerView: NSView {
                 guard let miniLayer = slotLayer.sublayers?.first as? CAShapeLayer else { continue }
                 miniLayer.fillColor = miniColor
                 miniLayer.shadowColor = glowColor
+                miniLayer.strokeColor = style.rimHex.map { CompanionIconStyle.color($0) }
+                miniLayer.lineWidth = style.rimHex == nil ? 0 : 0.8
             }
         }
     }
@@ -429,6 +435,8 @@ final class CompanionSparkLayerView: NSView {
                 let miniLayer = CAShapeLayer()
                 miniLayer.fillColor = miniColor
                 miniLayer.shadowColor = glowColor
+                miniLayer.strokeColor = style.rimHex.map { CompanionIconStyle.color($0) }
+                miniLayer.lineWidth = style.rimHex == nil ? 0 : 0.8
                 miniLayer.shadowOffset = .zero
                 miniLayer.shadowOpacity = 0.7
                 miniLayer.shadowRadius = 4

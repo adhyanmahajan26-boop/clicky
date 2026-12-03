@@ -231,7 +231,7 @@ struct SettingsPage: View {
 struct LookSettingsContent: View {
     @ObservedObject private var look = LookSettings.shared
     @AppStorage(TheoAppearance.settingKey) private var appearance = TheoAppearance.dark.rawValue
-    @AppStorage(TheoAccent.settingKey) private var accent = "ember"
+    @AppStorage(TheoAccent.settingKey) private var accent = TheoPalette.defaultAccentID
     @AppStorage(TheoMotionLevel.settingKey) private var motion = TheoMotionLevel.calm.rawValue
     @Environment(\.colorScheme) private var scheme
 
@@ -823,6 +823,7 @@ struct AboutSettingsContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
+            brandHeader
             TheoSection(title: "", hint: nil) {
                 SettingRow(title: "Your name", detail: "What your bots call you. Empty: they say \u{201C}the owner\u{201D}.") {
                     OwnerNameField().frame(width: 220)
@@ -858,6 +859,20 @@ struct AboutSettingsContent: View {
             }
         }
         .sheet(isPresented: $showsFacesKey) { FacesKeyView { showsFacesKey = false } }
+    }
+
+    /// The wordmark, who makes it and which build this is.
+    private var brandHeader: some View {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        return VStack(alignment: .leading, spacing: 8) {
+            VelloWordmark(size: 18, color: DS.Colors.textPrimary)
+            Text(build.isEmpty ? "By Vellionix" : "By Vellionix · version \(version), build \(build)")
+                .font(.system(size: 12)).foregroundColor(DS.Colors.textSecondary)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 4)
     }
 
     private func shortcut(_ title: String, _ keys: String) -> some View {

@@ -1,5 +1,5 @@
 // Clicky's overlay on one monitor (app/src-tauri/src/clicky.rs makes one transparent, click-through window per monitor and
-// sends it "spark" events). It draws the orange spark beside the cursor, the answer's bubble, the flight to a [POINT] and the
+// sends it "spark" events). It draws the Vellionix V beside the cursor, the answer's bubble, the flight to a [POINT] and the
 // [MARK]s. Positions arrive in this window's CSS pixels.
 (function () {
   "use strict";
@@ -11,22 +11,14 @@
   // Where the spark sits relative to the pointer (right of and below the arrow, like the Mac's companion).
   const OFFSET_X = 22, OFFSET_Y = 20;
 
-  // The spark: Claude's mark, ported from ClickyCore's ClaudeSparkShape (twelve tapered rays, clipped tips, a solid hub).
-  const RAYS = [[15, 0.93, 0.104], [44, 0.95, 0.111], [60, 0.93, 0.098], [95, 0.96, 0.098], [123, 0.96, 0.104], [146, 0.92, 0.098],
-    [179, 0.96, 0.078], [212, 0.95, 0.104], [242, 1.0, 0.111], [279, 0.87, 0.091], [311, 0.91, 0.104], [353, 0.9, 0.104]];
+  // The companion: the Vellionix split V (Vello's logo), the same two strokes as ClickyCore's VellionixMark and
+  // vellionix.com, fitted to the 100 box. Ink with an off-white rim (spark.html), so it reads on light and dark windows.
+  const LEFT_STROKE = [[2.5, 4.5], [9.7, 4.5], [17.5, 25.1], [13.9, 29]];
+  const RIGHT_STROKE = [[29.5, 4.5], [22.3, 4.5], [13.9, 28.6], [17.7, 28.6]];
   function sparkPath() {
-    const centre = 50, radius = 50, baseRadius = 0.1, baseHalf = 0.05, hub = 0.2, chamfer = 0.07;
-    const at = (angle, along, across) => [centre + (Math.cos(angle) * along - Math.sin(angle) * across) * radius, centre + (Math.sin(angle) * along + Math.cos(angle) * across) * radius];
-    let d = "";
-    for (const [degrees, length, tip] of RAYS) {
-      const a = degrees * Math.PI / 180;
-      const outline = [[baseRadius, -baseHalf], [length - chamfer, -tip], [length, -tip * 0.45], [length, tip * 0.45], [length - chamfer, tip], [baseRadius, baseHalf]];
-      d += outline.map(([along, across], i) => (i ? "L" : "M") + at(a, along, across).map((n) => n.toFixed(2)).join(" ")).join("") + "Z";
-    }
-    const corners = [];
-    for (let i = 0; i < 24; i++) corners.push(at(i / 24 * Math.PI * 2, hub, 0));
-    d += corners.map((p, i) => (i ? "L" : "M") + p.map((n) => n.toFixed(2)).join(" ")).join("") + "Z";
-    return d;
+    const scale = 100 / 27, offsetX = -2.5 * scale, offsetY = (100 - 24.5 * scale) / 2 - 4.5 * scale;
+    const stroke = (points) => points.map(([x, y], i) => (i ? "L" : "M") + (offsetX + x * scale).toFixed(2) + " " + (offsetY + y * scale).toFixed(2)).join("") + "Z";
+    return stroke(LEFT_STROKE) + stroke(RIGHT_STROKE);
   }
   spark.querySelector("path").setAttribute("d", sparkPath());
 

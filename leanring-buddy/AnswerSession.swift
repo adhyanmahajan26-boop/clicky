@@ -749,7 +749,7 @@ final class AnswerSession: SpeechCoordinatorHost {
                 turnRecordForSnapshot?.recordSnapshot(snapshotResult)
                 // A shot that finished after turn.json was written: write it again.
                 if let turnRecordForSnapshot, turnRecordForSnapshot.timings["end"] != nil { TurnLogger.finishTurn(turnRecordForSnapshot) }
-                let savedLine = "saved to Clicky Screenshots on your Desktop"
+                let savedLine = "saved to Vello Screenshots on your Desktop"
                 if self.isFinished {
                     self.companionManager.speakCodeModeLine(savedLine)
                 } else {

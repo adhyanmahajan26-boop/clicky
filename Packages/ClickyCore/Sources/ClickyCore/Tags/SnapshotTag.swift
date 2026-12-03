@@ -36,11 +36,16 @@ public enum SnapshotTarget: String, Equatable, Sendable, CaseIterable {
 /// side, the same folder hands-free session captures use).
 public enum BoardExportLocation {
     public static func directory(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent("Pictures/Vello", isDirectory: true)
+    }
+
+    /// Where boards went before the Vello rename (December 2026). Nothing is moved; the notes library still lists it.
+    public static func directoryBeforeRename(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         home.appendingPathComponent("Pictures/Clicky", isDirectory: true)
     }
 
     /// Spoken after a save (the folder, in words; never the file name).
-    public static let savedLine = "saved the board as a PDF and a picture in the Clicky folder in your Pictures."
+    public static let savedLine = "saved the board as a PDF and a picture in the Vello folder in your Pictures."
     public static let failedLine = "I couldn't save the board."
     public static let noBoardLine = "there's no board open to save."
 }

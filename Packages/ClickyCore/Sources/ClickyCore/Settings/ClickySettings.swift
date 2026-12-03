@@ -513,7 +513,7 @@ public enum ClickySettings {
     }
 
     public static var sparkStyle: CompanionIconStyle {
-        get { defaults.string(forKey: Keys.sparkStyle).flatMap(CompanionIconStyle.init(rawValue:)) ?? .claude }
+        get { defaults.string(forKey: Keys.sparkStyle).flatMap(CompanionIconStyle.init(rawValue:)) ?? .vellionix }
         set { defaults.set(newValue.rawValue, forKey: Keys.sparkStyle) }
     }
 

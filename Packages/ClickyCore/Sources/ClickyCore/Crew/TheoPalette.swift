@@ -33,13 +33,19 @@ public struct TheoPalette: Equatable, Sendable {
         accent: TheoInk(0xEC622B), accentSoft: TheoInk(0xEC622B, 0.10), accentInk: TheoInk(0xD2511D), onAccent: TheoInk(0xFFFFFF),
         selection: TheoInk(0x000000, 0.05), hover: TheoInk(0x000000, 0.03))
 
-    /// The accent swatches in Settings › Look, as (id, black, light).
+    /// The accent swatches in Settings › Look, as (id, black, light). The first is the default: Vellionix, the brand's
+    /// warm off-white on black and its ink on white (vellionix.com's buttons), since December 2026. Ember, the orange
+    /// before it, stays for anyone who picked it.
     public static let accents: [(id: String, dark: UInt32, light: UInt32)] = [
+        (defaultAccentID, 0xF2F0EC, 0x141414),
         ("ember", 0xFF7A45, 0xEC622B), ("indigo", 0x7C8CFF, 0x5B6BE8), ("green", 0x3CC37A, 0x1F9D63),
         ("mono", 0xF5F5F5, 0x161616), ("slate", 0x8B8B95, 0x65656C),
     ]
 
-    /// The swatch for an id, ember for an unknown one.
+    /// The accent a Mac uses until its owner picks one in Settings › Look.
+    public static let defaultAccentID = "vellionix"
+
+    /// The swatch for an id, the default for an unknown one.
     public static func accent(_ id: String, dark: Bool) -> UInt32 {
         let swatch = accents.first { $0.id == id } ?? accents[0]
         return dark ? swatch.dark : swatch.light
