@@ -14,11 +14,12 @@
 //  edge turns red or yellow while a bot has failed or needs you. Expanded,
 //  the bots come first, most urgent first: face, name, one line, one button.
 //
-//  Beside a camera notch the collapsed pill is the notch grown downward (the
-//  Dynamic-Island drop, NotchGeometry.dropPlan): one pure black shape the
-//  notch's own width, its content in one row centred under the camera (a
-//  slim peek at rest, a full row while there is something to say), no
-//  outline, shadow or glow, and nothing in the menu bar beside the notch.
+//  Beside a camera notch the collapsed pill is "a face in the notch"
+//  (NotchGeometry.islandPlan): one pure black island exactly the notch's
+//  height, a little wider than it, with a live bot face (the app's avatar
+//  through `botFace`) right beside the camera and one count chip on the
+//  other side; no words, no spark, no outline, shadow or glow, and nothing
+//  below the notch.
 //
 //  The pill is black in light and dark mode, like a hardware notch; on a plain
 //  screen dark mode adds a faint edge so it still reads against a dark menu bar. The
@@ -195,8 +196,8 @@ public struct NotchView: View {
 
     private var pillShape: NotchShape {
         if isBesideCameraNotch && !isExpanded {
-            // One path from the screen's top edge down: no flares, so no seam where the drop leaves the notch.
-            return NotchShape(leftFlareRadius: 0, rightFlareRadius: 0, bottomCornerRadius: NotchGeometry.dropBottomCornerRadius)
+            // One path from the screen's top edge: no flares, the notch's own bottom corners, so it reads as a wider notch.
+            return NotchShape(leftFlareRadius: 0, rightFlareRadius: 0, bottomCornerRadius: NotchGeometry.islandBottomCornerRadius)
         }
         return NotchShape(topFlareRadius: NotchGeometry.topFlareRadius,
                           bottomCornerRadius: isExpanded ? NotchGeometry.expandedBottomCornerRadius : NotchGeometry.collapsedBottomCornerRadius)
@@ -275,36 +276,27 @@ public struct NotchView: View {
         let pillSize = Self.pillSize(content: content, layout: layout, isExpanded: false)
         return Group {
             if layout.hasPhysicalNotch {
-                // The drop: the logo, the chips and the status in one row under the camera, each in its slot.
-                let plan = NotchGeometry.dropPlan(content: content, layout: layout)
+                // The island: a live bot face beside the camera, one count on the other side, nothing else.
+                let plan = NotchGeometry.islandPlan(content: content, layout: layout)
                 ZStack(alignment: .topLeading) {
-                    logo(diameter: plan.logo.width)
-                        .frame(width: plan.logo.width, height: plan.logo.height)
-                        .offset(x: plan.logo.minX, y: plan.logo.minY)
-                    if let chipsRect = plan.chips {
-                        NotchBotChipsView(chips: plan.drawnChips, overflowBotCount: plan.overflowBotCount, chipHeight: plan.chipHeight)
-                            .frame(width: chipsRect.width, height: chipsRect.height, alignment: .leading)
+                    islandFace(plan.faceChoice)
+                        .id(plan.faceChoice.botID + "/" + plan.faceChoice.state)
+                        .transition(.opacity)
+                        .frame(width: plan.face.width, height: plan.face.height)
+                        .clipped()
+                        .offset(x: plan.face.minX, y: plan.face.minY)
+                    if let chipRect = plan.chipRect, let chip = plan.chip {
+                        NotchBotChipsView(chips: [chip], chipHeight: chipRect.height)
+                            .id(chip.lane.rawValue)
+                            .transition(.opacity)
+                            .frame(width: chipRect.width, height: chipRect.height)
                             .clipped()
-                            .offset(x: chipsRect.minX, y: chipsRect.minY)
-                    }
-                    if let statusRect = plan.status {
-                        Text(plan.statusText)
-                            .font(.system(size: NotchGeometry.dropStatusFontSize))
-                            .foregroundColor(.white.opacity(0.9))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .frame(width: statusRect.width, height: statusRect.height, alignment: .leading)
-                            .clipped()
-                            .offset(x: statusRect.minX, y: statusRect.minY)
-                    }
-                    // Needs you / failed: a 2 pt line along the inside of the drop's bottom edge, never an outline.
-                    if let lineRect = plan.urgencyLine, let lane = plan.urgencyLane {
-                        Rectangle().fill(Self.color(lane.hex))
-                            .frame(width: lineRect.width, height: lineRect.height)
-                            .offset(x: lineRect.minX, y: lineRect.minY)
+                            .offset(x: chipRect.minX, y: chipRect.minY)
                     }
                 }
                 .frame(width: pillSize.width, height: pillSize.height, alignment: .topLeading)
+                .animation(reducesMotion ? nil : Self.expandSpring, value: plan.faceChoice)
+                .animation(reducesMotion ? nil : Self.expandSpring, value: plan.chip)
             } else if content.statusText.isEmpty && chips.isEmpty {
                 logo
             } else {
@@ -346,12 +338,13 @@ public struct NotchView: View {
             .overlay(alignment: .bottomTrailing) { wakeIndicatorDot }
     }
 
-    /// The logo at the drop's size (11 pt peek, 16 pt showing): no glow, so nothing spills outside its slot.
-    private func logo(diameter: CGFloat) -> some View {
-        NotchLogoView(phase: content.phase, iconStyle: style.iconStyle, orbitingAgentCount: content.orbitingAgentIDs.count, isAnimating: content.isLogoAnimating,
-                      fixedAnimationDate: fixedAnimationDate, frameDiameter: diameter, sparkDiameter: diameter * 0.86,
-                      miniDiameter: diameter * 0.2, orbitRadius: diameter * 0.36, showsGlow: false)
-            .overlay(alignment: .bottomTrailing) { wakeIndicatorDot.scaleEffect(diameter < 14 ? 0.7 : 1, anchor: .bottomTrailing) }
+    /// The face in the island (24 pt): the app's real bot avatar through `botFace`, else the rows' fallback face.
+    @ViewBuilder private func islandFace(_ choice: NotchFaceChoice) -> some View {
+        if let botFace = actions.botFace {
+            botFace(choice.botID, choice.state)
+        } else {
+            NotchFallbackFace(laneColor: Self.color(PixelState(rawValue: choice.state)?.hex ?? NotchBotLane.ready.hex))
+        }
     }
 
     /// P7: a small dot on the logo while the wake word is armed (red while paused).

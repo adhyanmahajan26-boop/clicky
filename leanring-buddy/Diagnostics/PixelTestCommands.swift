@@ -28,6 +28,117 @@ import SwiftUI
 enum PixelTestCommands {
     private static var windows: [String: NSWindow] = [:]
 
+    /// `uiPixel {action: "notchFaces", dir?, before?: [png paths]}`: the collapsed island ("a face in the notch") on the
+    /// MacBook Air's geometry (1470 wide, notch 646…825 × 32, status items at 869, 917, 951) with the app's own bot faces
+    /// (each bot's real look and state, drawn by PixelDrawing.faceImage, the still frame of the avatar's own drawing, since
+    /// ImageRenderer can't draw the live Core Animation avatar), the black hardware notch and a grey camera dot painted on
+    /// top. Rest, Vello thinking, a bot working, a bot needing you, a bot failed, no bots, dark and light; the expanded
+    /// panel with 2 and 6 bots; and `sheet-dark.png` / `sheet-light.png`: the `before` pictures (rows) above the AFTER rows.
+    /// Rendered offscreen; the display is never captured.
+    static func renderNotchFaces(directory: String?, beforePaths: [String]) -> [String: Any] {
+        let outputDirectory = URL(fileURLWithPath: directory ?? (NSHomeDirectory() + "/Library/Logs/Clicky/renders/notch-faces"), isDirectory: true)
+        try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        var layout = NotchGeometry.layout(for: NotchScreenMetrics(screenFrame: screen, safeAreaTopInset: 32,
+                                                                  auxiliaryTopLeftArea: CGRect(x: 0, y: 924, width: 646, height: 32),
+                                                                  auxiliaryTopRightArea: CGRect(x: 825, y: 924, width: 645, height: 32), menuBarHeight: 32))
+        let statusItems = NotchScreenMetrics.simulatedStatusItemFrames(from: NotchScreenMetrics.defaultSimulatedStatusItems, screenFrame: screen, height: 32)
+        layout.freeWidthRightOfNotch = (statusItems.map(\.minX).min() ?? 869) - layout.notchRect.maxX
+        let others = BotsStore.shared.bots.filter { $0.id != NotchContent.defaultSelfBotID }
+        func line(_ index: Int, _ lane: NotchBotLane) -> NotchBotLine {
+            let bot = others.isEmpty ? nil : others[index % others.count]
+            let state: String
+            switch lane {
+            case .needsYou: state = "needs"
+            case .failed: state = "failed"
+            case .working: state = "working"
+            case .done: state = "done"
+            case .ready: state = "awake"
+            }
+            return NotchBotLine(botID: bot?.id ?? NotchContent.defaultSelfBotID, name: bot?.name ?? "Vello", state: state, lane: lane,
+                                line: lane == .needsYou ? "Sign in to Notion" : lane == .failed ? "GitHub sign-in expired" : lane == .working ? "Reading 6 sources" : "Nothing running",
+                                button: lane == .working ? nil : lane == .needsYou ? "Sign in" : lane == .failed ? "Fix" : "Open", sinceText: lane == .working ? "4:12" : nil)
+        }
+        func makeContent(_ lines: [NotchBotLine], phase: NotchCompanionPhase = .idle) -> NotchContent {
+            var made = NotchContent(phase: phase, statusText: phase == .thinking ? "thinking…" : "")
+            made.apply(botBoard: NotchBots.board(from: lines))
+            return made
+        }
+        let ready = [line(3, .ready), line(4, .ready), line(5, .ready)]
+        let states: [(name: String, content: NotchContent, isExpanded: Bool)] = [
+            ("rest", makeContent(ready), false),
+            ("vello-thinking", makeContent(ready, phase: .thinking), false),
+            ("bot-working", makeContent([line(0, .working)] + ready), false),
+            ("bot-needs-you", makeContent([line(1, .needsYou), line(0, .working)] + ready), false),
+            ("bot-failed", makeContent([line(2, .failed)] + ready), false),
+            ("no-bots", NotchContent(), false),
+            ("expanded-2bots", makeContent([line(1, .needsYou), line(0, .working)]), true),
+            ("expanded-6bots", makeContent([line(1, .needsYou), line(2, .failed), line(0, .working), line(3, .working), line(4, .ready), line(5, .ready)]), true)
+        ]
+        var actions = NotchActions.inert
+        actions.botFace = { botID, state in
+            let bot = BotsStore.shared.bot(botID) ?? BotImport.starter(on: BotImport.starterEngineBeforeAnyBrain)
+            return AnyView(Image(nsImage: PixelDrawing.faceImage(look: bot.crewLook.pixel, state: PixelState(rawValue: state) ?? .awake, size: 26,
+                                                                 isDark: true, scale: 4))
+                .resizable().interpolation(.high))
+        }
+        var written: [String] = []
+        var faces: [String: String] = [:]
+        var afterRows: [Bool: [URL]] = [true: [], false: []]
+        for state in states {
+            if !state.isExpanded {
+                let choice = NotchFaceChoice.choose(for: state.content)
+                faces[state.name] = "\(BotsStore.shared.bot(choice.botID)?.name ?? choice.botID):\(choice.state)"
+            }
+            for isDark in [true, false] {
+                guard let data = NotchSimulationRender.pngData(content: state.content, layout: layout, isExpanded: state.isExpanded, actions: actions, scale: 2,
+                                                               statusItemFrames: statusItems, isDark: isDark) else { continue }
+                let url = outputDirectory.appendingPathComponent("\(state.name)-\(isDark ? "dark" : "light").png")
+                try? data.write(to: url)
+                written.append(url.path)
+                if !state.isExpanded && state.name != "no-bots" { afterRows[isDark, default: []].append(url) }
+            }
+        }
+        for isDark in [true, false] {
+            let before = beforePaths.filter { $0.contains(isDark ? "-dark" : "-light") }.map { URL(fileURLWithPath: $0) }
+            let url = outputDirectory.appendingPathComponent("sheet-\(isDark ? "dark" : "light").png")
+            if writeSheet(before: before, after: afterRows[isDark] ?? [], to: url) { written.append(url.path) }
+        }
+        return ["written": written, "faces": faces, "island": ["x": layout.notchRect.minX - NotchGeometry.islandWingWidth, "freeWidthRightOfNotch": layout.freeWidthRightOfNotch ?? 0]]
+    }
+
+    /// BEFORE pictures stacked above AFTER pictures, each row labelled, one PNG.
+    private static func writeSheet(before: [URL], after: [URL], to url: URL) -> Bool {
+        let rows = before.map { ("BEFORE  " + $0.deletingPathExtension().lastPathComponent, $0) } + after.map { ("AFTER  " + $0.deletingPathExtension().lastPathComponent, $0) }
+        let images = rows.compactMap { label, file -> (String, CGImage)? in
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            return (label, image)
+        }
+        guard !images.isEmpty else { return false }
+        let labelHeight = 36, gap = 12
+        let width = images.map { $0.1.width }.max() ?? 0
+        let height = images.reduce(0) { $0 + $1.1.height + labelHeight + gap }
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.setFillColor(NSColor(white: 0.08, alpha: 1).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        var top = height
+        for (label, image) in images {
+            top -= labelHeight
+            let graphics = NSGraphicsContext(cgContext: context, flipped: false)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = graphics
+            (label as NSString).draw(at: NSPoint(x: 12, y: top + 8), withAttributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold),
+                                                                                    .foregroundColor: label.hasPrefix("BEFORE") ? NSColor.systemOrange : NSColor.systemGreen])
+            NSGraphicsContext.restoreGraphicsState()
+            top -= image.height
+            context.draw(image, in: CGRect(x: (width - image.width) / 2, y: top, width: image.width, height: image.height))
+            top -= gap
+        }
+        guard let sheet = context.makeImage(), let data = NSBitmapImageRep(cgImage: sheet).representation(using: .png, properties: [:]) else { return false }
+        return (try? data.write(to: url)) != nil
+    }
+
     static func run(_ command: [String: Any]) -> Any {
         let store = BotsStore.shared
         func bot(_ key: String = "bot") -> NativeBot? {
@@ -81,6 +192,9 @@ enum PixelTestCommands {
         case "notch":
             let view = NotchPreview().environment(\.colorScheme, .dark)
             return show(id: "notch", title: "Notch", size: NSSize(width: 620, height: 760), view: view, theme: nil)
+        case "notchFaces":
+            // The collapsed island with the app's own bot faces over a simulated Air menu bar, rendered offscreen to PNGs.
+            return renderNotchFaces(directory: command["dir"] as? String, beforePaths: command["before"] as? [String] ?? [])
         case "notchLine":
             // The notch's bot board right now: the chips' counts and each row, most urgent first.
             let board = NotchPanelController.botBoard(store: store, now: Date())
