@@ -20,6 +20,8 @@ RECORD.mkdir(parents=True, exist_ok=True)
 LOCK = threading.Lock()
 MODEL = "stand-in-model"
 THINKERS = ["stand-in-thinker", "stand-in-qwen3-midthink", "stand-in-reasoner"]
+# Plays Vello for the coding-threads test: answers with a [THREAD: …] line built from the projects block in its prompt.
+THREADS_MODEL = "stand-in-threads"
 SECRET = "SECRET-THOUGHT the owner must never hear this"
 TOOL = "echo__echo"
 
@@ -53,8 +55,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.rstrip("/").endswith("/models"):
-            return self.send_json(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in [MODEL] + THINKERS]})
+            return self.send_json(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in [MODEL] + THINKERS + [THREADS_MODEL]]})
         self.send_json(404, {"error": {"message": "not here"}})
+
+    def answer_threads(self, body):
+        """"fix the login redirect" continues the thread whose title says so (its short id read from the block); "new thread" starts one."""
+        import re
+        everything = json.dumps(body.get("messages", []))
+        users = [m.get("content") if isinstance(m.get("content"), str) else json.dumps(m.get("content")) for m in body.get("messages", []) if m.get("role") == "user"]
+        last = (users[-1] if users else "").lower()
+        # The owner's words can be followed by notes Vello adds to a turn, so the asks are looked for in the whole message.
+        if "start a new thread" in last:
+            text = "Starting fresh there.\n[THREAD: shopfront | codex | new | Add a print stylesheet]"
+        elif "fix the login redirect" in last:
+            found = re.search(r'claude (\w{8}) \\"Fix login redirect', everything)
+            text = "I'll carry on in that thread.\n[THREAD: shopfront | Claude Code | %s | Fix the login redirect loop after sign in]" % (found.group(1) if found else "missing")
+        else:
+            text = "Stand-in here."
+        if not body.get("stream"):
+            return self.send_json(200, {"id": "chatcmpl-threads", "object": "chat.completion", "model": THREADS_MODEL,
+                                        "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+                                        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for piece in [text[i:i + 9] for i in range(0, len(text), 9)]:
+            payload = {"id": "chatcmpl-threads", "object": "chat.completion.chunk", "model": THREADS_MODEL, "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}]}
+            self.wfile.write(("data: %s\n\n" % json.dumps(payload)).encode())
+        payload = {"id": "chatcmpl-threads", "object": "chat.completion.chunk", "model": THREADS_MODEL, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+        self.wfile.write(("data: %s\n\ndata: [DONE]\n\n" % json.dumps(payload)).encode())
+        self.wfile.flush()
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -65,6 +95,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         record(body, bool(self.headers.get("Authorization")))
         if not self.path.rstrip("/").endswith("/chat/completions"):
             return self.send_json(404, {"error": {"message": "not here"}})
+        if body.get("model") == THREADS_MODEL:
+            return self.answer_threads(body)
         answers = tool_answers(body)
         wants_tool = TOOL in tool_names(body) and not answers
         text = "Stand-in here." + ("".join(" " + a for a in answers) if answers else "")

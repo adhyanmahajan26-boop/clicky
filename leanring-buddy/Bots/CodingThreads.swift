@@ -298,6 +298,12 @@ final class CodingThreads: ObservableObject {
                 default: respond(false, nil, "Unknown answer."); return
                 }
                 respond(true, threads.cards[id].map(threads.describe) ?? [:], nil)
+            case "inject":
+                // {line, fromOwner, words}: a [THREAD:] line as if Vello wrote it on a turn of that kind (a routine's run, another bot's ask).
+                guard let order = CodingThreadTag.extract(from: command["line"] as? String ?? "").order else { respond(false, nil, "Not a [THREAD:] line."); return }
+                let before = threads.cards.count
+                threads.received(order, ownerWords: command["words"] as? String, room: BotsRootView.theoID, author: BotsRootView.theoID, fromOwner: command["fromOwner"] as? Bool ?? false)
+                respond(true, ["cardsBefore": before, "cardsAfter": threads.cards.count], nil)
             case "opened":
                 respond(true, ["opened": TheoOpen.recorded, "pasteboard": NSPasteboard.general.string(forType: .string) ?? ""], nil)
             default:
