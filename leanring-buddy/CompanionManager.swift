@@ -198,6 +198,21 @@ final class CompanionManager: ObservableObject {
         republishCompanionActivity()
     }
 
+    private var hasRegisteredCompanionActivitySources = false
+
+    /// Every source of what the spark shows. Called from start(); a test profile (which never starts the companion) gets
+    /// them when `sparkTest` puts its overlay up, so the spark can be tested there.
+    func registerCompanionActivitySourcesIfNeeded() {
+        guard !hasRegisteredCompanionActivitySources else { return }
+        hasRegisteredCompanionActivitySources = true
+        addCompanionActivitySource(companionWorkerRunner)
+        addCompanionActivitySource(simulatedCompanionActivitySource)
+        addCompanionActivitySource(researchController)
+        // Steps (Pointer Assistant's, Vello's call steps, text-chat orders) and Vello's call thinking or looking.
+        addCompanionActivitySource(actionTaskController)
+        addCompanionActivitySource(callSparkActivity)
+    }
+
     private func republishCompanionActivity() {
         // ClickyCore `SparkWorkState` decides: an action task spins unless a step waits for a yes; a call spins while
         // Vello thinks or looks, not while it speaks, is muted or ended. Only real changes are written (perf rule).
@@ -272,10 +287,41 @@ final class CompanionManager: ObservableObject {
         let distance = hypot(rectCG.midX - pointerCG.x, rectCG.midY - pointerCG.y)
         let seconds = min(max(Double(distance) / 900, 0.55), 1.3)
         flight["flightSeconds"] = seconds
+        flight["labelShown"] = showStepFlightLabel(label)
         return seconds
     }
 
-    /// A task or call ended: a step's flight still set is let go, so the riding spark can't stay hidden.
+    private var stepFlightLabelHideTask: Task<Void, Never>?
+    private var shownStepFlightLabel: String?
+
+    /// A short label beside the flying spark ("Send", "click #3"), in the caption bubble's status line. Never over an
+    /// answer's own caption; gone once the spark has held there and turned home.
+    private func showStepFlightLabel(_ label: String) -> Bool {
+        let showsOwnLabel = captionState.isVisible && captionState.current == nil
+            && shownStepFlightLabel != nil && captionState.statusText == shownStepFlightLabel
+        guard !captionState.isVisible || showsOwnLabel else { return false }
+        var caption = CaptionState()
+        caption.statusText = label
+        caption.isVisible = true
+        showCaption(caption)
+        shownStepFlightLabel = label
+        stepFlightLabelHideTask?.cancel()
+        stepFlightLabelHideTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((1.3 + Self.sparkPointHoldSeconds) * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.captionState.current == nil, self.captionState.statusText == label else { return }
+            self.hideCaption()
+        }
+        return true
+    }
+
+    /// An action task ended. A step's flight still under way finishes its hold (with the spark hidden by choice, clearing
+    /// it now would fade the spark mid-point) and its watchdog lets it go; with no flight under way it is let go now.
+    func actionTaskDidEndForSpark() {
+        guard SparkFlightClearing.mustClear(after: .actionTaskEnded) else { return }
+        if stepFlightWatchdogTask == nil { endStepFlights() }
+    }
+
+    /// A call started or ended: a step's flight still set is let go now, so the riding spark can't stay hidden.
     func endStepFlights() {
         stepFlightWatchdogTask?.cancel()
         stepFlightWatchdogTask = nil
@@ -311,6 +357,7 @@ final class CompanionManager: ObservableObject {
             // Normally the spark landed and cleared it already; one that never flew (greeting, no overlay) is let go here.
             if self.detectedElementScreenLocation == location { self.clearDetectedElementLocation() }
             if self.stepFlightLocation == location { self.stepFlightLocation = nil }
+            self.stepFlightWatchdogTask = nil
         }
         return true
     }
@@ -615,12 +662,7 @@ final class CompanionManager: ObservableObject {
             DiagnosticSelfTests.probeInBackgroundIfNeeded(resolvedModelIdentifier: resolvedModelIdentifier, model: self.selectedModel)
         }
         speechOutputClient.warmUpIfNeeded()
-        addCompanionActivitySource(companionWorkerRunner)
-        addCompanionActivitySource(simulatedCompanionActivitySource)
-        addCompanionActivitySource(researchController)
-        // Steps (Pointer Assistant's, Vello's call steps, text-chat orders) and Vello's call thinking or looking.
-        addCompanionActivitySource(actionTaskController)
-        addCompanionActivitySource(callSparkActivity)
+        registerCompanionActivitySourcesIfNeeded()
         updateController.startAutomaticChecks()
         TheoLink.shared.start()
         // Agents dashboard: the brain record follows voiceState; code tasks report in; the spark opens it.
@@ -683,6 +725,7 @@ final class CompanionManager: ObservableObject {
 
     /// Setup's "Test the spark": the overlay has to be up to show it.
     func showOverlayForSparkTest() {
+        registerCompanionActivitySourcesIfNeeded()
         guard !isOverlayVisible else { return }
         sparkOverlay.showOverlay(onScreens: NSScreen.ownerScreens, companionManager: self)
         isOverlayVisible = true

@@ -12,10 +12,18 @@ POST /v1/chat/completions  streamed (SSE) or not. Each request body is saved to 
                            saved: only whether an Authorization header came). When the request offers a tool named
                            echo__echo and no tool answer is in the messages yet, it asks for that tool once; otherwise it
                            answers "Stand-in here." followed by any tool answer it was given.
+
+Two switches from the environment, for the spark test (spark_while_working.py):
+  STAND_IN_DELAY_SECONDS   wait this long before answering, so a test can see the brain thinking.
+  STAND_IN_STEPS_MARKER    when the last user message has this word, answer "On it." plus the <actions> block in
+                           STAND_IN_STEPS_BLOCK (a call's Vello asking for steps).
 """
-import http.server, json, pathlib, sys, threading
+import http.server, json, os, pathlib, sys, threading, time
 
 RECORD = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "stand-in-requests")
+DELAY_SECONDS = float(os.environ.get("STAND_IN_DELAY_SECONDS") or 0)
+STEPS_MARKER = os.environ.get("STAND_IN_STEPS_MARKER") or ""
+STEPS_BLOCK = os.environ.get("STAND_IN_STEPS_BLOCK") or ""
 RECORD.mkdir(parents=True, exist_ok=True)
 LOCK = threading.Lock()
 MODEL = "stand-in-model"
@@ -32,6 +40,17 @@ def record(body, authorized):
 
 def tool_names(body):
     return [t.get("function", {}).get("name") for t in body.get("tools") or []]
+
+
+def last_user_text(body):
+    for message in reversed(body.get("messages", [])):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        return " ".join(part.get("text", "") for part in content or [] if isinstance(part, dict))
+    return ""
 
 
 def tool_answers(body):
@@ -68,6 +87,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         answers = tool_answers(body)
         wants_tool = TOOL in tool_names(body) and not answers
         text = "Stand-in here." + ("".join(" " + a for a in answers) if answers else "")
+        if STEPS_MARKER and STEPS_BLOCK and STEPS_MARKER in last_user_text(body):
+            text = "On it. <actions>" + STEPS_BLOCK + "</actions>"
+        if DELAY_SECONDS > 0:
+            time.sleep(DELAY_SECONDS)
         call = {"id": "call_stranger_1", "type": "function", "function": {"name": TOOL, "arguments": json.dumps({"text": "hello stranger"})}}
         if not body.get("stream"):
             message = {"role": "assistant", "content": None if wants_tool else text}

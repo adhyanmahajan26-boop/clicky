@@ -860,7 +860,7 @@ final class ActionTaskController: CompanionActivitySource {
         task.currentStepText = nil
         publish(task)
         // The spark never stays parked beside a step's target once the task is over (it hides the riding spark).
-        companionManager.endStepFlights()
+        companionManager.actionTaskDidEndForSpark()
         companionManager.agentsCenter.log(task.agentID, "finished: \(status.rawValue)\(line.map { " — \($0)" } ?? "")")
         companionManager.agentsCenter.finish(task.agentID, status: status, errorDescription: errorDescription)
         lastFinishedSummary = summary(of: task, status: status.rawValue)

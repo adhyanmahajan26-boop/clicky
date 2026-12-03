@@ -17,6 +17,8 @@
 //                               on-device speech service)
 //    perfStatus               → idle-CPU guard: overlay/notch body evaluations, cursor-loop
 //                               ticks and state writes per second (last 5 s), loop mode
+//    sparkStatus              → the spark: overlay up, spinning, voice state, sources asking, flight
+//                               target set, call work, last step flight
 //    wakeFeed {path}          → a WAV/CAF through the wake recognizer + matcher at real-time pace
 //                               (no mic, no speaker): detections with times and latency
 //    wakeFeedBatch {paths, locale?} → P8: each file through its own pipeline (locale "en-IN" / "en-US"
