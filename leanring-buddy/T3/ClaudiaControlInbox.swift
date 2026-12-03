@@ -651,6 +651,10 @@ final class ClaudiaControlInbox {
                 "images": items.filter(\.isImage).map { ["title": $0.title, "path": $0.url.path] }
             ], error: nil)
 
+        case "notchStatus":
+            // Read-only: the main screen's top inset, auxiliary areas, the notch the pill uses, its panel frame and content slots.
+            reply(identifier, ok: true, result: NotchPanelController.status(), error: nil)
+
         case "researchLatest":
             reply(identifier, ok: true, result: companionManager.researchController.lastStatus, error: nil)
 

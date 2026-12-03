@@ -43,11 +43,15 @@ struct NotchGeometryTests {
         #expect(frame.maxY == 982)
     }
 
-    @Test func safeAreaWithoutAuxiliaryAreasFallsBackToVirtual() {
-        let layout = NotchGeometry.layout(for: NotchScreenMetrics(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), safeAreaTopInset: 32))
-        #expect(!layout.hasPhysicalNotch)
-        #expect(layout.notchRect.size == NotchGeometry.virtualNotchSize(screenWidth: 1512, menuBarHeight: 0))
-        #expect(layout.notchRect.width == 116)
+    /// A top inset without auxiliary areas is still a notched screen: never the small centred pill (at most 170 × 30),
+    /// which every real notch (185–260 × 32–38) hides whole. A centred notch 220 wide and as tall as the inset is assumed.
+    @Test func safeAreaWithoutAuxiliaryAreasAssumesACentredNotch() {
+        let layout = NotchGeometry.layout(for: NotchScreenMetrics(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), safeAreaTopInset: 37))
+        #expect(layout.hasPhysicalNotch)
+        #expect(layout.notchRect == CGRect(x: 646, y: 945, width: NotchGeometry.assumedNotchWidth, height: 37))
+        let collapsed = NotchGeometry.collapsedSize(layout: layout)
+        #expect(collapsed.height >= 37)
+        #expect(collapsed.width > layout.notchRect.width + 2 * NotchGeometry.notchClearance)
     }
 
     @Test func virtualNotchFollowsTheDisplaysProportionsAndMenuBar() {
@@ -190,6 +194,178 @@ struct NotchStatusTests {
     }
 }
 
+// MARK: - Content slots beside a real notch
+
+/// Nothing the pill draws may reach into the notch widened by NotchGeometry.notchClearance, for every notch MacBooks ship
+/// (and narrower and wider ones), every bot count and state, collapsed and expanded, with and without auxiliary areas.
+struct NotchSlotTests {
+    static let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    static let notchWidths: [CGFloat] = [140, 185, 188, 200, 224, 260]
+    static let notchHeights: [CGFloat] = [32, 37, 38]
+
+    static func content(isBusy: Bool, botCount: Int) -> NotchContent {
+        var content = isBusy ? NotchContent(phase: .thinking, statusText: "thinking about the three laptops") : NotchContent()
+        let lanes: [NotchBotLane] = [.needsYou, .failed, .working, .ready]
+        let lines = (0..<botCount).map { index in
+            NotchBotLine(botID: "b\(index)", name: "Bot \(index)", state: "working", lane: lanes[index % lanes.count], line: "Doing a thing")
+        }
+        if botCount > 0 { content.apply(botBoard: NotchBots.board(from: lines)) }
+        return content
+    }
+
+    static func layout(width: CGFloat, height: CGFloat, includesAuxiliaryAreas: Bool = true, screen: CGRect = screen) -> NotchLayout {
+        NotchGeometry.layout(for: NotchScreenMetrics(screenFrame: screen).simulatingNotch(width: width, height: height, includesAuxiliaryAreas: includesAuxiliaryAreas))
+    }
+
+    @Test func noSlotEverReachesIntoTheNotch() throws {
+        var checkedCount = 0
+        for width in Self.notchWidths {
+            for height in Self.notchHeights {
+                for includesAuxiliaryAreas in [true, false] {
+                    let layout = Self.layout(width: width, height: height, includesAuxiliaryAreas: includesAuxiliaryAreas)
+                    #expect(layout.hasPhysicalNotch)
+                    for botCount in [0, 1, 2, 3, 4, 6, 12] {
+                        for isBusy in [false, true] {
+                            for isExpanded in [false, true] {
+                                let content = Self.content(isBusy: isBusy, botCount: botCount)
+                                let slots = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: isExpanded)
+                                let label = "\(width)x\(height) aux:\(includesAuxiliaryAreas) bots:\(botCount) busy:\(isBusy) expanded:\(isExpanded)"
+                                #expect(!slots.overlapsNotch, "\(label) \(slots.namedSlots)")
+                                // Flush with the top, at least as tall as the notch, centred on it.
+                                #expect(slots.pillSize.height >= height, "\(label)")
+                                #expect(slots.panelFrame.maxY == Self.screen.maxY, "\(label)")
+                                #expect(abs(slots.panelFrame.midX - layout.notchRect.midX) < 0.01, "\(label)")
+                                // The black pill reaches past the notch on both sides, so it reads as one shape growing out of it.
+                                #expect(slots.panelFrame.minX < layout.notchRect.minX - NotchGeometry.notchClearance, "\(label)")
+                                #expect(slots.panelFrame.maxX > layout.notchRect.maxX + NotchGeometry.notchClearance, "\(label)")
+                                // Every slot is inside the pill.
+                                let pill = CGRect(origin: .zero, size: slots.pillSize)
+                                for slot in slots.namedSlots { #expect(pill.contains(slot.rect), "\(label) \(slot.name)") }
+                                if isExpanded {
+                                    let leftSide = try #require(slots.headerLeft), rightSide = try #require(slots.headerRight)
+                                    // Room for the logo and "thinking…" on the left.
+                                    #expect(leftSide.width >= NotchGeometry.expandedHeaderSideMinimumContentWidth, "\(label)")
+                                    #expect(leftSide.width == rightSide.width, "\(label)")
+                                    // Every row under the header starts below the notch and its clearance.
+                                    #expect(try #require(slots.body).minY >= height + NotchGeometry.notchClearance, "\(label)")
+                                    let bodyWidth = slots.pillSize.width - 2 * NotchGeometry.topFlareRadius
+                                    let ruleWidth = max(NotchGeometry.expandedBodyWidth,
+                                                        layout.notchRect.width + 2 * (leftSide.width + NotchGeometry.expandedHorizontalPadding) + 2 * NotchGeometry.notchClearance)
+                                    #expect(abs(bodyWidth - ruleWidth) < 0.001, "\(label)")
+                                    // Chips that are drawn fit their side.
+                                    let chipsWidth = NotchGeometry.botChipsWidth(chipCount: slots.visibleChipCount + (slots.hasOverflowChip ? 1 : 0))
+                                    #expect(chipsWidth <= rightSide.width + 0.001, "\(label)")
+                                } else {
+                                    let leftWing = try #require(slots.leftWing)
+                                    #expect(leftWing.width >= NotchGeometry.logoFrameWidth, "\(label)")
+                                    if let rightWing = slots.rightWing {
+                                        #expect(rightWing.width == leftWing.width, "\(label)")
+                                        #expect(rightWing.width >= NotchGeometry.wingStatusMinimumWidth, "\(label)")
+                                    } else {
+                                        #expect(!isBusy && botCount == 0, "\(label): only an idle pill has no status wing")
+                                    }
+                                    let chipsWidth = NotchGeometry.botChipsWidth(chipCount: slots.visibleChipCount + (slots.hasOverflowChip ? 1 : 0))
+                                    let leftContentWidth = NotchGeometry.logoFrameWidth + (chipsWidth > 0 ? NotchGeometry.botChipsLeadingGap + chipsWidth : 0)
+                                    #expect(leftContentWidth <= leftWing.width + 0.001, "\(label)")
+                                }
+                                checkedCount += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #expect(checkedCount == 6 * 3 * 2 * 7 * 2 * 2)
+    }
+
+    /// The slots really are left and right of the notch, hugging the clearance.
+    @Test func wingsSitOnEitherSideOfTheNotch() throws {
+        let layout = Self.layout(width: 200, height: 37)
+        let slots = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 6), layout: layout, isExpanded: false)
+        let notch = try #require(slots.notchRect)
+        #expect(notch.width == 200 && notch.height == 37 && notch.minY == 0)
+        #expect(try #require(slots.leftWing).maxX == notch.minX - NotchGeometry.notchClearance)
+        #expect(try #require(slots.rightWing).minX == notch.maxX + NotchGeometry.notchClearance)
+        // Four chips fit beside the logo on a 1512-wide screen.
+        #expect(slots.visibleChipCount == 4 && !slots.hasOverflowChip)
+    }
+
+    /// The old fallback: a top inset without auxiliary areas still splits left and right around a notch.
+    @Test func insetWithoutAuxiliaryAreasStillSplitsLeftAndRight() throws {
+        let layout = Self.layout(width: 200, height: 37, includesAuxiliaryAreas: false)
+        #expect(layout.notchRect.width == NotchGeometry.assumedNotchWidth)
+        for isExpanded in [false, true] {
+            let slots = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 2), layout: layout, isExpanded: isExpanded)
+            let left = try #require(isExpanded ? slots.headerLeft : slots.leftWing)
+            let right = try #require(isExpanded ? slots.headerRight : slots.rightWing)
+            let notch = try #require(slots.notchRect)
+            #expect(left.maxX <= notch.minX - NotchGeometry.notchClearance)
+            #expect(right.minX >= notch.maxX + NotchGeometry.notchClearance)
+            #expect(!slots.overlapsNotch)
+        }
+    }
+
+    /// On a narrow screen the chips are trimmed to a few plus "+N", never pushed under the notch.
+    @Test func chipsAreTrimmedWhenTheSideIsShort() throws {
+        let narrowScreen = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let layout = Self.layout(width: 200, height: 32, screen: narrowScreen)
+        #expect(layout.maximumWingWidth == 100)
+        let content = Self.content(isBusy: false, botCount: 6)
+        let collapsed = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: false)
+        #expect(collapsed.visibleChipCount == 1)
+        #expect(collapsed.hasOverflowChip)
+        #expect(!collapsed.overlapsNotch)
+        let drawn = collapsed.drawnChips(of: content.botTally)
+        #expect(drawn.chips.count == collapsed.visibleChipCount)
+        #expect(drawn.chips.reduce(0) { $0 + $1.count } + drawn.overflowBotCount == 6)
+        let expanded = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: true)
+        #expect(!expanded.overlapsNotch)
+        let drawnWidth = NotchGeometry.botChipsWidth(chipCount: expanded.visibleChipCount + (expanded.hasOverflowChip ? 1 : 0))
+        let headerRight = try #require(expanded.headerRight)
+        #expect(drawnWidth <= headerRight.width + 0.001)
+        // Narrower still, not even the count fits beside the logo: nothing is drawn rather than drawn under the notch.
+        let tiny = Self.layout(width: 200, height: 32, screen: CGRect(x: 0, y: 0, width: 420, height: 400))
+        let tinySlots = NotchGeometry.contentSlots(content: content, layout: tiny, isExpanded: false)
+        #expect(tinySlots.visibleChipCount == 0 && !tinySlots.hasOverflowChip && !tinySlots.overlapsNotch)
+    }
+
+    @Test func fittedChipsKeepsAPlaceForTheCount() {
+        let four = NotchGeometry.botChipsWidth(chipCount: 4)
+        #expect(NotchGeometry.fittedChips(chipCount: 4, availableWidth: four) == (4, false))
+        #expect(NotchGeometry.fittedChips(chipCount: 4, availableWidth: four - 1) == (2, true))
+        #expect(NotchGeometry.fittedChips(chipCount: 4, availableWidth: NotchGeometry.botChipWidth) == (0, true))
+        #expect(NotchGeometry.fittedChips(chipCount: 4, availableWidth: 10) == (0, false))
+        #expect(NotchGeometry.fittedChips(chipCount: 0, availableWidth: 0) == (0, false))
+    }
+
+    /// The plain screen (this Mac Studio, the ultrawide) keeps today's pill: same sizes, nothing split.
+    @Test func plainScreenIsUnchanged() throws {
+        let layout = NotchGeometry.layout(for: NotchGeometryTests.ultrawide)
+        #expect(!layout.hasPhysicalNotch)
+        let collapsed = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 3), layout: layout, isExpanded: false)
+        #expect(collapsed.leftWing == nil && collapsed.rightWing == nil && collapsed.notchRect == nil && !collapsed.overlapsNotch)
+        #expect(collapsed.pillSize == NotchGeometry.collapsedSize(layout: layout, isIdle: false, botChipCount: 3))
+        let expanded = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 3), layout: layout, isExpanded: true)
+        #expect(expanded.pillSize.width == NotchGeometry.expandedBodyWidth + 2 * NotchGeometry.topFlareRadius)
+        #expect(try #require(expanded.body).minY == layout.headerHeight + NotchGeometry.expandedTopPadding)
+    }
+
+    @Test func simulatedNotchMetrics() {
+        let plain = NotchScreenMetrics(screenFrame: Self.screen)
+        let simulated = plain.simulatingNotch(width: 200, height: 37)
+        #expect(simulated.safeAreaTopInset == 37)
+        #expect(simulated.auxiliaryTopLeftArea == CGRect(x: 0, y: 945, width: 656, height: 37))
+        #expect(simulated.auxiliaryTopRightArea == CGRect(x: 856, y: 945, width: 656, height: 37))
+        #expect(NotchGeometry.layout(for: simulated).notchRect == CGRect(x: 656, y: 945, width: 200, height: 37))
+        #expect(plain.simulatingNotch(width: 200, height: 37, includesAuxiliaryAreas: false).auxiliaryTopLeftArea == nil)
+        #expect(NotchScreenMetrics.simulatedNotchSize(from: "200x37") == CGSize(width: 200, height: 37))
+        #expect(NotchScreenMetrics.simulatedNotchSize(from: " 224 X 38 ") == CGSize(width: 224, height: 38))
+        for text in [nil, "", "off", "200", "x37", "5x5", "200x37x2"] as [String?] {
+            #expect(NotchScreenMetrics.simulatedNotchSize(from: text) == nil, "\(String(describing: text))")
+        }
+    }
+}
+
 // MARK: - Full screen
 
 struct NotchFullScreenPolicyTests {
@@ -210,6 +386,26 @@ struct NotchFullScreenPolicyTests {
     @Test func zoomedWindowBelowTheMenuBarIsNotFullScreen() {
         let zoomed = Self.window(1, pid: 10, bounds: CGRect(x: 0, y: 25, width: 3440, height: 1415))
         #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: Self.display, windows: [zoomed], frontmostProcessIdentifier: 10, onlyOwners: nil))
+    }
+
+    /// On a notched display a full-screen app stops below the camera band (which stays black): covering everything
+    /// under a band as tall as the top inset counts, and the pill hides over full-screen video.
+    @Test func fullScreenBelowTheCameraBandCovers() {
+        let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let belowBand = Self.window(1, pid: 10, bounds: CGRect(x: 0, y: 37, width: 1512, height: 945))
+        #expect(NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [belowBand], frontmostProcessIdentifier: 10,
+                                                              onlyOwners: nil, cameraBandHeight: 37))
+        #expect(NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [belowBand], frontmostProcessIdentifier: 99,
+                                                              onlyOwners: nil, cameraBandHeight: 37))
+        // Without the band (a plain display), the same window is not full screen.
+        #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [belowBand], frontmostProcessIdentifier: 10, onlyOwners: nil))
+        // A window starting lower than the band, or short of the bottom, still isn't.
+        let lower = Self.window(1, pid: 10, bounds: CGRect(x: 0, y: 60, width: 1512, height: 922))
+        #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [lower], frontmostProcessIdentifier: 10,
+                                                               onlyOwners: nil, cameraBandHeight: 37))
+        let short = Self.window(1, pid: 10, bounds: CGRect(x: 0, y: 37, width: 1512, height: 900))
+        #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [short], frontmostProcessIdentifier: 10,
+                                                               onlyOwners: nil, cameraBandHeight: 37))
     }
 
     @Test func menuBarAndOverlayLayersDontCount() {
@@ -344,6 +540,8 @@ struct NotchPanelTests {
         #expect(panel.styleMask.contains(.borderless))
         #expect(!panel.isVisible)
         #expect(panel.level.rawValue > NSWindow.Level.mainMenu.rawValue)
+        // Above the status items, which share .statusBar and could draw over the wings.
+        #expect(panel.level.rawValue == NSWindow.Level.statusBar.rawValue + 1)
         #expect(panel.collectionBehavior.contains(.canJoinAllSpaces))
         #expect(panel.collectionBehavior.contains(.stationary))
         #expect(panel.collectionBehavior.contains(.ignoresCycle))
@@ -459,7 +657,8 @@ struct NotchBotBoardTests {
     @Test func chipsWidenBothWingsOfARealNotchSoItStaysCentred() {
         let layout = NotchLayout.sample(hasPhysicalNotch: true)
         let wing = NotchGeometry.collapsedWingWidth(layout: layout, isIdle: false, botChipCount: 3)
-        #expect(wing == NotchGeometry.logoFrameWidth + NotchGeometry.botChipsLeadingGap + NotchGeometry.botChipsWidth(chipCount: 3) + NotchGeometry.botChipsTrailingPadding)
+        #expect(wing == NotchGeometry.notchClearance + NotchGeometry.logoFrameWidth + NotchGeometry.botChipsLeadingGap
+            + NotchGeometry.botChipsWidth(chipCount: 3) + NotchGeometry.wingOuterPadding)
         #expect(wing > layout.wingWidth)
         #expect(wing <= layout.maximumWingWidth)
         let size = NotchGeometry.collapsedSize(layout: layout, isIdle: false, botChipCount: 3)
@@ -658,6 +857,87 @@ struct NotchRenderTests {
             }
             #expect((stripLuminanceByScheme["light"] ?? 0) > 0.8)
             #expect((stripLuminanceByScheme["dark"] ?? 1) < 0.25)
+        }
+    }
+}
+
+// MARK: - Pixels under the notch
+
+/// The drawing itself, not just the slots: the pill is rendered offscreen (no notch painted over it) and every pixel
+/// inside the notch widened by the clearance must be the pill's plain black, for real notch sizes, idle and busy,
+/// 0 to 6 bots, collapsed and expanded. The pill's outline is not content: 2 pt at its top and bottom edges are skipped.
+@MainActor
+struct NotchPixelsUnderTheNotchTests {
+    @Test func nothingIsDrawnUnderTheNotch() throws {
+        for (width, height) in [(CGFloat(188), CGFloat(32)), (200, 37), (224, 38), (260, 38)] {
+            let layout = NotchSlotTests.layout(width: width, height: height)
+            for botCount in [0, 2, 6] {
+                for isBusy in [false, true] {
+                    for isExpanded in [false, true] {
+                        var content = NotchSlotTests.content(isBusy: isBusy, botCount: botCount)
+                        if isBusy { content.statusText = "Researcher needs you to sign in" }
+                        let slots = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: isExpanded)
+                        let view = NotchView(content: content, layout: layout, isExpanded: isExpanded, actions: .inert,
+                                             fixedAnimationDate: Date(timeIntervalSinceReferenceDate: 0))
+                            .frame(width: slots.pillSize.width, height: slots.pillSize.height)
+                            .background(Color.black)
+                        let renderer = ImageRenderer(content: view)
+                        renderer.scale = 2
+                        let image = try #require(renderer.cgImage)
+                        let bitmap = NSBitmapImageRep(cgImage: image)
+                        let keepOut = try #require(slots.notchKeepOutRect).intersection(CGRect(origin: .zero, size: slots.pillSize))
+                        var brightest = 0.0
+                        var brightestPoint = CGPoint.zero
+                        // The pill's own outline runs along the top and (collapsed) bottom edge: skip 2 pt there.
+                        for pixelY in Int((keepOut.minY + 2) * 2)..<Int(min(keepOut.maxY, slots.pillSize.height - 2) * 2) {
+                            for pixelX in Int(keepOut.minX * 2)..<Int(keepOut.maxX * 2) {
+                                guard let color = bitmap.colorAt(x: pixelX, y: pixelY)?.usingColorSpace(.sRGB) else { continue }
+                                let luminance = 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent
+                                if luminance > brightest { brightest = luminance; brightestPoint = CGPoint(x: pixelX / 2, y: pixelY / 2) }
+                            }
+                        }
+                        let label = "\(width)x\(height) bots:\(botCount) busy:\(isBusy) expanded:\(isExpanded)"
+                        #expect(brightest < 0.04, "\(label): something drawn under the notch at \(brightestPoint) (luminance \(brightest))")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Simulated-notch proof pictures
+
+/// The proof a person looks at: each pill rendered offscreen with a black notch painted over it where a MacBook's
+/// would be (NotchSimulationRender), plus an x-ray with the notch see-through red and the clearance outlined.
+/// Written to ~/Library/Logs/Clicky/renders/notch-sim/.
+@MainActor
+struct NotchSimulationRenderTests {
+    static let outputDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/Clicky/renders/notch-sim", isDirectory: true)
+
+    @Test func rendersEveryNotchSizeAndState() throws {
+        try FileManager.default.createDirectory(at: Self.outputDirectory, withIntermediateDirectories: true)
+        let states: [(name: String, isBusy: Bool, botCount: Int, isExpanded: Bool)] = [
+            ("collapsed-idle", false, 0, false), ("collapsed-busy", true, 6, false),
+            ("expanded-2bots", false, 2, true), ("expanded-6bots", false, 6, true)
+        ]
+        for (width, height) in [(CGFloat(188), CGFloat(32)), (200, 37), (224, 38)] {
+            let layout = NotchSlotTests.layout(width: width, height: height)
+            for state in states {
+                let content = NotchSimulationRender.sampleContent(isBusy: state.isBusy, botCount: state.botCount)
+                #expect(!NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: state.isExpanded).overlapsNotch)
+                for isXRay in [false, true] {
+                    let data = try #require(NotchSimulationRender.pngData(content: content, layout: layout, isExpanded: state.isExpanded, isXRay: isXRay))
+                    try data.write(to: Self.outputDirectory.appendingPathComponent("after-\(Int(width))x\(Int(height))-\(state.name)\(isXRay ? "-xray" : "").png"))
+                }
+            }
+        }
+        // The plain screen (no notch): today's pill, nothing painted over it.
+        let plain = NotchGeometry.layout(for: NotchScreenMetrics(screenFrame: CGRect(x: 0, y: 0, width: 3440, height: 1440), menuBarHeight: 24))
+        for state in states {
+            let content = NotchSimulationRender.sampleContent(isBusy: state.isBusy, botCount: state.botCount)
+            let data = try #require(NotchSimulationRender.pngData(content: content, layout: plain, isExpanded: state.isExpanded))
+            try data.write(to: Self.outputDirectory.appendingPathComponent("after-plain-\(state.name).png"))
         }
     }
 }
