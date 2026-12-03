@@ -485,9 +485,17 @@ public enum NotchGeometry {
         return max(expandedBodyWidth, layout.notchRect.width + 2 * side + 2 * notchClearance)
     }
 
-    /// The gap between the header row and the first row under it: beside a real notch, the clearance below the notch.
-    public static func expandedTopPadding(layout: NotchLayout) -> CGFloat {
-        layout.hasPhysicalNotch ? max(expandedTopPadding, notchClearance) : expandedTopPadding
+    /// The gap between the header row and the first row under it.
+    public static func expandedTopPadding(layout: NotchLayout) -> CGFloat { expandedTopPadding }
+
+    /// Beside a real notch the expanded header (logo, title, chips) is a row under the notch, like the drop's, so
+    /// nothing sits in the menu bar beside the notch when it opens either.
+    public static let expandedNotchedHeaderRowHeight: CGFloat = 28
+
+    /// From the panel's top to the bottom of the header: the notch band and the header row under it beside a real
+    /// notch, the header (the notch's height) elsewhere.
+    public static func expandedHeaderBlockHeight(layout: NotchLayout) -> CGFloat {
+        layout.hasPhysicalNotch ? layout.notchRect.height + expandedNotchedHeaderRowHeight : layout.headerHeight
     }
 
     /// The expanded panel including its flares: header, the bots, optional caption,
@@ -495,7 +503,7 @@ public enum NotchGeometry {
     public static func expandedSize(layout: NotchLayout, agentRowCount: Int, hasMoreAgentsLine: Bool, hasCaption: Bool, actionStepLineCount: Int = 0,
                                     botRowCount: Int = 0, hasMoreBotsLine: Bool = false, botChipCount: Int = 0) -> CGSize {
         let bodyWidth = expandedBodyWidth(layout: layout, botChipCount: botChipCount)
-        var height = layout.headerHeight + expandedTopPadding(layout: layout)
+        var height = expandedHeaderBlockHeight(layout: layout) + expandedTopPadding(layout: layout)
         if botRowCount > 0 { height += botsSectionHeight(botRowCount: botRowCount, hasMoreBotsLine: hasMoreBotsLine) + sectionSpacing }
         if hasCaption { height += captionHeight + sectionSpacing }
         if actionStepLineCount > 0 { height += actionStepsHeight(lineCount: actionStepLineCount) + sectionSpacing }
@@ -554,21 +562,20 @@ public enum NotchGeometry {
         slots.notchRect = localNotch
 
         if isExpanded {
-            slots.notchKeepOutRect = CGRect(x: localNotch.minX - notchClearance, y: -notchClearance, width: localNotch.width + 2 * notchClearance,
-                                            height: localNotch.height + 2 * notchClearance)
-            let leftEdge = localNotch.minX - notchClearance
-            let rightEdge = localNotch.maxX + notchClearance
-            // One side each of the notch, as wide as the body leaves them.
-            let bodyWidth = pillSize.width - 2 * topFlareRadius
-            let sideContentWidth = max(0, (bodyWidth - localNotch.width - 2 * notchClearance) / 2 - expandedHorizontalPadding)
-            slots.headerLeft = CGRect(x: leftEdge - sideContentWidth, y: 0, width: sideContentWidth, height: headerHeight)
-            slots.headerRight = CGRect(x: rightEdge, y: 0, width: sideContentWidth, height: headerHeight)
+            // The header row is under the notch: the notch itself is the only keep-out.
+            slots.notchKeepOutRect = localNotch
+            let rowTop = localNotch.maxY
+            let innerWidth = pillSize.width - 2 * horizontalInset
+            let sideContentWidth = max(0, innerWidth / 2 - expandedHeaderLogoTitleSpacing)
+            slots.headerLeft = CGRect(x: horizontalInset, y: rowTop, width: sideContentWidth, height: expandedNotchedHeaderRowHeight)
+            slots.headerRight = CGRect(x: pillSize.width - horizontalInset - sideContentWidth, y: rowTop, width: sideContentWidth,
+                                       height: expandedNotchedHeaderRowHeight)
             if !content.botTally.isEmpty {
                 let fitted = fittedChips(chipCount: chipCount, availableWidth: sideContentWidth)
                 slots.visibleChipCount = fitted.visibleCount
                 slots.hasOverflowChip = fitted.hasOverflowChip
             }
-            let bodyTop = headerHeight + expandedTopPadding(layout: layout)
+            let bodyTop = expandedHeaderBlockHeight(layout: layout) + expandedTopPadding(layout: layout)
             slots.body = CGRect(x: horizontalInset, y: bodyTop, width: pillSize.width - 2 * horizontalInset,
                                 height: max(0, pillSize.height - bodyTop - expandedBottomPadding))
         } else {

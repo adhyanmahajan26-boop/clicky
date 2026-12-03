@@ -234,9 +234,13 @@ struct NotchDropPlanTests {
         #expect(NotchScreenMetrics.simulatedStatusItemFrames(from: "off", screenFrame: MacBookAirNotch.screen, height: 32).isEmpty)
     }
 
-    /// The expansion opens out of the drop: the collapsed drop is the top centre of the expanded panel.
-    @Test func expandedOpensFromTheDrop() {
+    /// The expansion opens out of the drop: the collapsed drop is the top centre of the expanded panel, and the
+    /// expanded header is a row under the notch too.
+    @Test func expandedOpensFromTheDrop() throws {
         for state in MacBookAirNotch.collapsedStates {
+            let expandedSlots = NotchGeometry.contentSlots(content: state.content, layout: Self.air.layout, isExpanded: true)
+            for slot in expandedSlots.namedSlots { #expect(slot.rect.minY >= 32, "\(state.name) \(slot.name) in the menu bar band") }
+            #expect(!expandedSlots.overlapsNotch, "\(state.name)")
             let collapsed = NotchGeometry.panelFrame(content: state.content, layout: Self.air.layout, isExpanded: false)
             let expanded = NotchGeometry.panelFrame(content: state.content, layout: Self.air.layout, isExpanded: true)
             #expect(abs(expanded.midX - collapsed.midX) < 0.01 && expanded.maxY == collapsed.maxY, "\(state.name)")

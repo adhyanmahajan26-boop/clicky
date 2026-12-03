@@ -372,7 +372,13 @@ public struct NotchView: View {
 
     private var expandedContent: some View {
         VStack(spacing: 0) {
-            header.frame(height: layout.headerHeight)
+            if layout.hasPhysicalNotch {
+                // The notch band stays empty black; the header is the row under the notch.
+                Spacer().frame(height: layout.headerHeight)
+                header.frame(height: NotchGeometry.expandedNotchedHeaderRowHeight)
+            } else {
+                header.frame(height: layout.headerHeight)
+            }
             Spacer().frame(height: NotchGeometry.expandedTopPadding(layout: layout))
             if !content.botLines.isEmpty {
                 // Top-aligned: the "+N more" line's spacing makes the stack a few points taller than its frame, and
@@ -405,8 +411,7 @@ public struct NotchView: View {
     @ViewBuilder
     private var header: some View {
         if layout.hasPhysicalNotch {
-            // Nothing may sit under the hardware notch or within NotchGeometry.notchClearance of it: one slot each side,
-            // and each side is clipped to its slot.
+            // The row under the notch: logo and title on the left, the chips on the right, each clipped to its slot.
             let slots = slots
             let inset = NotchGeometry.expandedHorizontalPadding + NotchGeometry.topFlareRadius
             let innerWidth = slots.pillSize.width - 2 * inset
@@ -436,7 +441,7 @@ public struct NotchView: View {
                     .offset(x: headerRight.minX - inset)
                 }
             }
-            .frame(width: innerWidth, height: layout.headerHeight, alignment: .topLeading)
+            .frame(width: innerWidth, height: NotchGeometry.expandedNotchedHeaderRowHeight, alignment: .topLeading)
         } else {
             HStack(spacing: 7) {
                 logo

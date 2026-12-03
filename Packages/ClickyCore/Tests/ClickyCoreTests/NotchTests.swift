@@ -250,12 +250,11 @@ struct NotchSlotTests {
                                     // Room for the logo and "thinking…" on the left.
                                     #expect(leftSide.width >= NotchGeometry.expandedHeaderSideMinimumContentWidth, "\(label)")
                                     #expect(leftSide.width == rightSide.width, "\(label)")
-                                    // Every row under the header starts below the notch and its clearance.
-                                    #expect(try #require(slots.body).minY >= height + NotchGeometry.notchClearance, "\(label)")
+                                    // The header row is under the notch, and every row under it below that.
+                                    #expect(leftSide.minY >= height && rightSide.minY >= height, "\(label)")
+                                    #expect(try #require(slots.body).minY >= height + NotchGeometry.expandedNotchedHeaderRowHeight, "\(label)")
                                     let bodyWidth = slots.pillSize.width - 2 * NotchGeometry.topFlareRadius
-                                    let ruleWidth = max(NotchGeometry.expandedBodyWidth,
-                                                        layout.notchRect.width + 2 * (leftSide.width + NotchGeometry.expandedHorizontalPadding) + 2 * NotchGeometry.notchClearance)
-                                    #expect(abs(bodyWidth - ruleWidth) < 0.001, "\(label)")
+                                    #expect(abs(bodyWidth - NotchGeometry.expandedBodyWidth(layout: layout, botChipCount: content.botTally.chips.count)) < 0.001, "\(label)")
                                     // Chips that are drawn fit their side.
                                     let chipsWidth = NotchGeometry.botChipsWidth(chipCount: slots.visibleChipCount + (slots.hasOverflowChip ? 1 : 0))
                                     #expect(chipsWidth <= rightSide.width + 0.001, "\(label)")
@@ -288,14 +287,14 @@ struct NotchSlotTests {
         #expect(slots.visibleChipCount >= 3 && !slots.hasOverflowChip)
     }
 
-    /// A top inset without auxiliary areas: expanded still splits left and right around the assumed notch; collapsed is the drop under it.
+    /// A top inset without auxiliary areas: expanded and collapsed both put their content under the assumed notch.
     @Test func insetWithoutAuxiliaryAreasStillSplitsLeftAndRight() throws {
         let layout = Self.layout(width: 200, height: 37, includesAuxiliaryAreas: false)
         #expect(layout.notchRect.width == NotchGeometry.assumedNotchWidth)
         let expanded = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 2), layout: layout, isExpanded: true)
         let notch = try #require(expanded.notchRect)
-        #expect(try #require(expanded.headerLeft).maxX <= notch.minX - NotchGeometry.notchClearance)
-        #expect(try #require(expanded.headerRight).minX >= notch.maxX + NotchGeometry.notchClearance)
+        #expect(try #require(expanded.headerLeft).minY >= notch.maxY)
+        #expect(try #require(expanded.headerRight).minY >= notch.maxY)
         #expect(!expanded.overlapsNotch)
         let collapsed = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 2), layout: layout, isExpanded: false)
         #expect(collapsed.panelFrame.minX == layout.notchRect.minX && collapsed.panelFrame.width == NotchGeometry.assumedNotchWidth)
