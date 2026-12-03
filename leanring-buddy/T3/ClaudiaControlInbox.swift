@@ -376,6 +376,13 @@ final class ClaudiaControlInbox {
                                  headID: command["head"] as? String, memberIDs: command["members"] as? [String] ?? [])
             BotsStore.shared.save(group)
             reply(identifier, ok: true, result: ["saved": id], error: nil)
+        case "modelPicker", "cliWatcher":
+            // The model picker and the CLI watcher, test profile only (ModelPickerTestCommands).
+            guard TheoProfile.isTest else { reply(identifier, ok: false, result: nil, error: "Test profile only."); return }
+            Task { @MainActor in
+                let result = await ModelPickerTestCommands.run(commandName, command)
+                reply(identifier, ok: true, result: result, error: nil)
+            }
         case "models":
             // Keeping models current: {action: state | check | upgrade | on | off}. `check` asks every key and Claude Code again and
             // then moves choices onto newer models; `upgrade` only moves them, from the lists already known.

@@ -231,6 +231,8 @@ public struct SeenModels: Codable, Equatable {
     /// Takes in what each source lists now. Returns the models that are new to this Mac (never on a source's first look).
     @discardableResult
     public mutating func record(group: String, models: [String], now: Date) -> [String] {
+        // An empty list (a source not read yet) isn't a first look: its first real list will be.
+        guard models.contains(where: { !$0.isEmpty }) else { return [] }
         let firstLook = !knownGroups.contains(group)
         knownGroups.insert(group)
         var fresh: [String] = []

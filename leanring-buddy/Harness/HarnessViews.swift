@@ -321,20 +321,24 @@ struct HarnessCard: View {
 
 /// Something a harness needs done in a terminal: install, sign in or sign out.
 struct HarnessTerminalTask: Identifiable {
-    enum Kind { case install, signIn, signOut }
+    enum Kind { case install, signIn, signOut, update }
     let id = UUID().uuidString
     let kind: Kind
     let info: HarnessInfo
+    /// For `.update`: the command that updates this install (ClickyCore `CLIUpdateCommand`, via `CLIWatcher`).
+    var updateCommand: String?
 
     static func install(_ info: HarnessInfo) -> HarnessTerminalTask { HarnessTerminalTask(kind: .install, info: info) }
     static func signIn(_ info: HarnessInfo) -> HarnessTerminalTask { HarnessTerminalTask(kind: .signIn, info: info) }
     static func signOut(_ info: HarnessInfo) -> HarnessTerminalTask { HarnessTerminalTask(kind: .signOut, info: info) }
+    static func update(_ info: HarnessInfo, command: String) -> HarnessTerminalTask { HarnessTerminalTask(kind: .update, info: info, updateCommand: command) }
 
     var title: String {
         switch kind {
         case .install: return "Install \(info.label)"
         case .signIn: return "Sign in to \(info.label)"
         case .signOut: return "Sign out of \(info.label)"
+        case .update: return "Update \(info.label)"
         }
     }
 
@@ -346,12 +350,13 @@ struct HarnessTerminalTask: Identifiable {
         case .install: return setup?.install ?? ""
         case .signIn: return ([binary] + (setup?.signIn ?? [])).joined(separator: " ")
         case .signOut: return ([binary] + (setup?.signOut ?? [])).joined(separator: " ")
+        case .update: return updateCommand ?? ""
         }
     }
 
     /// The command for the shell: the harness by its full path, so a PATH problem can't break it.
     func shellCommand() -> String {
-        guard kind != .install, let executable = HarnessCatalog.executable(for: info.id) else { return commandLine }
+        guard kind != .install, kind != .update, let executable = HarnessCatalog.executable(for: info.id) else { return commandLine }
         let setup = HarnessCatalog.setups[info.id]
         let arguments = kind == .signIn ? setup?.signIn ?? [] : setup?.signOut ?? []
         return ([executable.path] + arguments).map(HarnessCoding.quoted).joined(separator: " ")
@@ -445,9 +450,11 @@ final class HarnessTerminalModel: ObservableObject {
         // Already signed in, the check can't tell anything changed, so it takes the CLI's own word or its clean exit.
         case .signIn: finished = status.loggedIn == true && (!wasSignedIn || phase == .exited(0) || saysSignedIn)
         case .signOut: finished = false
+        // Updated: the CLI watcher notices the new binary and reads its models; the terminal's clean exit says it worked.
+        case .update: finished = phase == .exited(0)
         }
         guard finished else { return }
-        phase = .succeeded(status.account ?? (kind == .install ? "Installed" : "Signed in"))
+        phase = .succeeded(kind == .update ? "Updated to \(status.version ?? "the newest")" : status.account ?? (kind == .install ? "Installed" : "Signed in"))
         HarnessCenter.shared.recheck(task.info.id)
         timer?.invalidate()
         // Gemini CLI's sign-in happens inside its interactive screen, which stays open afterwards.
@@ -556,12 +563,13 @@ struct HarnessTerminalSheet: View {
         case .install: return "Runs the official installer in this terminal."
         case .signIn: return HarnessCatalog.setups[task.info.id]?.signInHint ?? "Sign in in your browser."
         case .signOut: return "Removes this Mac's sign-in for \(task.info.label)."
+        case .update: return "Runs \(task.info.label)'s own update. New models show up as soon as it finishes."
         }
     }
 
     @ViewBuilder private var stateView: some View {
         switch model.phase {
-        case .running: StatusPill(text: task.kind == .signIn ? "Waiting for sign-in" : task.kind == .install ? "Installing" : "Running", tone: task.kind == .signIn ? .warn : .checking)
+        case .running: StatusPill(text: task.kind == .signIn ? "Waiting for sign-in" : task.kind == .install ? "Installing" : task.kind == .update ? "Updating" : "Running", tone: task.kind == .signIn ? .warn : .checking)
         case .succeeded(let detail): StatusPill(text: detail, tone: .good)
         case .exited(let code): StatusPill(text: code == 0 ? "Finished" : "Exited with \(code)", tone: code == 0 ? .good : .bad)
         }

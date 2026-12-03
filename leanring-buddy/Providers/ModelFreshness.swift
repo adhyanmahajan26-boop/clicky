@@ -90,7 +90,7 @@ final class ModelFreshnessController: ObservableObject {
     // MARK: Claude Code's aliases
 
     /// Which model each Claude Code alias means today. Only with a Claude plan sign-in: on an API key the key's own list says it.
-    private func probeClaudeCodeAliases() async {
+    func probeClaudeCodeAliases() async {
         let center = HarnessCenter.shared
         guard center.status(for: "claude").loggedIn == true, !center.usesAPIKey("claude"),
               let executable = HarnessCatalog.executable(for: "claude") else { return }

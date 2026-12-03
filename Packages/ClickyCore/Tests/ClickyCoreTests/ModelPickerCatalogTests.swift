@@ -100,6 +100,9 @@ struct SeenModelsTests {
         // Installing Cursor a week later: its models aren't all "new".
         #expect(seen.record(group: "cursor", models: ["x", "y"], now: start.addingTimeInterval(day * 7)).isEmpty)
         #expect(!seen.isNew(group: "cursor", model: "x", now: start.addingTimeInterval(day * 7)))
+        // A source whose list is still empty: its first real list is its first look.
+        #expect(seen.record(group: "opencode", models: [], now: start).isEmpty)
+        #expect(seen.record(group: "opencode", models: ["m"], now: start.addingTimeInterval(day)).isEmpty)
     }
 
     @Test func roundTripsThroughDefaultsData() {

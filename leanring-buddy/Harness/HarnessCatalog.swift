@@ -736,3 +736,31 @@ final class HarnessCenter: ObservableObject {
         }
     }
 }
+
+extension HarnessCenter {
+    /// Reads one harness's model list again now (CLIWatcher, after its CLI changed on disk): Codex's cache, Cursor's and
+    /// OpenCode's own listings, and for Claude Code the aliases asked again. The other harnesses are left alone.
+    func reloadModels(for harness: String) async {
+        switch harness {
+        case "codex":
+            let codex = HarnessModels.codex()
+            if !codex.models.isEmpty, codex.models != models["codex"] { models["codex"] = codex.models; codexEfforts = codex.efforts }
+        case "cursor":
+            guard let cursor = HarnessCatalog.executable(for: "cursor") else { return }
+            let fetched = await HarnessModels.fetchCursor(executable: cursor)
+            if !fetched.isEmpty {
+                HarnessModels.writeCache(.init(fetchedAt: Date(), cursor: fetched))
+                if fetched != models["cursor"] { models["cursor"] = fetched }
+            }
+        case "opencode":
+            guard let opencode = HarnessCatalog.executable(for: "opencode") else { return }
+            let fetched = await HarnessModels.opencode(executable: opencode)
+            if !fetched.isEmpty, fetched != models["opencode"] { models["opencode"] = fetched }
+        case "claude":
+            await ModelFreshnessController.shared.probeClaudeCodeAliases()
+            useDiscoveredModels()
+        default:
+            useDiscoveredModels()
+        }
+    }
+}
