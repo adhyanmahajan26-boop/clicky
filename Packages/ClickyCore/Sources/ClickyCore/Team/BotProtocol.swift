@@ -737,3 +737,17 @@ public enum BotAwareness {
         return lines.joined(separator: " ")
     }
 }
+
+// MARK: - The owner's coding threads (Vello's own bot only)
+
+extension BotProtocol {
+    /// How Vello sends coding work into one of the owner's projects: one [THREAD:] line, a thread only when it clearly matches, never a
+    /// project or id that isn't in the block, and a question in words when it can't tell which project. The owner confirms on a card.
+    public static func codingThreadsHowTo(owner: String) -> String {
+        "When \(owner) asks for coding work in one of their projects without saying where, use the block \"\(CodingThreadIndex.blockHeading)\": " +
+            "write ONE line [THREAD: <project name> | <agent> | <thread id or \"new\"> | <the prompt to send>] and a short sentence saying where it goes. " +
+            "Pick a thread only when its title clearly matches what \(owner) asked; otherwise write \"new\". Use only a project name and thread id exactly as the block shows them, never one that isn't there. " +
+            "If you can't tell which project, ask \(owner) in words and write no line. \(OwnerName.startingSentence(owner)) confirms on a card before anything is sent, so don't say it has started. " +
+            "For work in a folder that isn't in the block, the [TELL:] line for a harness still applies."
+    }
+}
