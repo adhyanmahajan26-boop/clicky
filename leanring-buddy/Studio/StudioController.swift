@@ -61,13 +61,13 @@ final class StudioController: ObservableObject {
         static let config = "theo.studio.config"
     }
 
-    /// Remembered, so the panel is where it was left.
-    @Published var panelVisible = UserDefaults.standard.bool(forKey: Keys.panelVisible) {
-        didSet {
-            UserDefaults.standard.set(panelVisible, forKey: Keys.panelVisible)
-            refreshPreviewing()
-        }
+    /// Opened only when the owner asks (the chat header's live button or ⋯, the sidebar row), never by itself, and closed at
+    /// every launch: the chat keeps the whole window (docs/DESIGN.md › Layout).
+    @Published var panelVisible = false {
+        didSet { refreshPreviewing() }
     }
+    /// Live tiles to show, here or from the other Mac: the chat header shows a small live button with this count.
+    var liveTileCount: Int { isOn ? liveCount : (remoteView?.tiles.count ?? 0) }
     /// The tile the owner is hovering: it gets a faster picture.
     var hoveredTile: StudioTileID? {
         get { live.hoveredTile }
@@ -637,8 +637,7 @@ final class StudioController: ObservableObject {
     func holdForResearch(_ tile: StudioTileID, botID: String, note: String, app: NSRunningApplication?) {
         lastBotWork = Date()
         roster.hold(botID, tile: tile)
-        // The agents should be seen: the panel opens by itself.
-        if !panelVisible { panelVisible = true }
+        // The panel never opens by itself: the chat header shows a live button instead.
         noteResearch(tile, note: note, app: app)
     }
 
@@ -852,7 +851,6 @@ final class StudioController: ObservableObject {
     func receiveRemoteView(_ encoded: String) {
         guard !Self.isAvailable, let data = Data(base64Encoded: encoded), let view = try? JSONDecoder().decode(StudioRemoteView.self, from: data) else { return }
         remoteView = view
-        if !view.tiles.isEmpty, !panelVisible { panelVisible = true }
     }
 
     /// Whether this Mac has a Studio panel at all: its own screens once they've been turned on (they're experimental, so a Mac

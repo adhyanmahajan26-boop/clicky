@@ -399,11 +399,13 @@ struct TypingDots: View {
                 Circle().fill(DS.Colors.textTertiary).frame(width: 6, height: 6)
                     .opacity(phase ? 1 : 0.3)
                     .offset(y: phase ? -2 : 1)
-                    .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeInOut(duration: 0.55).repeatForever(autoreverses: true).delay(Double(index) * 0.14), value: phase)
+                    .animation(DS.Motion.isReduced ? nil : .easeInOut(duration: 0.55).repeatForever(autoreverses: true).delay(Double(index) * 0.14), value: phase)
             }
         }
         .frame(height: 20)
-        .onAppear { phase = true }
+        // Moves only while it can be seen, and holds still under Reduce Motion.
+        .onAppear { if !DS.Motion.isReduced { phase = true } }
+        .onDisappear { phase = false }
     }
 }
 

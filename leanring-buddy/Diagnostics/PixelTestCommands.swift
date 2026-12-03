@@ -14,6 +14,9 @@
 //  uiPixel {action: "reply", bot, text?}            a bot shown replying (text nil: stop).
 //  uiPixel {action: "botFiles", bot, text, fromOwner?}  a finished reply's [PDF:], [FILE:] and [SAVE FILE:] lines, carried out as after a turn.
 //  uiPixel {action: "memoryNote" | "memoryNoteOpen" | "memoryForget" | "suggest" | "suggestAnswer" | "smarterState", …}  SmarterBotsTestCommands.swift.
+//  uiPixel {action: "chat", bot | group, messages: [{from, text, minutesAgo}], append?}  plain messages written straight into a
+//                                                   chat, with old and new times, for the bubbles and time lines (no model runs).
+//  uiPixel {action: "windowSize", width, height}    the main window resized (clamped to its minimum), for layout checks.
 //
 
 import AppKit
@@ -121,6 +124,34 @@ enum PixelTestCommands {
             ConnectorHealth.shared.noteTurn(bot: bot, answer: text, room: bot.id)
             return ["state": store.pixelState(of: bot).state.rawValue, "failure": store.bot(bot.id)?.lastFailure?.reason ?? NSNull(),
                     "block": ConnectorHealth.shared.block(of: bot.id)?.connectorID ?? NSNull()] as [String: Any]
+        case "windowSize":
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.title == "Vello" }) else { return ["error": "No Vello window."] }
+            let width = max(window.minSize.width, command["width"] as? Double ?? 1280)
+            let height = max(window.minSize.height, command["height"] as? Double ?? 820)
+            window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - height, width: width, height: height), display: true)
+            return ["width": window.frame.width, "height": window.frame.height, "minWidth": window.minSize.width, "minHeight": window.minSize.height]
+        case "chat":
+            // Plain messages straight into a bot's or a group's chat, as if written then: no model runs.
+            let conversationID: String
+            if let groupID = command["group"] as? String {
+                guard let group = store.group(groupID) ?? store.groups.first(where: { $0.name.lowercased() == groupID.lowercased() }) else { return ["error": "No such group."] }
+                conversationID = group.roomID
+            } else {
+                guard let bot = bot() else { return ["error": "Needs bot or group."] }
+                conversationID = bot.id
+            }
+            let items = (command["messages"] as? [[String: Any]] ?? []).compactMap { entry -> BotChatMessage? in
+                guard let text = entry["text"] as? String else { return nil }
+                let from = entry["from"] as? String ?? "user"
+                let author = from == "user" ? "user" : (store.bot(from) ?? store.bots.first { $0.name.lowercased() == from.lowercased() })?.id
+                guard let author else { return nil }
+                var item = BotChatMessage(author: author, text: text)
+                item.at = Date().addingTimeInterval(-60 * ((entry["minutesAgo"] as? Double) ?? 0))
+                return item
+            }
+            let before = (command["append"] as? Bool ?? false) ? store.conversation(conversationID).messages : []
+            store.seedForTest(conversationID, messages: before + items)
+            return ["conversation": conversationID, "count": before.count + items.count]
         case "botFiles":
             // A bot's finished reply with file lines, through the same steps BotsStore.reply takes after a turn (BotFileCards.swift).
             guard let bot = bot(), let text = command["text"] as? String else { return ["error": "Needs bot and text."] }
