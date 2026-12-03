@@ -14,10 +14,11 @@
 //  edge turns red or yellow while a bot has failed or needs you. Expanded,
 //  the bots come first, most urgent first: face, name, one line, one button.
 //
-//  Beside a camera notch the collapsed pill rests as exactly the notch (all
-//  black, nothing drawn) until there is something to say, then grows sideways
-//  only as far as each side's content (NotchGeometry.wingPlan): pure black,
-//  no outline, shadow or glow, one shape with the hardware notch.
+//  Beside a camera notch the collapsed pill is the notch grown downward (the
+//  Dynamic-Island drop, NotchGeometry.dropPlan): one pure black shape the
+//  notch's own width, its content in one row centred under the camera (a
+//  slim peek at rest, a full row while there is something to say), no
+//  outline, shadow or glow, and nothing in the menu bar beside the notch.
 //
 //  The pill is black in light and dark mode, like a hardware notch; on a plain
 //  screen dark mode adds a faint edge so it still reads against a dark menu bar. The
@@ -194,9 +195,8 @@ public struct NotchView: View {
 
     private var pillShape: NotchShape {
         if isBesideCameraNotch && !isExpanded {
-            let slots = slots
-            return NotchShape(leftFlareRadius: slots.leftFlare, rightFlareRadius: slots.rightFlare,
-                              bottomCornerRadius: NotchGeometry.hardwareNotchCornerRadius)
+            // One path from the screen's top edge down: no flares, so no seam where the drop leaves the notch.
+            return NotchShape(leftFlareRadius: 0, rightFlareRadius: 0, bottomCornerRadius: NotchGeometry.dropBottomCornerRadius)
         }
         return NotchShape(topFlareRadius: NotchGeometry.topFlareRadius,
                           bottomCornerRadius: isExpanded ? NotchGeometry.expandedBottomCornerRadius : NotchGeometry.collapsedBottomCornerRadius)
@@ -230,7 +230,7 @@ public struct NotchView: View {
         ZStack(alignment: .top) {
             outline.fill(fillColor)
             if isBesideCameraNotch {
-                // No stroke of any kind: an outline around a shape wider than the notch reads as a pill behind it.
+                // No stroke of any kind: the drop is the notch itself grown down.
                 EmptyView()
             } else if isBusy {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: fixedAnimationDate != nil)) { timeline in
@@ -273,39 +273,35 @@ public struct NotchView: View {
         let chips = content.botTally.chips
         let bodySize = NotchGeometry.collapsedBodySize(layout: layout, isIdle: isIdle, botChipCount: chips.count)
         let pillSize = Self.pillSize(content: content, layout: layout, isExpanded: false)
-        let slots = slots
         return Group {
             if layout.hasPhysicalNotch {
-                // The hardware notch hides the middle: logo and bot chips in the left wing, status in the right,
-                // each in its slot, clear of the notch by NotchGeometry.notchClearance and clipped there.
-                // Resting (nothing to say), there are no slots: the pill is exactly the notch, all black.
+                // The drop: the logo, the chips and the status in one row under the camera, each in its slot.
+                let plan = NotchGeometry.dropPlan(content: content, layout: layout)
                 ZStack(alignment: .topLeading) {
-                    if let leftWing = slots.leftWing {
-                        let drawn = slots.drawnChips(of: content.botTally)
-                        HStack(spacing: NotchGeometry.botChipsLeadingGap) {
-                            logo
-                            if !drawn.chips.isEmpty || drawn.overflowBotCount > 0 {
-                                NotchBotChipsView(chips: drawn.chips, overflowBotCount: drawn.overflowBotCount)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .frame(width: leftWing.width, height: leftWing.height)
-                        .overlay(alignment: .bottom) {
-                            // Needs you / failed: a short coloured line inside the wing's bottom edge, never an outline.
-                            if let urgentEdgeColor {
-                                Rectangle().fill(urgentEdgeColor)
-                                    .frame(height: NotchGeometry.urgencyUnderlineHeight)
-                                    .padding(.bottom, 2)
-                            }
-                        }
-                        .clipped()
-                        .offset(x: leftWing.minX, y: leftWing.minY)
-                    }
-                    if let rightWing = slots.rightWing {
-                        wingStatusLabel(slots.wingStatusText)
-                            .frame(width: rightWing.width, height: rightWing.height, alignment: .leading)
+                    logo(diameter: plan.logo.width)
+                        .frame(width: plan.logo.width, height: plan.logo.height)
+                        .offset(x: plan.logo.minX, y: plan.logo.minY)
+                    if let chipsRect = plan.chips {
+                        NotchBotChipsView(chips: plan.drawnChips, overflowBotCount: plan.overflowBotCount, chipHeight: plan.chipHeight)
+                            .frame(width: chipsRect.width, height: chipsRect.height, alignment: .leading)
                             .clipped()
-                            .offset(x: rightWing.minX, y: rightWing.minY)
+                            .offset(x: chipsRect.minX, y: chipsRect.minY)
+                    }
+                    if let statusRect = plan.status {
+                        Text(plan.statusText)
+                            .font(.system(size: NotchGeometry.dropStatusFontSize))
+                            .foregroundColor(.white.opacity(0.9))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .frame(width: statusRect.width, height: statusRect.height, alignment: .leading)
+                            .clipped()
+                            .offset(x: statusRect.minX, y: statusRect.minY)
+                    }
+                    // Needs you / failed: a 2 pt line along the inside of the drop's bottom edge, never an outline.
+                    if let lineRect = plan.urgencyLine, let lane = plan.urgencyLane {
+                        Rectangle().fill(Self.color(lane.hex))
+                            .frame(width: lineRect.width, height: lineRect.height)
+                            .offset(x: lineRect.minX, y: lineRect.minY)
                     }
                 }
                 .frame(width: pillSize.width, height: pillSize.height, alignment: .topLeading)
@@ -321,7 +317,7 @@ public struct NotchView: View {
                 .padding(.horizontal, 10)
             }
         }
-        .frame(width: layout.hasPhysicalNotch ? pillSize.width : bodySize.width, height: bodySize.height)
+        .frame(width: layout.hasPhysicalNotch ? pillSize.width : bodySize.width, height: layout.hasPhysicalNotch ? pillSize.height : bodySize.height)
         .contentShape(Rectangle())
         .onTapGesture { actions.expand() }
         .accessibilityElement(children: .combine)
@@ -348,6 +344,14 @@ public struct NotchView: View {
         NotchLogoView(phase: content.phase, iconStyle: style.iconStyle, orbitingAgentCount: content.orbitingAgentIDs.count, isAnimating: content.isLogoAnimating,
                       fixedAnimationDate: fixedAnimationDate)
             .overlay(alignment: .bottomTrailing) { wakeIndicatorDot }
+    }
+
+    /// The logo at the drop's size (11 pt peek, 16 pt showing): no glow, so nothing spills outside its slot.
+    private func logo(diameter: CGFloat) -> some View {
+        NotchLogoView(phase: content.phase, iconStyle: style.iconStyle, orbitingAgentCount: content.orbitingAgentIDs.count, isAnimating: content.isLogoAnimating,
+                      fixedAnimationDate: fixedAnimationDate, frameDiameter: diameter, sparkDiameter: diameter * 0.86,
+                      miniDiameter: diameter * 0.2, orbitRadius: diameter * 0.36, showsGlow: false)
+            .overlay(alignment: .bottomTrailing) { wakeIndicatorDot.scaleEffect(diameter < 14 ? 0.7 : 1, anchor: .bottomTrailing) }
     }
 
     /// P7: a small dot on the logo while the wake word is armed (red while paused).
@@ -587,11 +591,13 @@ struct NotchLogoView: View {
     let orbitingAgentCount: Int
     let isAnimating: Bool
     let fixedAnimationDate: Date?
-
-    static let frameDiameter: CGFloat = 26
-    static let sparkDiameter: CGFloat = 14
-    static let miniDiameter: CGFloat = 5
-    static let orbitRadius: CGFloat = 10
+    /// Sizes: the defaults are the plain screen's and the expanded header's; the drop passes smaller ones.
+    var frameDiameter: CGFloat = 26
+    var sparkDiameter: CGFloat = 14
+    var miniDiameter: CGFloat = 5
+    var orbitRadius: CGFloat = 10
+    /// The spark's soft glow (off in the drop, where everything stays inside its slot).
+    var showsGlow = true
 
     var body: some View {
         Group {
@@ -604,7 +610,7 @@ struct NotchLogoView: View {
                 }
             }
         }
-        .frame(width: Self.frameDiameter, height: Self.frameDiameter)
+        .frame(width: frameDiameter, height: frameDiameter)
     }
 
     private func drawing(seconds: Double) -> some View {
@@ -623,15 +629,15 @@ struct NotchLogoView: View {
             CompanionIconShape(style: iconStyle)
                 .fill(LinearGradient(colors: gradient.count > 1 ? gradient : gradient + gradient,
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: Self.sparkDiameter, height: Self.sparkDiameter)
+                .frame(width: sparkDiameter, height: sparkDiameter)
                 .rotationEffect(.degrees(spinDegrees))
                 .scaleEffect(pulseScale)
-                .shadow(color: glow.opacity(phase == .idle ? 0.35 : 0.8), radius: phase == .idle ? 2 : 4)
+                .shadow(color: showsGlow ? glow.opacity(phase == .idle ? 0.35 : 0.8) : .clear, radius: showsGlow ? (phase == .idle ? 2 : 4) : 0)
             ForEach(0..<visibleMiniCount, id: \.self) { miniIndex in
                 CompanionIconShape(style: iconStyle)
                     .fill(Color(cgColor: CompanionIconStyle.color(iconStyle.miniHex)))
-                    .frame(width: Self.miniDiameter, height: Self.miniDiameter)
-                    .offset(x: Self.orbitRadius)
+                    .frame(width: miniDiameter, height: miniDiameter)
+                    .offset(x: orbitRadius)
                     .rotationEffect(.degrees(-90 + Double(miniIndex) * 360 / Double(visibleMiniCount)))
             }
             .rotationEffect(.degrees(orbitDegrees))
@@ -646,6 +652,8 @@ struct NotchBotChipsView: View {
     let chips: [NotchBotChip]
     /// Bots in the lanes whose chips didn't fit: drawn as one "+N" chip after the others (0: none).
     var overflowBotCount: Int = 0
+    /// 16 pt; the drop's peek row passes 14.
+    var chipHeight: CGFloat = 16
 
     var body: some View {
         HStack(spacing: NotchGeometry.botChipSpacing) {
@@ -662,7 +670,7 @@ struct NotchBotChipsView: View {
                         .lineLimit(1)
                         .fixedSize()
                 }
-                .frame(width: NotchGeometry.botChipWidth, height: 16)
+                .frame(width: NotchGeometry.botChipWidth, height: chipHeight)
                 .background(Capsule().fill(laneColor.opacity(0.2)))
                 .accessibilityLabel(chip.lane == .needsYou && chip.count == 1 ? "1 needs you" : "\(chip.count) \(chip.lane.countWord)")
             }
@@ -673,7 +681,7 @@ struct NotchBotChipsView: View {
                     .foregroundColor(.white.opacity(0.8))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .frame(width: NotchGeometry.botChipWidth, height: 16)
+                    .frame(width: NotchGeometry.botChipWidth, height: chipHeight)
                     .background(Capsule().fill(Color.white.opacity(0.14)))
                     .accessibilityLabel("\(overflowBotCount) more")
             }

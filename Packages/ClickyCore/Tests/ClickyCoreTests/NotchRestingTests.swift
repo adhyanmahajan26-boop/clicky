@@ -6,7 +6,8 @@ import Testing
 
 /// The MacBook Air the owner looked at (read from it running build 202612031024, Dark mode): 1470 × 956, top inset 32,
 /// auxiliary areas x 0…646 and 825…1470 (the notch is 646…825, 179 × 32), status items starting at 869, 917, 951, 989,
-/// 1029, 1065, 1098. The shipped pill sat at 560…911 there: 351 pt of black bar over the notch and the first status item.
+/// 1029, 1065, 1098. Build 202612031024 drew a 351 pt bar across the notch ("behind the notch"); build 202612031253
+/// rested as exactly the notch ("hides behind the notch"). The drop puts the content under the camera, inside the notch's width.
 enum MacBookAirNotch {
     static let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
     static let notchRect = CGRect(x: 646, y: 924, width: 179, height: 32)
@@ -18,12 +19,9 @@ enum MacBookAirNotch {
     static let metrics = NotchScreenMetrics(screenFrame: screen, safeAreaTopInset: 32,
                                             auxiliaryTopLeftArea: CGRect(x: 0, y: 924, width: 646, height: 32),
                                             auxiliaryTopRightArea: CGRect(x: 825, y: 924, width: 645, height: 32), menuBarHeight: 32)
-    /// The Air's layout with the free widths the app reads from its window list.
-    static var layout: NotchLayout {
-        let layout = NotchGeometry.layout(for: metrics)
-        let free = NotchGeometry.freeWidths(notchRect: layout.notchRect, statusItemFrames: statusItemFrames)
-        return layout.withFreeWidths(left: free.left, right: free.right)
-    }
+    static var layout: NotchLayout { NotchGeometry.layout(for: metrics) }
+    /// The three status items the test profile simulates (869, 917, 951).
+    static var simulatedStatusItemFrames: [CGRect] { Array(statusItemFrames.prefix(3)) }
 
     static func board(needs: Int = 0, failed: Int = 0, working: Int = 0, ready: Int = 0) -> NotchBots.Board {
         var lines: [NotchBotLine] = []
@@ -45,14 +43,21 @@ enum MacBookAirNotch {
         return content
     }
 
+    static var restingStates: [(name: String, content: NotchContent)] {
+        [("rest-5ready", content(board: board(ready: 5))), ("rest-nobots", NotchContent())]
+    }
+
     /// The picture states, shared by the pixel test and the proof pictures.
     static var showingStates: [(name: String, content: NotchContent)] {
         [("thinking", content(.thinking, status: "thinking…", board: board(ready: 5))),
          ("listening-long", content(.listening, status: "listening for what to do next…", board: board(ready: 5))),
          ("2needs-1failed", content(board: board(needs: 2, failed: 1, ready: 2))),
          ("needs-thinking", content(.thinking, status: "thinking…", board: board(needs: 1, ready: 4))),
+         ("3working", content(board: board(working: 3))),
          ("working-helpers", content(orbiting: ["w1", "w2"], board: board(working: 1, ready: 2)))]
     }
+
+    static var collapsedStates: [(name: String, content: NotchContent)] { restingStates + showingStates }
 }
 
 struct NotchRestingRuleTests {
@@ -90,162 +95,180 @@ struct NotchRestingRuleTests {
     }
 }
 
-struct NotchWingPlanTests {
-    static let roomy = NotchSlotTests.layout(width: 200, height: 37)
+struct NotchDropPlanTests {
+    static let air = MacBookAirNotch.self
 
-    @Test func restingIsExactlyTheNotch() {
-        for layout in [Self.roomy, MacBookAirNotch.layout] {
-            let content = MacBookAirNotch.content(board: MacBookAirNotch.board(ready: 5))
-            let slots = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: false)
-            #expect(slots.isResting)
-            #expect(slots.panelFrame == layout.notchRect)
-            #expect(slots.pillSize == layout.notchRect.size)
-            #expect(slots.leftWing == nil && slots.rightWing == nil && slots.leftFlare == 0 && slots.rightFlare == 0)
-        }
-    }
-
-    @Test func eachSideOnlyAsWideAsItsContent() throws {
-        let layout = Self.roomy
+    /// Every slot of a collapsed drop, in global x and pill-local y.
+    static func check(_ slots: NotchContentSlots, layout: NotchLayout, label: String) {
         let notch = layout.notchRect
-        // Chips, no status: a left wing only; the black ends flush at the notch's right edge.
-        let chipsOnly = NotchGeometry.contentSlots(content: MacBookAirNotch.content(board: MacBookAirNotch.board(needs: 2, failed: 1)), layout: layout, isExpanded: false)
-        #expect(chipsOnly.rightWing == nil && chipsOnly.rightFlare == 0)
-        #expect(chipsOnly.panelFrame.maxX == notch.maxX)
-        let expectedLeft = NotchGeometry.notchClearance + NotchGeometry.logoFrameWidth + NotchGeometry.wingOuterPadding
-            + NotchGeometry.botChipsLeadingGap + NotchGeometry.botChipsWidth(chipCount: 2)
-        #expect(chipsOnly.panelFrame.minX == notch.minX - expectedLeft - NotchGeometry.topFlareRadius)
-        // Thinking with no bots: the logo on the left, "thinking…" on the right, each its own width.
-        let thinking = NotchGeometry.contentSlots(content: MacBookAirNotch.content(.thinking, status: "thinking…"), layout: layout, isExpanded: false)
-        let left = try #require(thinking.leftWing), right = try #require(thinking.rightWing)
-        #expect(left.width == NotchGeometry.logoFrameWidth)
-        #expect(abs(right.width - NotchGeometry.estimatedStatusWidth("thinking…")) < 0.001)
-        #expect(thinking.wingStatusText == "thinking…")
-        #expect(thinking.panelFrame.maxX == notch.maxX + NotchGeometry.notchClearance + right.width + NotchGeometry.wingOuterPadding + NotchGeometry.topFlareRadius)
-        #expect(!thinking.overlapsNotch && !chipsOnly.overlapsNotch)
+        // The drop is exactly the notch's x-extent, flush with the top, a row taller.
+        #expect(slots.panelFrame.minX == notch.minX && slots.panelFrame.width == notch.width, "\(label) \(slots.panelFrame)")
+        #expect(slots.panelFrame.maxY == layout.screenFrame.maxY, "\(label)")
+        #expect(slots.rowHeight == (slots.isResting ? 16 : 24), "\(label)")
+        #expect(slots.panelFrame.height == notch.height + slots.rowHeight, "\(label)")
+        #expect(slots.headerLeft == nil && slots.headerRight == nil, "\(label)")
+        for slot in slots.namedSlots {
+            let globalMinX = slots.panelFrame.minX + slot.rect.minX, globalMaxX = slots.panelFrame.minX + slot.rect.maxX
+            #expect(globalMinX >= notch.minX - 0.001 && globalMaxX <= notch.maxX + 0.001, "\(label) \(slot.name) \(slot.rect)")
+            #expect(slot.rect.minY >= notch.height - 0.001, "\(label) \(slot.name) above the notch's bottom: \(slot.rect)")
+            #expect(slot.rect.maxY <= slots.pillSize.height + 0.001, "\(label) \(slot.name) below the drop")
+            if slot.name != "dropUrgencyLine" {
+                // 10 pt side padding.
+                #expect(slot.rect.minX >= NotchGeometry.dropSidePadding - 0.001 && slot.rect.maxX <= notch.width - NotchGeometry.dropSidePadding + 0.001,
+                        "\(label) \(slot.name) inside the padding")
+            }
+        }
+        #expect(!slots.overlapsNotch, "\(label)")
+        #expect(slots.dropLogo != nil, "\(label): the logo always shows")
     }
 
-    @Test func statusIsShortenedAtTheTailThenDropped() {
-        let width = NotchGeometry.statusCharacterWidth
-        #expect(NotchGeometry.fittedStatusText("thinking…", availableWidth: 9 * width) == "thinking…")
-        #expect(NotchGeometry.fittedStatusText("listening for what to do next…", availableWidth: 8 * width) == "listeni…")
-        #expect(NotchGeometry.fittedStatusText("a b c d", availableWidth: 5 * width) == "a b…")
-        #expect(NotchGeometry.fittedStatusText("thinking…", availableWidth: 4 * width) == "thi…")
-        #expect(NotchGeometry.fittedStatusText("thinking…", availableWidth: 4 * width - 0.5) == nil)
+    @Test func restIsThePeekRowWithTheLogoAndTheReadyCount() throws {
+        let layout = Self.air.layout
+        let fiveReady = Self.air.content(board: Self.air.board(ready: 5))
+        let slots = NotchGeometry.contentSlots(content: fiveReady, layout: layout, isExpanded: false)
+        #expect(slots.isResting && slots.rowHeight == NotchGeometry.dropPeekRowHeight)
+        #expect(slots.panelFrame == CGRect(x: 646, y: 956 - 48, width: 179, height: 48))
+        #expect(try #require(slots.dropLogo).width == NotchGeometry.dropPeekLogoSize)
+        #expect(slots.dropChips != nil && slots.dropStatus == nil && slots.dropUrgencyLine == nil)
+        let drawn = slots.drawnChips(of: fiveReady.botTally)
+        #expect(drawn.chips.map(\.lane) == [.ready] && drawn.chips.first?.count == 5)
+        Self.check(slots, layout: layout, label: "rest 5 ready")
+        // No bots at all: the logo alone, still the peek row.
+        let empty = NotchGeometry.contentSlots(content: NotchContent(), layout: layout, isExpanded: false)
+        #expect(empty.isResting && empty.rowHeight == 16 && empty.dropChips == nil && empty.dropLogo != nil)
+        Self.check(empty, layout: layout, label: "rest no bots")
+        // The board's words ("5 bots ready") are never drawn in the drop: the chip says it.
+        #expect(slots.dropStatusText.isEmpty)
+    }
+
+    @Test func showingIsTheFullRow() throws {
+        for state in MacBookAirNotch.showingStates {
+            let slots = NotchGeometry.contentSlots(content: state.content, layout: Self.air.layout, isExpanded: false)
+            #expect(!slots.isResting && slots.rowHeight == NotchGeometry.dropShowingRowHeight, "\(state.name)")
+            #expect(try #require(slots.dropLogo).width == NotchGeometry.dropShowingLogoSize, "\(state.name)")
+            Self.check(slots, layout: Self.air.layout, label: state.name)
+        }
+        let thinking = NotchGeometry.contentSlots(content: Self.air.content(.thinking, status: "thinking…", board: Self.air.board(ready: 5)),
+                                                  layout: Self.air.layout, isExpanded: false)
+        #expect(thinking.dropStatusText == "thinking…")
+        let long = NotchGeometry.contentSlots(content: Self.air.content(.listening, status: "listening for what to do next…", board: Self.air.board(ready: 5)),
+                                              layout: Self.air.layout, isExpanded: false)
+        #expect(long.dropStatusText.hasSuffix("…") && long.dropStatusText.count >= NotchGeometry.minimumStatusCharacters + 1)
+        #expect(long.dropStatusText.hasPrefix("listening"))
+        let urgent = NotchGeometry.contentSlots(content: Self.air.content(board: Self.air.board(needs: 2, failed: 1, ready: 2)),
+                                                layout: Self.air.layout, isExpanded: false)
+        let line = try #require(urgent.dropUrgencyLine)
+        #expect(line.height == 2 && line.maxY == urgent.pillSize.height && line.minX == NotchGeometry.dropBottomCornerRadius)
+        #expect(urgent.drawnChips(of: Self.air.content(board: Self.air.board(needs: 2, failed: 1, ready: 2)).botTally).chips.map(\.lane)
+            == [.needsYou, .failed, .ready])
+    }
+
+    @Test func statusIsMeasuredShortenedAtTheTailThenDropped() {
+        let full = NotchGeometry.statusTextWidth("thinking…")
+        #expect(full > 30 && full < 80)
+        #expect(NotchGeometry.fittedStatusText("thinking…", availableWidth: full) == "thinking…")
+        let cut = NotchGeometry.fittedStatusText("listening for what to do next…", availableWidth: 70)
+        #expect(cut?.hasPrefix("listen") == true && cut?.hasSuffix("…") == true)
+        #expect(NotchGeometry.statusTextWidth(cut ?? "") <= 70)
+        // Fewer than four characters would fit: dropped.
+        #expect(NotchGeometry.fittedStatusText("thinking…", availableWidth: NotchGeometry.statusTextWidth("thin…") - 1) == nil)
+        #expect(NotchGeometry.fittedStatusText("thinking…", availableWidth: NotchGeometry.statusTextWidth("thin…")) == "thin…")
         #expect(NotchGeometry.fittedStatusText("", availableWidth: 300) == nil)
     }
 
-    @Test func freeWidthsFromTheStatusItems() {
-        let free = NotchGeometry.freeWidths(notchRect: MacBookAirNotch.notchRect, statusItemFrames: MacBookAirNotch.statusItemFrames)
-        #expect(free.right == 44)
-        #expect(free.left == nil)
-        #expect(free.nearestRightItem == CGRect(x: 869, y: 924, width: 48, height: 32))
-        // A status item left of the notch, or the app's menus, limit the left side.
-        let withLeft = NotchGeometry.freeWidths(notchRect: MacBookAirNotch.notchRect, statusItemFrames: [CGRect(x: 540, y: 924, width: 30, height: 32)],
-                                                appMenuMaxX: 500)
-        #expect(withLeft.left == 76 && withLeft.right == nil)
-        #expect(NotchGeometry.freeWidths(notchRect: MacBookAirNotch.notchRect, statusItemFrames: []).right == nil)
+    /// Notch widths 140…260, heights 32/37/38, 0–12 bots across the lanes, idle/thinking/listening/long caption:
+    /// every slot inside the notch's width and under it, the group centred under the camera, nothing beside the notch.
+    @Test func sweepEveryNotchAndState() throws {
+        let widths: [CGFloat] = Array(stride(from: CGFloat(140), through: 260, by: 10)) + [179, 185, 188, 224]
+        let phases: [(String, NotchCompanionPhase, String)] = [("idle", .idle, ""), ("thinking", .thinking, "thinking…"),
+                                                               ("listening", .listening, "listening…"),
+                                                               ("caption", .speaking, "The middle one wins on battery by about two hours")]
+        let boards: [(Int, Int, Int, Int)] = [(0, 0, 0, 0), (0, 0, 0, 5), (1, 0, 0, 0), (2, 1, 0, 2), (0, 0, 3, 0), (1, 1, 1, 1), (3, 3, 3, 3), (4, 2, 3, 3), (0, 12, 0, 0)]
+        var checked = 0
+        for width in widths {
+            for height in [CGFloat(32), 37, 38] {
+                let layout = NotchSlotTests.layout(width: width, height: height)
+                for (phaseName, phase, status) in phases {
+                    for (needs, failed, working, ready) in boards {
+                        let content = Self.air.content(phase, status: status, board: Self.air.board(needs: needs, failed: failed, working: working, ready: ready))
+                        let slots = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: false)
+                        let label = "\(width)x\(height) \(phaseName) n\(needs) f\(failed) w\(working) r\(ready)"
+                        Self.check(slots, layout: layout, label: label)
+                        let plan = NotchGeometry.dropPlan(content: content, layout: layout)
+                        #expect(abs(plan.contentGroup.midX - width / 2) <= 0.5, "\(label): group centre \(plan.contentGroup.midX)")
+                        if !plan.statusText.isEmpty && plan.statusText != status {
+                            #expect(plan.statusText.hasSuffix("…") && plan.statusText.count >= NotchGeometry.minimumStatusCharacters + 1, "\(label)")
+                        }
+                        // Every urgent lane is drawn or counted in "+N".
+                        let urgentBots = needs + failed + working
+                        let drawn = slots.drawnChips(of: content.botTally)
+                        let drawnUrgent = drawn.chips.filter { $0.lane != .ready }.reduce(0) { $0 + $1.count }
+                        #expect(drawnUrgent + drawn.overflowBotCount == urgentBots, "\(label)")
+                        checked += 1
+                    }
+                }
+            }
+        }
+        #expect(checked == widths.count * 3 * phases.count * boards.count)
+    }
+
+    /// A notch too narrow for the three urgent chips: they become a chip and "+N", never pushed outside the drop.
+    @Test func narrowNotchTrimsChipsToPlusN() {
+        let layout = NotchLayout(notchRect: CGRect(x: 650, y: 950, width: 100, height: 32), hasPhysicalNotch: true,
+                                 screenFrame: CGRect(x: 0, y: 0, width: 1400, height: 982))
+        let content = Self.air.content(.thinking, status: "thinking…", board: Self.air.board(needs: 2, failed: 1, working: 3))
+        let slots = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: false)
+        #expect(slots.visibleChipCount == 1 && slots.hasOverflowChip)
+        let drawn = slots.drawnChips(of: content.botTally)
+        #expect(drawn.chips.first?.lane == .needsYou && drawn.overflowBotCount == 4)
+        #expect(slots.dropStatus == nil)
+        Self.check(slots, layout: layout, label: "100 wide")
     }
 
     @Test func simulatedStatusItems() {
         let air = NotchScreenMetrics.simulatedStatusItemFrames(from: NotchScreenMetrics.defaultSimulatedStatusItems, screenFrame: MacBookAirNotch.screen, height: 32)
         #expect(air.map(\.minX) == [869, 917, 951])
         #expect(air.map(\.width) == [48, 34, NotchScreenMetrics.simulatedLastStatusItemWidth])
-        // On a wider screen they keep their place relative to its centre (where the simulated notch is).
         let wide = NotchScreenMetrics.simulatedStatusItemFrames(from: "869", screenFrame: CGRect(x: 0, y: 0, width: 2560, height: 1440), height: 32)
         #expect(wide.map(\.minX) == [869 + 545])
         #expect(NotchScreenMetrics.simulatedStatusItemFrames(from: "off", screenFrame: MacBookAirNotch.screen, height: 32).isEmpty)
     }
 
-    /// The first status item anywhere from 0 to 200 pt right of the notch (and an app menu 0 to 200 pt left of it):
-    /// no collapsed wing, top flare included, ever comes within the gap of it.
-    @Test func freeWidthLimitsAreNeverExceeded() {
-        let base = NotchGeometry.layout(for: MacBookAirNotch.metrics)
-        var checkedCount = 0
-        for distance in stride(from: CGFloat(0), through: 200, by: 1) {
-            let layout = base.withFreeWidths(left: distance, right: distance)
-            for state in MacBookAirNotch.showingStates {
-                let plan = NotchGeometry.wingPlan(content: state.content, layout: layout)
-                let limit = max(0, distance - NotchGeometry.menuBarItemGap)
-                #expect(plan.rightWingWidth + plan.rightFlare <= limit + 0.001, "\(state.name) at \(distance): right \(plan.rightWingWidth)")
-                #expect(plan.leftWingWidth + plan.leftFlare <= limit + 0.001, "\(state.name) at \(distance): left \(plan.leftWingWidth)")
-                let slots = NotchGeometry.contentSlots(content: state.content, layout: layout, isExpanded: false)
-                #expect(!slots.overlapsNotch, "\(state.name) at \(distance)")
-                #expect(slots.panelFrame.maxX <= base.notchRect.maxX + limit + 0.001, "\(state.name) at \(distance)")
-                if let rightWing = slots.rightWing {
-                    // A shown status always keeps at least three characters and its ellipsis.
-                    #expect(slots.wingStatusText.count >= NotchGeometry.minimumStatusCharacters, "\(state.name) at \(distance)")
-                    #expect(rightWing.width + 0.001 >= NotchGeometry.estimatedStatusWidth(slots.wingStatusText))
-                }
-                checkedCount += 1
-            }
+    /// The expansion opens out of the drop: the collapsed drop is the top centre of the expanded panel.
+    @Test func expandedOpensFromTheDrop() {
+        for state in MacBookAirNotch.collapsedStates {
+            let collapsed = NotchGeometry.panelFrame(content: state.content, layout: Self.air.layout, isExpanded: false)
+            let expanded = NotchGeometry.panelFrame(content: state.content, layout: Self.air.layout, isExpanded: true)
+            #expect(abs(expanded.midX - collapsed.midX) < 0.01 && expanded.maxY == collapsed.maxY, "\(state.name)")
+            #expect(expanded.minX < collapsed.minX && expanded.maxX > collapsed.maxX && expanded.minY < collapsed.minY, "\(state.name)")
         }
-        #expect(checkedCount == 201 * MacBookAirNotch.showingStates.count)
     }
 
-    /// The Air exactly: 44 pt from the notch to its first status item, so at most 38 pt of right wing; "thinking…"
-    /// doesn't fit even shortened and is dropped (the spinning logo carries it); resting is the notch itself.
-    @Test func theMacBookAirCase() throws {
-        let layout = MacBookAirNotch.layout
-        #expect(layout.notchRect == MacBookAirNotch.notchRect)
-        #expect(layout.freeWidthRightOfNotch == 44)
-        let resting = NotchGeometry.contentSlots(content: MacBookAirNotch.content(board: MacBookAirNotch.board(ready: 5)), layout: layout, isExpanded: false)
-        #expect(resting.panelFrame == CGRect(x: 646, y: 924, width: 179, height: 32))
-        for state in MacBookAirNotch.showingStates {
-            let slots = NotchGeometry.contentSlots(content: state.content, layout: layout, isExpanded: false)
-            #expect(slots.panelFrame.maxX <= 869 - NotchGeometry.menuBarItemGap, "\(state.name) \(slots.panelFrame)")
-            #expect(slots.panelFrame.maxX - layout.notchRect.maxX <= 38, "\(state.name)")
-            #expect(slots.rightWing == nil, "\(state.name): no status fits in 38 pt")
-            #expect(slots.leftWing != nil, "\(state.name): the logo always shows")
-        }
-        let urgent = NotchGeometry.contentSlots(content: MacBookAirNotch.content(board: MacBookAirNotch.board(needs: 2, failed: 1, ready: 2)), layout: layout, isExpanded: false)
-        #expect(urgent.visibleChipCount == 2 && !urgent.hasOverflowChip)
-        #expect(urgent.panelFrame == CGRect(x: 543, y: 924, width: 282, height: 32))
-        // With no status items read (nil limit), the status shows in full.
-        let unlimited = NotchGeometry.contentSlots(content: MacBookAirNotch.content(.thinking, status: "thinking…"),
-                                                   layout: NotchGeometry.layout(for: MacBookAirNotch.metrics), isExpanded: false)
-        #expect(unlimited.wingStatusText == "thinking…")
-    }
-
-    /// The plain screen keeps today's pill: the wing plan isn't used there.
+    /// The plain screen keeps today's pill: the drop isn't used there.
     @Test func plainScreenIsUntouched() {
         let layout = NotchGeometry.layout(for: NotchGeometryTests.ultrawide)
         let content = MacBookAirNotch.content(board: MacBookAirNotch.board(ready: 5))
         #expect(NotchGeometry.pillSize(content: content, layout: layout, isExpanded: false)
             == NotchGeometry.collapsedSize(layout: layout, isIdle: false, botChipCount: 1))
         #expect(NotchGeometry.panelFrame(content: content, layout: layout, isExpanded: false).midX == layout.notchRect.midX)
+        let slots = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: false)
+        #expect(slots.dropLogo == nil && slots.rowHeight == 0)
     }
 }
 
-/// The drawing itself on the Air's geometry, every pixel checked. The pill is rendered offscreen at its panel frame on a
-/// dark desktop colour (no menu bar, no notch painted): resting, nothing at all may differ from the background outside
-/// the notch; showing, nothing outside the pill's frame, nothing over a status item, and inside the pill every pixel
-/// outside the content slots is pure black (#000), with only the shape's antialiased rim allowed to blend black into the
-/// background. That is what proves there is no outline of any kind, and no glow or shadow.
+/// The drawing itself on the Air's geometry (179 × 32 notch, status items at 869, 917, 951), dark and light, through
+/// NotchSimulationRender with the hardware notch painted on top: compared pixel by pixel with the same canvas without the
+/// pill. In the menu bar band nothing outside the notch differs (nothing beside the notch, ever); below it, only the drop
+/// differs; inside the drop every pixel outside the content slots is pure black (the straight edges sit on pixel
+/// boundaries, so only the two bottom corners may blend black into the background, never brighter than it): no outline,
+/// glow or shadow. At rest the logo and the ready chip are visible.
 @MainActor
-struct NotchRestingPixelTests {
-    static let background = (red: 31, green: 33, blue: 43)
-    static let canvasWidth: CGFloat = 640
+struct NotchDropPixelTests {
     static let scale: CGFloat = 2
 
-    static func render(content: NotchContent, layout: NotchLayout) throws -> (bitmap: NSBitmapImageRep, canvasMinX: CGFloat, slots: NotchContentSlots) {
-        let slots = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: false)
-        let canvasMinX = layout.notchRect.midX - canvasWidth / 2
-        let backgroundColor = Color(red: Double(background.red) / 255, green: Double(background.green) / 255, blue: Double(background.blue) / 255)
-        let view = ZStack(alignment: .topLeading) {
-            backgroundColor
-            NotchView(content: content, layout: layout, isExpanded: false, actions: .inert, fixedAnimationDate: Date(timeIntervalSinceReferenceDate: 0))
-                .frame(width: slots.pillSize.width, height: slots.pillSize.height)
-                .offset(x: slots.panelFrame.minX - canvasMinX)
-        }
-        .frame(width: canvasWidth, height: 48, alignment: .topLeading)
-        .environment(\.colorScheme, .dark)
-        var image: CGImage?
-        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = scale
-            image = renderer.cgImage
-        }
-        return (NSBitmapImageRep(cgImage: try #require(image)), canvasMinX, slots)
+    static func bitmap(_ data: Data?) throws -> NSBitmapImageRep {
+        let pngData = try #require(data)
+        return try #require(NSBitmapImageRep(data: pngData))
     }
 
     static func channels(_ bitmap: NSBitmapImageRep, _ pixelX: Int, _ pixelY: Int) -> (red: Int, green: Int, blue: Int) {
@@ -254,90 +277,90 @@ struct NotchRestingPixelTests {
         return (pixel[0], pixel[1], pixel[2])
     }
 
-    static func isBackground(_ color: (red: Int, green: Int, blue: Int)) -> Bool {
-        abs(color.red - background.red) <= 1 && abs(color.green - background.green) <= 1 && abs(color.blue - background.blue) <= 1
+    struct Findings {
+        var besideNotch = 0, outsideDrop = 0, notBlack = 0, brighterCorner = 0
+        var logoLit = 0, chipsLit = 0
+        var firstNotBlack: CGPoint?
     }
 
-    @Test func restingDrawsNothingOutsideTheNotch() throws {
-        for content in [NotchContent(), MacBookAirNotch.content(board: MacBookAirNotch.board(ready: 5))] {
-            let (bitmap, canvasMinX, slots) = try Self.render(content: content, layout: MacBookAirNotch.layout)
-            #expect(slots.isResting)
-            let notchLocal = MacBookAirNotch.notchRect.offsetBy(dx: -canvasMinX, dy: 0)
-            var strayCount = 0
-            var blackInsideCount = 0
-            for pixelY in 0..<bitmap.pixelsHigh {
-                for pixelX in 0..<bitmap.pixelsWide {
-                    let point = CGPoint(x: (CGFloat(pixelX) + 0.5) / Self.scale, y: (CGFloat(pixelY) + 0.5) / Self.scale)
-                    let color = Self.channels(bitmap, pixelX, pixelY)
-                    if CGRect(x: notchLocal.minX, y: 0, width: notchLocal.width, height: notchLocal.height).contains(point) {
-                        if color == (0, 0, 0) { blackInsideCount += 1 }
-                    } else if !Self.isBackground(color) {
-                        strayCount += 1
+    static func examine(content: NotchContent, isDark: Bool) throws -> (Findings, NotchContentSlots) {
+        let layout = MacBookAirNotch.layout
+        let items = MacBookAirNotch.simulatedStatusItemFrames
+        let withPill = try bitmap(NotchSimulationRender.pngData(content: content, layout: layout, isExpanded: false, scale: scale,
+                                                               statusItemFrames: items, isDark: isDark))
+        let without = try bitmap(NotchSimulationRender.pngData(content: content, layout: layout, isExpanded: false, scale: scale,
+                                                              statusItemFrames: items, isDark: isDark, drawsPill: false))
+        #expect(withPill.pixelsWide == without.pixelsWide && withPill.pixelsHigh == without.pixelsHigh)
+        let slots = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: false)
+        let canvasWidth = CGFloat(withPill.pixelsWide) / scale
+        let canvasMinX = layout.notchRect.midX - canvasWidth / 2
+        let notch = CGRect(x: layout.notchRect.minX - canvasMinX, y: 0, width: layout.notchRect.width, height: layout.notchRect.height)
+        let drop = CGRect(x: slots.panelFrame.minX - canvasMinX, y: 0, width: slots.panelFrame.width, height: slots.panelFrame.height)
+        let slotRects = slots.namedSlots.map { (name: $0.name, rect: $0.rect.offsetBy(dx: drop.minX, dy: 0)) }
+        let corner = NotchGeometry.dropBottomCornerRadius
+        var findings = Findings()
+        for pixelY in 0..<withPill.pixelsHigh {
+            for pixelX in 0..<withPill.pixelsWide {
+                let point = CGPoint(x: (CGFloat(pixelX) + 0.5) / scale, y: (CGFloat(pixelY) + 0.5) / scale)
+                if notch.contains(point) { continue }
+                let color = channels(withPill, pixelX, pixelY), background = channels(without, pixelX, pixelY)
+                let same = abs(color.red - background.red) <= 1 && abs(color.green - background.green) <= 1 && abs(color.blue - background.blue) <= 1
+                if point.y < notch.height {
+                    if !same { findings.besideNotch += 1 }
+                    continue
+                }
+                guard drop.contains(point) else {
+                    if !same { findings.outsideDrop += 1 }
+                    continue
+                }
+                if let slot = slotRects.first(where: { $0.rect.contains(point) }) {
+                    if color != (0, 0, 0) {
+                        if slot.name == "dropLogo" { findings.logoLit += 1 }
+                        if slot.name == "dropChips" { findings.chipsLit += 1 }
                     }
+                    continue
+                }
+                let inBottomCorner = point.y > drop.maxY - corner && (point.x < drop.minX + corner || point.x > drop.maxX - corner)
+                if inBottomCorner {
+                    if color.red > background.red + 1 || color.green > background.green + 1 || color.blue > background.blue + 1 { findings.brighterCorner += 1 }
+                } else if color != (0, 0, 0) {
+                    findings.notBlack += 1
+                    if findings.firstNotBlack == nil { findings.firstNotBlack = point }
                 }
             }
-            #expect(strayCount == 0, "\(strayCount) pixels drawn outside the notch while resting")
-            // And the notch itself is the black pill (most of it; the rounded corners blend).
-            #expect(blackInsideCount > Int(notchLocal.width * notchLocal.height * Self.scale * Self.scale * 0.95))
+        }
+        return (findings, slots)
+    }
+
+    @Test func dropDrawsOnlyUnderTheNotchAndIsPureBlack() throws {
+        for state in MacBookAirNotch.collapsedStates {
+            for isDark in [true, false] {
+                let (findings, slots) = try Self.examine(content: state.content, isDark: isDark)
+                let label = "\(state.name) \(isDark ? "dark" : "light")"
+                #expect(findings.besideNotch == 0, "\(label): \(findings.besideNotch) pixels changed in the menu bar beside the notch")
+                #expect(findings.outsideDrop == 0, "\(label): \(findings.outsideDrop) pixels changed outside the drop")
+                #expect(findings.notBlack == 0, "\(label): \(findings.notBlack) drop pixels not pure black outside the slots, first at \(String(describing: findings.firstNotBlack))")
+                #expect(findings.brighterCorner == 0, "\(label): \(findings.brighterCorner) corner pixels brighter than the background (an outline or glow)")
+                #expect(findings.logoLit > 10, "\(label): the logo isn't visible (\(findings.logoLit) lit pixels)")
+                if slots.dropChips != nil { #expect(findings.chipsLit > 10, "\(label): the chips aren't visible") }
+            }
         }
     }
 
-    @Test func showingStaysInsideItsWingsBlackAndOffTheStatusItems() throws {
-        let layouts: [(String, NotchLayout)] = [("air", MacBookAirNotch.layout), ("roomy", NotchSlotTests.layout(width: 200, height: 37))]
-        for (layoutName, layout) in layouts {
-            for state in MacBookAirNotch.showingStates {
-                let (bitmap, canvasMinX, slots) = try Self.render(content: state.content, layout: layout)
-                #expect(!slots.isResting)
-                let label = "\(layoutName) \(state.name)"
-                // Canvas points: x from the canvas's left edge, y down from the screen's top edge.
-                let pill = CGRect(x: slots.panelFrame.minX - canvasMinX, y: 0, width: slots.panelFrame.width, height: slots.panelFrame.height)
-                let pillLocalSlots = slots.namedSlots.map { $0.rect.offsetBy(dx: pill.minX, dy: 0) }
-                let statusItems = layoutName == "air" ? MacBookAirNotch.statusItemFrames.map { CGRect(x: $0.minX - canvasMinX, y: 0, width: $0.width, height: $0.height) } : []
-                // The rim where the shape's edge is antialiased: the body's sides and bottom, the bottom corners, the flares.
-                let bodyMinX = pill.minX + slots.leftFlare, bodyMaxX = pill.maxX - slots.rightFlare
-                let corner = NotchGeometry.hardwareNotchCornerRadius
-                func isRim(_ point: CGPoint) -> Bool {
-                    if point.x < bodyMinX + 1 || point.x > bodyMaxX - 1 || point.y > pill.maxY - 1 { return true }
-                    if point.y > pill.maxY - corner - 1 && (point.x < bodyMinX + corner + 1 || point.x > bodyMaxX - corner - 1) { return true }
-                    return point.y < NotchGeometry.topFlareRadius + 1 && (point.x < bodyMinX + 1 || point.x > bodyMaxX - 1)
-                }
-                var outsideCount = 0, overStatusItemCount = 0, notBlackCount = 0, brighterRimCount = 0
-                var firstNotBlack: CGPoint?
-                for pixelY in 0..<bitmap.pixelsHigh {
-                    for pixelX in 0..<bitmap.pixelsWide {
-                        let point = CGPoint(x: (CGFloat(pixelX) + 0.5) / Self.scale, y: (CGFloat(pixelY) + 0.5) / Self.scale)
-                        let color = Self.channels(bitmap, pixelX, pixelY)
-                        let isBackground = Self.isBackground(color)
-                        if !pill.contains(point) {
-                            if !isBackground { outsideCount += 1 }
-                            continue
-                        }
-                        if statusItems.contains(where: { $0.contains(point) }), !isBackground { overStatusItemCount += 1 }
-                        if pillLocalSlots.contains(where: { $0.contains(point) }) { continue }
-                        if isRim(point) {
-                            // Black blended into the background only: never brighter than the background in any channel.
-                            if color.red > Self.background.red + 1 || color.green > Self.background.green + 1 || color.blue > Self.background.blue + 1 {
-                                brighterRimCount += 1
-                            }
-                        } else if color != (0, 0, 0) {
-                            notBlackCount += 1
-                            if firstNotBlack == nil { firstNotBlack = point }
-                        }
-                    }
-                }
-                #expect(outsideCount == 0, "\(label): \(outsideCount) pixels outside the wings and notch")
-                #expect(overStatusItemCount == 0, "\(label): \(overStatusItemCount) pixels over a status item")
-                #expect(notBlackCount == 0, "\(label): \(notBlackCount) pixels not pure black outside the slots, first at \(String(describing: firstNotBlack))")
-                #expect(brighterRimCount == 0, "\(label): \(brighterRimCount) rim pixels brighter than the background (an outline or glow)")
-            }
+    /// At rest the drop is not empty: the logo and the ready chip are lit.
+    @Test func restShowsTheLogoAndTheReadyChip() throws {
+        for isDark in [true, false] {
+            let (findings, slots) = try Self.examine(content: MacBookAirNotch.content(board: MacBookAirNotch.board(ready: 5)), isDark: isDark)
+            #expect(slots.isResting && slots.dropChips != nil)
+            #expect(findings.logoLit > 20 && findings.chipsLit > 40, "logo \(findings.logoLit), chips \(findings.chipsLit)")
         }
     }
 }
 
-/// The proof pictures for the Air (the AFTER set; the BEFORE set comes from the shipped code): the render with the black
-/// notch painted on top, and the x-ray (notch see-through red, the clearance dashed yellow, the panel frame dashed cyan),
-/// dark and light, with the Air's status items on the menu bar. Written to NOTCH_PROOF_DIR when set, else
-/// ~/Library/Logs/Clicky/renders/notch-sim/.
+/// The proof pictures for the Air (the AFTER set; the BEFORE set comes from the starting code 37776bc): the render with
+/// the black notch and its camera dot painted on top, and the x-ray (notch see-through red, the clearance dashed yellow,
+/// the panel frame dashed cyan), dark and light, with the Air's simulated status items. Written to NOTCH_PROOF_DIR when
+/// set, else ~/Library/Logs/Clicky/renders/notch-sim/.
 @MainActor
 struct NotchAirProofPictureTests {
     static var outputDirectory: URL {
@@ -348,25 +371,16 @@ struct NotchAirProofPictureTests {
     @Test func writesTheAirPictures() throws {
         try FileManager.default.createDirectory(at: Self.outputDirectory, withIntermediateDirectories: true)
         let air = MacBookAirNotch.self
-        let states: [(name: String, content: NotchContent, isExpanded: Bool)] = [
-            ("resting-5ready", air.content(board: air.board(ready: 5)), false),
-            ("thinking", air.content(.thinking, status: "thinking…", board: air.board(ready: 5)), false),
-            ("listening-long", air.content(.listening, status: "listening for what to do next…", board: air.board(ready: 5)), false),
-            ("2needs-1failed", air.content(board: air.board(needs: 2, failed: 1, ready: 2)), false),
-            ("needs-thinking", air.content(.thinking, status: "thinking…", board: air.board(needs: 1, ready: 4)), false),
+        let states: [(name: String, content: NotchContent, isExpanded: Bool)] = MacBookAirNotch.collapsedStates.map { ($0.name, $0.content, false) } + [
             ("expanded-2bots", NotchSimulationRender.sampleContent(isBusy: false, botCount: 2), true),
             ("expanded-6bots", NotchSimulationRender.sampleContent(isBusy: false, botCount: 6), true)
         ]
-        // Also a roomy MacBook (no status item near the notch), where the status shows in its right wing.
-        let roomy = NotchSlotTests.layout(width: 200, height: 37)
-        for (layoutName, layout, statusItems) in [("air", air.layout, air.statusItemFrames), ("roomy", roomy, [CGRect]())] {
-            for state in states where layoutName == "air" || !state.isExpanded {
-                for isDark in [true, false] {
-                    for isXRay in [false, true] {
-                        let data = try #require(NotchSimulationRender.pngData(content: state.content, layout: layout, isExpanded: state.isExpanded,
-                                                                              isXRay: isXRay, statusItemFrames: statusItems, isDark: isDark))
-                        try data.write(to: Self.outputDirectory.appendingPathComponent("after-\(layoutName)-\(state.name)-\(isDark ? "dark" : "light")\(isXRay ? "-xray" : "").png"))
-                    }
+        for state in states {
+            for isDark in [true, false] {
+                for isXRay in [false, true] {
+                    let data = try #require(NotchSimulationRender.pngData(content: state.content, layout: air.layout, isExpanded: state.isExpanded,
+                                                                          isXRay: isXRay, statusItemFrames: air.simulatedStatusItemFrames, isDark: isDark))
+                    try data.write(to: Self.outputDirectory.appendingPathComponent("after-\(state.name)-\(isDark ? "dark" : "light")\(isXRay ? "-xray" : "").png"))
                 }
             }
         }

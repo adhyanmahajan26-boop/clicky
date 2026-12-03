@@ -31,13 +31,11 @@ struct NotchGeometryTests {
         let layout = NotchGeometry.layout(for: metrics)
         #expect(layout.hasPhysicalNotch)
         #expect(layout.notchRect == CGRect(x: 662, y: 950, width: 188, height: 32))
-        // Wings on both sides for the logo and the status.
+        // The drop: the notch's own width, a peek row (idle) or a full row below it.
         let collapsed = NotchGeometry.collapsedSize(layout: layout)
-        // Wide enough for a status while busy, and slim while idle.
         #expect(layout.wingWidth == NotchGeometry.physicalNotchWingWidth)
-        #expect(NotchGeometry.collapsedSize(layout: layout, isIdle: true).width == 188 + 2 * NotchGeometry.idleWingWidth + 2 * NotchGeometry.topFlareRadius)
-        #expect(collapsed.width == 188 + 2 * layout.wingWidth + 2 * NotchGeometry.topFlareRadius)
-        #expect(collapsed.height == 32)
+        #expect(NotchGeometry.collapsedSize(layout: layout, isIdle: true) == CGSize(width: 188, height: 32 + NotchGeometry.dropPeekRowHeight))
+        #expect(collapsed == CGSize(width: 188, height: 32 + NotchGeometry.dropShowingRowHeight))
         let frame = NotchGeometry.panelFrame(layout: layout, size: collapsed)
         #expect(frame.midX == layout.notchRect.midX)
         #expect(frame.maxY == 982)
@@ -50,8 +48,8 @@ struct NotchGeometryTests {
         #expect(layout.hasPhysicalNotch)
         #expect(layout.notchRect == CGRect(x: 646, y: 945, width: NotchGeometry.assumedNotchWidth, height: 37))
         let collapsed = NotchGeometry.collapsedSize(layout: layout)
-        #expect(collapsed.height >= 37)
-        #expect(collapsed.width > layout.notchRect.width + 2 * NotchGeometry.notchClearance)
+        #expect(collapsed.height > 37)
+        #expect(collapsed.width == layout.notchRect.width)
     }
 
     @Test func virtualNotchFollowsTheDisplaysProportionsAndMenuBar() {
@@ -241,9 +239,8 @@ struct NotchSlotTests {
                                     #expect(slots.panelFrame.minX < layout.notchRect.minX - NotchGeometry.notchClearance, "\(label)")
                                     #expect(slots.panelFrame.maxX > layout.notchRect.maxX + NotchGeometry.notchClearance, "\(label)")
                                 } else {
-                                    // Collapsed: each side grows past the notch only when it has a slot, else ends flush with it.
-                                    #expect((slots.leftWing != nil) == (slots.panelFrame.minX < layout.notchRect.minX - 0.5), "\(label)")
-                                    #expect((slots.rightWing != nil) == (slots.panelFrame.maxX > layout.notchRect.maxX + 0.5), "\(label)")
+                                    // Collapsed: the drop, exactly the notch's x-extent.
+                                    #expect(slots.panelFrame.minX == layout.notchRect.minX && slots.panelFrame.maxX == layout.notchRect.maxX, "\(label)")
                                 }
                                 // Every slot is inside the pill.
                                 let pill = CGRect(origin: .zero, size: slots.pillSize)
@@ -262,24 +259,12 @@ struct NotchSlotTests {
                                     // Chips that are drawn fit their side.
                                     let chipsWidth = NotchGeometry.botChipsWidth(chipCount: slots.visibleChipCount + (slots.hasOverflowChip ? 1 : 0))
                                     #expect(chipsWidth <= rightSide.width + 0.001, "\(label)")
-                                } else if slots.isResting {
-                                    // Nothing to say (no bots, or ready ones only): exactly the notch, nothing drawn.
-                                    #expect(!isBusy && (botCount == 0), "\(label)")
-                                    #expect(slots.panelFrame == layout.notchRect, "\(label)")
-                                    #expect(slots.leftWing == nil && slots.rightWing == nil, "\(label)")
                                 } else {
-                                    let leftWing = try #require(slots.leftWing)
-                                    #expect(leftWing.width >= NotchGeometry.logoFrameWidth, "\(label)")
-                                    if let rightWing = slots.rightWing {
-                                        // The right wing is the status's own width, not the left's.
-                                        #expect(isBusy, "\(label): only the companion's status makes a right wing")
-                                        #expect(abs(rightWing.width - NotchGeometry.estimatedStatusWidth(slots.wingStatusText)) < 0.001, "\(label)")
-                                    } else {
-                                        #expect(!isBusy, "\(label): a status this short always fits a 1512-wide menu bar")
-                                    }
-                                    let chipsWidth = NotchGeometry.botChipsWidth(chipCount: slots.visibleChipCount + (slots.hasOverflowChip ? 1 : 0))
-                                    let leftContentWidth = NotchGeometry.logoFrameWidth + (chipsWidth > 0 ? NotchGeometry.botChipsLeadingGap + chipsWidth : 0)
-                                    #expect(leftContentWidth <= leftWing.width + 0.001, "\(label)")
+                                    // The drop: every slot under the notch, the peek row only with nothing to say.
+                                    #expect(slots.isResting == (!isBusy && botCount == 0), "\(label)")
+                                    #expect(slots.pillSize.height == height + (slots.isResting ? 16 : 24), "\(label)")
+                                    for slot in slots.namedSlots { #expect(slot.rect.minY >= height, "\(label) \(slot.name)") }
+                                    #expect(slots.dropLogo != nil, "\(label)")
                                 }
                                 checkedCount += 1
                             }
@@ -291,31 +276,31 @@ struct NotchSlotTests {
         #expect(checkedCount == 6 * 3 * 2 * 7 * 2 * 2)
     }
 
-    /// The slots really are left and right of the notch, hugging the clearance.
-    @Test func wingsSitOnEitherSideOfTheNotch() throws {
+    /// The content really is under the notch, centred on it.
+    @Test func dropContentSitsUnderTheNotch() throws {
         let layout = Self.layout(width: 200, height: 37)
         let slots = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 6), layout: layout, isExpanded: false)
         let notch = try #require(slots.notchRect)
-        #expect(notch.width == 200 && notch.height == 37 && notch.minY == 0)
-        #expect(try #require(slots.leftWing).maxX == notch.minX - NotchGeometry.notchClearance)
-        #expect(try #require(slots.rightWing).minX == notch.maxX + NotchGeometry.notchClearance)
-        // The three lanes that aren't "ready" fit beside the logo on a 1512-wide screen (the ready chip is for the expanded panel).
-        #expect(slots.visibleChipCount == 3 && !slots.hasOverflowChip)
+        #expect(notch == CGRect(x: 0, y: 0, width: 200, height: 37))
+        let logo = try #require(slots.dropLogo)
+        #expect(logo.minY >= 37 && logo.minX >= NotchGeometry.dropSidePadding)
+        // The three lanes that aren't "ready" fit, then the status; the ready chip only if room is left.
+        #expect(slots.visibleChipCount >= 3 && !slots.hasOverflowChip)
     }
 
-    /// The old fallback: a top inset without auxiliary areas still splits left and right around a notch.
+    /// A top inset without auxiliary areas: expanded still splits left and right around the assumed notch; collapsed is the drop under it.
     @Test func insetWithoutAuxiliaryAreasStillSplitsLeftAndRight() throws {
         let layout = Self.layout(width: 200, height: 37, includesAuxiliaryAreas: false)
         #expect(layout.notchRect.width == NotchGeometry.assumedNotchWidth)
-        for isExpanded in [false, true] {
-            let slots = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 2), layout: layout, isExpanded: isExpanded)
-            let left = try #require(isExpanded ? slots.headerLeft : slots.leftWing)
-            let right = try #require(isExpanded ? slots.headerRight : slots.rightWing)
-            let notch = try #require(slots.notchRect)
-            #expect(left.maxX <= notch.minX - NotchGeometry.notchClearance)
-            #expect(right.minX >= notch.maxX + NotchGeometry.notchClearance)
-            #expect(!slots.overlapsNotch)
-        }
+        let expanded = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 2), layout: layout, isExpanded: true)
+        let notch = try #require(expanded.notchRect)
+        #expect(try #require(expanded.headerLeft).maxX <= notch.minX - NotchGeometry.notchClearance)
+        #expect(try #require(expanded.headerRight).minX >= notch.maxX + NotchGeometry.notchClearance)
+        #expect(!expanded.overlapsNotch)
+        let collapsed = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 2), layout: layout, isExpanded: false)
+        #expect(collapsed.panelFrame.minX == layout.notchRect.minX && collapsed.panelFrame.width == NotchGeometry.assumedNotchWidth)
+        let collapsedLogo = try #require(collapsed.dropLogo)
+        #expect(!collapsed.overlapsNotch && collapsedLogo.minY >= 37)
     }
 
     /// On a narrow screen the chips are trimmed to a few plus "+N", never pushed under the notch.
@@ -324,23 +309,16 @@ struct NotchSlotTests {
         let layout = Self.layout(width: 200, height: 32, screen: narrowScreen)
         #expect(layout.maximumWingWidth == 100)
         let content = Self.content(isBusy: false, botCount: 6)
+        // Collapsed, the drop doesn't depend on the screen's width: all four lanes fit under a 200 pt notch.
         let collapsed = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: false)
-        #expect(collapsed.visibleChipCount == 1)
-        #expect(collapsed.hasOverflowChip)
-        #expect(!collapsed.overlapsNotch)
+        #expect(collapsed.visibleChipCount == 4 && !collapsed.hasOverflowChip && !collapsed.overlapsNotch)
         let drawn = collapsed.drawnChips(of: content.botTally)
-        #expect(drawn.chips.count == collapsed.visibleChipCount)
-        // The ready bot is left out of the collapsed pill beside a notch, chips and "+N" alike.
-        #expect(drawn.chips.reduce(0) { $0 + $1.count } + drawn.overflowBotCount == 5)
+        #expect(drawn.chips.reduce(0) { $0 + $1.count } + drawn.overflowBotCount == 6)
         let expanded = NotchGeometry.contentSlots(content: content, layout: layout, isExpanded: true)
         #expect(!expanded.overlapsNotch)
         let drawnWidth = NotchGeometry.botChipsWidth(chipCount: expanded.visibleChipCount + (expanded.hasOverflowChip ? 1 : 0))
         let headerRight = try #require(expanded.headerRight)
         #expect(drawnWidth <= headerRight.width + 0.001)
-        // Narrower still, not even the count fits beside the logo: nothing is drawn rather than drawn under the notch.
-        let tiny = Self.layout(width: 200, height: 32, screen: CGRect(x: 0, y: 0, width: 420, height: 400))
-        let tinySlots = NotchGeometry.contentSlots(content: content, layout: tiny, isExpanded: false)
-        #expect(tinySlots.visibleChipCount == 0 && !tinySlots.hasOverflowChip && !tinySlots.overlapsNotch)
     }
 
     @Test func fittedChipsKeepsAPlaceForTheCount() {
@@ -357,7 +335,7 @@ struct NotchSlotTests {
         let layout = NotchGeometry.layout(for: NotchGeometryTests.ultrawide)
         #expect(!layout.hasPhysicalNotch)
         let collapsed = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 3), layout: layout, isExpanded: false)
-        #expect(collapsed.leftWing == nil && collapsed.rightWing == nil && collapsed.notchRect == nil && !collapsed.overlapsNotch)
+        #expect(collapsed.dropLogo == nil && collapsed.dropChips == nil && collapsed.notchRect == nil && !collapsed.overlapsNotch)
         #expect(collapsed.pillSize == NotchGeometry.collapsedSize(layout: layout, isIdle: false, botChipCount: 3))
         let expanded = NotchGeometry.contentSlots(content: Self.content(isBusy: true, botCount: 3), layout: layout, isExpanded: true)
         #expect(expanded.pillSize.width == NotchGeometry.expandedBodyWidth + 2 * NotchGeometry.topFlareRadius)
@@ -668,28 +646,11 @@ struct NotchBotBoardTests {
         #expect(NotchGeometry.botChipsWidth(chipCount: 9) == NotchGeometry.botChipsWidth(chipCount: 4))
     }
 
-    @Test func chipsWidenBothWingsOfARealNotchSoItStaysCentred() {
+    /// Beside a real notch the chips never widen anything: the drop stays the notch's width and only grows down.
+    @Test func chipsNeverWidenTheDrop() {
         let layout = NotchLayout.sample(hasPhysicalNotch: true)
-        let wing = NotchGeometry.collapsedWingWidth(layout: layout, isIdle: false, botChipCount: 3)
-        #expect(wing == NotchGeometry.notchClearance + NotchGeometry.logoFrameWidth + NotchGeometry.botChipsLeadingGap
-            + NotchGeometry.botChipsWidth(chipCount: 3) + NotchGeometry.wingOuterPadding)
-        #expect(wing > layout.wingWidth)
-        #expect(wing <= layout.maximumWingWidth)
-        let size = NotchGeometry.collapsedSize(layout: layout, isIdle: false, botChipCount: 3)
-        #expect(size.width == layout.notchRect.width + 2 * wing + 2 * NotchGeometry.topFlareRadius)
-        let frame = NotchGeometry.panelFrame(layout: layout, size: size)
-        #expect(frame.midX == layout.notchRect.midX)
-        // Idle with nothing going on stays slim.
-        #expect(NotchGeometry.collapsedWingWidth(layout: layout, isIdle: true, botChipCount: 0) == NotchGeometry.idleWingWidth)
-    }
-
-    @Test func aNarrowMenuBarCapsTheWings() {
-        let metrics = NotchScreenMetrics(screenFrame: CGRect(x: 0, y: 0, width: 600, height: 400), safeAreaTopInset: 32,
-                                         auxiliaryTopLeftArea: CGRect(x: 0, y: 368, width: 200, height: 32),
-                                         auxiliaryTopRightArea: CGRect(x: 400, y: 368, width: 200, height: 32))
-        let layout = NotchGeometry.layout(for: metrics)
-        #expect(layout.maximumWingWidth == 100)
-        #expect(NotchGeometry.collapsedWingWidth(layout: layout, isIdle: false, botChipCount: 3) == 100)
+        #expect(NotchGeometry.collapsedSize(layout: layout, isIdle: false, botChipCount: 3).width == layout.notchRect.width)
+        #expect(NotchGeometry.collapsedSize(layout: layout, isIdle: true, botChipCount: 0).width == layout.notchRect.width)
     }
 
     @Test func expandedPanelMakesRoomForTheBots() {

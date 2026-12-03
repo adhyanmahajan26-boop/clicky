@@ -17,8 +17,10 @@ public final class NotchPanel: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
-    /// One above the menu bar and its status items (mainMenu is 24, statusBar 25: an item at the same level could
-    /// draw over the pill's wings), below the cursor overlay (screenSaver) so the companion spark still draws over it.
+    /// One above the menu bar and its status items (mainMenu is 24, statusBar 25). The collapsed drop never touches the
+    /// menu bar beside the notch, so `.statusBar` would do for it; the +1 is for the expanded panel, whose header row
+    /// spans the menu bar on both sides of the notch and must not have a status item drawn over it. Below the cursor
+    /// overlay (screenSaver) so the companion spark still draws over it.
     public static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
 
     public static func collectionBehavior(showsOverFullScreenApps: Bool) -> NSWindow.CollectionBehavior {

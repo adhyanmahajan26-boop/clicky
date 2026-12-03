@@ -6,7 +6,8 @@
 //  The pill's own view is rendered offscreen (ImageRenderer: no window, no
 //  screen capture) on a menu bar strip, and a black notch, with ~9 pt bottom
 //  corners, is painted over it exactly where the hardware notch would sit.
-//  Whatever the black shape covers is what a notched Mac hides. The x-ray
+//  Whatever the black shape covers is what a notched Mac hides; a small grey
+//  camera dot marks it, so the notch reads apart from the drop. The x-ray
 //  variant paints the notch see-through red instead, with the clearance the
 //  layout keeps around it outlined, so content under it is visible.
 //  Used by the test-profile `uiPixel notchSim` command and the render tests.
@@ -20,6 +21,8 @@ import SwiftUI
 public enum NotchSimulationRender {
     /// The bottom corners of the drawn notch (the hardware's are about this round).
     public static let notchBottomCornerRadius: CGFloat = NotchGeometry.hardwareNotchCornerRadius
+    /// The grey camera dot painted in the middle of the notch (not in the x-ray).
+    public static let cameraDotDiameter: CGFloat = 6
 
     /// Bot names for sample boards.
     private static let sampleBotNames = ["Researcher", "Builder", "Ledger", "Scout", "Editor", "Planner", "Writer", "Tester", "Mailer", "Analyst"]
@@ -72,11 +75,12 @@ public enum NotchSimulationRender {
     /// misses the notch can be drawn with the real one over it. `statusItemFrames` (global x) are painted as light glyph
     /// boxes on the menu bar, under the pill like the real ones (one level below it), so any overlap shows. `isDark`: the
     /// menu bar and desktop of Dark mode (the pill is black in both). `pillFrameOverride`: where the pill goes instead of
-    /// the current layout rules (the BEFORE pictures pass the shipped code's frame).
+    /// the current layout rules (the BEFORE pictures pass the shipped code's frame). `drawsPill` false: the same canvas
+    /// without the pill (the pixel tests compare against it).
     public static func pngData(content: NotchContent, layout: NotchLayout, isExpanded: Bool, style: NotchStyle = .default,
                                actions: NotchActions = .inert, hardwareNotchRect: CGRect? = nil, isXRay: Bool = false,
                                clearance: CGFloat = 8, scale: CGFloat = 2, statusItemFrames: [CGRect] = [], isDark: Bool = false,
-                               pillFrameOverride: CGRect? = nil) -> Data? {
+                               pillFrameOverride: CGRect? = nil, showsCameraDot: Bool = true, drawsPill: Bool = true) -> Data? {
         let panelFrame = pillFrameOverride ?? NotchGeometry.panelFrame(content: content, layout: layout, isExpanded: isExpanded)
         let pillSize = panelFrame.size
         let paintedNotchRect = hardwareNotchRect ?? (layout.hasPhysicalNotch ? layout.notchRect : nil)
@@ -99,10 +103,12 @@ public enum NotchSimulationRender {
                     .frame(width: itemFrame.width, height: menuBarHeight)
                     .offset(x: itemFrame.minX - canvasMinX)
             }
-            NotchView(content: content, layout: layout, isExpanded: isExpanded, actions: actions,
-                      fixedAnimationDate: Date(timeIntervalSinceReferenceDate: 0), style: style)
-                .frame(width: pillSize.width, height: pillSize.height)
-                .offset(x: panelFrame.minX - canvasMinX)
+            if drawsPill {
+                NotchView(content: content, layout: layout, isExpanded: isExpanded, actions: actions,
+                          fixedAnimationDate: Date(timeIntervalSinceReferenceDate: 0), style: style)
+                    .frame(width: pillSize.width, height: pillSize.height)
+                    .offset(x: panelFrame.minX - canvasMinX)
+            }
             if paintedNotchRect != nil {
                 if isXRay {
                     Rectangle()
@@ -123,6 +129,13 @@ public enum NotchSimulationRender {
                         .fill(Color.black)
                         .frame(width: notchRect.width, height: notchRect.height)
                         .offset(x: notchRect.minX - canvasMinX)
+                    if showsCameraDot {
+                        // The camera, so a viewer can tell the hardware notch from the drop under it.
+                        Circle()
+                            .fill(Color(white: 0.32))
+                            .frame(width: cameraDotDiameter, height: cameraDotDiameter)
+                            .offset(x: notchRect.midX - canvasMinX - cameraDotDiameter / 2, y: notchRect.height / 2 - cameraDotDiameter / 2)
+                    }
                 }
             }
         }
