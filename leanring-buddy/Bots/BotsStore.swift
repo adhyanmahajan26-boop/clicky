@@ -2547,6 +2547,7 @@ extension BotsStore {
         let prompt = (bot.owner == nil ? BotPrompts.awarenessNote(for: bot, room: bot.id) : "") +
             (firstTurn ? BotPrompts.firstMessage(bot: bot, team: bots, text: text) : text) +
             "\n\n(This is a scheduled run of a routine \(BotPrompts.ownerName) set up; do the job now and report briefly. \(RoutineQuiet.howTo(owner: BotPrompts.ownerName)))" +
+            (routine.lookAhead == true ? "\n\n" + lookAheadPrompt(for: bot) : "") +
             (bot.owner == nil && !bot.primary ? "\n\n(\(BotPrompts.reachNote(for: bot)))" : "")
         ownerSpoke(in: bot.id)
         let routineMessageID = conversationRecord.messages.last?.id

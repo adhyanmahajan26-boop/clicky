@@ -71,6 +71,7 @@ struct BotInspector: View {
                     }
                     apps(bot)
                     schedules(bot)
+                    BotLookAheadSection(store: store, botID: bot.id)
                     BotPrivateThreadsList(store: store, botID: bot.id)
                     if !bot.primary {
                         if bot.owner == nil {

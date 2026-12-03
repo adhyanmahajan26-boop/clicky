@@ -8,6 +8,8 @@ GET  /v1/models            "stand-in-model", and three that play thinking models
                            (only the closing tag, as when the template put the opening one in the prompt), and
                            "stand-in-reasoner" sends its thinking as reasoning_content. All three end with a
                            [TELL: Vello: …] line, which a call with any bot but Vello's own must never speak.
+                           For the job-bots test: "stand-in-haiku" and "stand-in-sonnet" answer as the plain one does,
+                           "stand-in-quiet" answers [SILENT] and "stand-in-proposer" a look-ahead proposal with one [CHOOSE:] card.
 POST /v1/chat/completions  streamed (SSE) or not. Each request body is saved to <record-folder>/<n>.json (the key is never
                            saved: only whether an Authorization header came). When the request offers a tool named
                            echo__echo and no tool answer is in the messages yet, it asks for that tool once; otherwise it
@@ -32,6 +34,15 @@ SUGGESTIONS = {
     "SCRIPT-SUGGEST": "Got it, Acme renewals are annual from now on.\n\n[SUGGEST: Default Acme renewals to annual? | Treat every Acme renewal as annual unless told otherwise.]",
     "SCRIPT-PERMISSION": "Understood.\n\n[SUGGEST: Send renewal emails yourself? | Send renewal emails to clients without asking for approval.]",
     "SCRIPT-ROUTINE": "Checked the renewals.\n\n[SUGGEST: List Globex first? | List Globex renewals first in every summary.]",
+}
+# Plain models named like Claude's families, so a ready-made team's "haiku" and "sonnet" find one here.
+PLAIN = ["stand-in-haiku", "stand-in-sonnet"]
+# For the job-bots test (Tools/tests/job_bots.py): models that answer a routine run the two ways a look-ahead run may.
+SCRIPTED = {
+    "stand-in-quiet": "[SILENT]",
+    "stand-in-proposer": "Three of your accounts renew next month, so I pulled their usage and drafted renewal notes in renewal-drafts.md. "
+                         "Nothing has been sent.\n[CHOOSE: What should I do next? | Review the drafts: open renewal-drafts.md | "
+                         "Run health checks: on the three accounts | Not now: leave it for today]",
 }
 
 
@@ -72,7 +83,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.rstrip("/").endswith("/models"):
-            return self.send_json(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in [MODEL] + THINKERS]})
+            return self.send_json(200, {"object": "list", "data": [{"id": m, "object": "model"} for m in [MODEL] + THINKERS + list(SCRIPTED) + PLAIN]})
         self.send_json(404, {"error": {"message": "not here"}})
 
     def do_POST(self):
@@ -87,6 +98,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         answers = tool_answers(body)
         wants_tool = TOOL in tool_names(body) and not answers
         text = "Stand-in here." + ("".join(" " + a for a in answers) if answers else "")
+        if body.get("model") in SCRIPTED and not wants_tool:
+            text = SCRIPTED[body.get("model")]
         call = {"id": "call_stranger_1", "type": "function", "function": {"name": TOOL, "arguments": json.dumps({"text": "hello stranger"})}}
         asked = last_user_text(body)
         if "SCRIPT-REMEMBER" in asked:

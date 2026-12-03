@@ -162,6 +162,7 @@ struct RoutinesScreen: View {
             if let note = store.routinesElsewhereNote {
                 Text(note).font(.system(size: 12)).foregroundColor(DS.Colors.textSecondary).padding(.horizontal, 24).padding(.bottom, 12)
             }
+            LookAheadRoutinesRow(store: store)
             Divider().overlay(DS.Colors.hover)
             ScrollView {
                 if store.routines.isEmpty {
@@ -221,6 +222,7 @@ struct RoutineList: View {
                             Text(store.targetName(routine.target)).font(.system(size: 10.5, weight: .medium)).foregroundColor(DS.Colors.accentText)
                                 .padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(DS.Colors.accent.opacity(0.15)))
                         }
+                        if routine.lookAhead == true { LookAheadLabel() }
                         if routine.paused {
                             Text("Paused").font(.system(size: 10.5, weight: .semibold)).foregroundColor(DS.Colors.textTertiary)
                         }
