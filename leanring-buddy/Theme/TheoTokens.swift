@@ -34,6 +34,10 @@ enum DS {
         static let textOnAccent = dynamic { NSColor(hex: TheoPalette.onAccent(accentID, dark: $0)) }
         /// A switch's track when on. The accent, unless it's too pale to show the switch's white knob.
         static let switchTint = dynamic { NSColor(hex: TheoPalette.switchTint(accentID, dark: $0)) }
+        /// A bot's chat bubble: the card colour on black; a soft grey on the light page, where white would vanish.
+        static let botBubble = dynamic { dark in
+            dark ? NSColor(hex: TheoPalette.black.card.hex, alpha: TheoPalette.black.card.alpha) : NSColor(hex: 0x000000, alpha: 0.05)
+        }
         /// The accent: the primary button, focus ring, send, live dots and the one detail on an icon.
         static let accent = dynamic { NSColor(hex: TheoPalette.accent(accentID, dark: $0)) }
         /// The accent as words and small marks, dark enough to read on a light page.

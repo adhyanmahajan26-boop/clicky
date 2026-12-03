@@ -15,6 +15,7 @@
 //  uiPixel {action: "botFiles", bot, text, fromOwner?}  a finished reply's [PDF:], [FILE:] and [SAVE FILE:] lines, carried out as after a turn.
 //  uiPixel {action: "chat", bot | group, messages: [{from, text, minutesAgo}], append?}  plain messages written straight into a
 //                                                   chat, with old and new times, for the bubbles and time lines (no model runs).
+//  uiPixel {action: "windowSize", width, height}    the main window resized (clamped to its minimum), for layout checks.
 //
 
 import AppKit
@@ -122,6 +123,12 @@ enum PixelTestCommands {
             ConnectorHealth.shared.noteTurn(bot: bot, answer: text, room: bot.id)
             return ["state": store.pixelState(of: bot).state.rawValue, "failure": store.bot(bot.id)?.lastFailure?.reason ?? NSNull(),
                     "block": ConnectorHealth.shared.block(of: bot.id)?.connectorID ?? NSNull()] as [String: Any]
+        case "windowSize":
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.title == "Vello" }) else { return ["error": "No Vello window."] }
+            let width = max(window.minSize.width, command["width"] as? Double ?? 1280)
+            let height = max(window.minSize.height, command["height"] as? Double ?? 820)
+            window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - height, width: width, height: height), display: true)
+            return ["width": window.frame.width, "height": window.frame.height, "minWidth": window.minSize.width, "minHeight": window.minSize.height]
         case "chat":
             // Plain messages straight into a bot's or a group's chat, as if written then: no model runs.
             let conversationID: String

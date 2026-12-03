@@ -64,23 +64,24 @@ def go(pane):
     time.sleep(0.7)
 
 
-# Settings: every page is one click away, and "Back to Theo" returns.
+# Settings: every page is one click away, and "Back to Vello" returns.
 go("home")
-step("open-settings", click="Settings", expect="Back to Theo", within=SIDEBAR)
-for page, words in [("Clicky", "Thinks with"), ("Accessibility", "Accessibility mode"), ("Harnesses", "Builds go to"), ("Models & API keys", "Anthropic"), ("Voice", "Hears you with"),
-                    ("Screen", "Theo's screen"), ("Permissions", "Microphone"), ("Updates", "This is Theo"), ("About", "Show Theo in the Dock"), ("Look", "Cursor")]:
+step("open-settings", click="Settings", expect="Back to Vello", within=SIDEBAR)
+for page, words in [("Vello's hands", "Vello's hands"), ("Accessibility", "Accessibility mode"), ("Harnesses", "Builds go to"), ("Models & API keys", "Anthropic"), ("Voice", "Hears you with"),
+                    ("Screen", "Vello's screen"), ("Permissions", "Microphone"), ("Updates", "This is Vello"), ("About", "Show Vello in the Dock"), ("Look", "Cursor")]:
     step(f"settings-{page.split()[0].lower()}", click=page, expect=words, within=SIDEBAR)
-step("settings-back", click="Back to Theo", gone="Back to Theo", within=SIDEBAR)
+step("settings-back", click="Back to Vello", gone="Back to Vello", within=SIDEBAR)
 
 # Sidebar.
 go("home")
-step("sidebar-notes", click="Notes", expect="Everything Theo saved", within=SIDEBAR)
+step("sidebar-notes", click="Notes", expect="Everything Vello saved", within=SIDEBAR)
 step("sidebar-routines", click="Routines", expect="Bots doing a job", within=SIDEBAR)
 step("sidebar-connectors", click="Connectors", expect="Gmail", settle=1.2, within=SIDEBAR)
 step("sidebar-home", click="Home", expect="Your team", within=SIDEBAR)
-# The pill at the bottom. A team called Clicky also has a label higher up, so its second line tells them apart.
-step("sidebar-clicky", click="Listening for", expect="Message Clicky", within=SIDEBAR)
-step("sidebar-theo", click="Theo", expect="Message Theo", within=SIDEBAR)
+# With Vello on, Pointer Assistant is Vello's hands and has no pill in the sidebar: its chat is still a pane.
+go("clicky")
+step("pointer-assistant-chat", expect="Pointer Assistant")
+step("sidebar-theo", click="Vello", expect="Message Vello", within=SIDEBAR)
 
 # API keys: a row opens, a bad key shows the provider's own error.
 go("settings:keys")

@@ -1513,7 +1513,7 @@ struct ThinkingLine: View {
                 Text(status).font(.system(size: 13)).foregroundColor(DS.Colors.textSecondary).lineLimit(1)
             }
             .padding(.horizontal, ChatLayout.bubblePaddingHorizontal).padding(.vertical, ChatLayout.bubblePaddingVertical)
-            .background(RoundedRectangle(cornerRadius: ChatLayout.bubbleRadius, style: .continuous).fill(DS.Colors.surface1))
+            .background(RoundedRectangle(cornerRadius: ChatLayout.bubbleRadius, style: .continuous).fill(DS.Colors.botBubble))
             .frame(maxWidth: ChatLayout.bubbleMaxWidth, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1579,7 +1579,7 @@ struct BotLine: View {
                 }
                 .modifier(HugWidth(maxWidth: ChatLayout.bubbleMaxWidth - 2 * ChatLayout.bubblePaddingHorizontal))
                 .padding(.horizontal, ChatLayout.bubblePaddingHorizontal).padding(.vertical, ChatLayout.bubblePaddingVertical)
-                .background(RoundedRectangle(cornerRadius: ChatLayout.bubbleRadius, style: .continuous).fill(DS.Colors.surface1))
+                .background(RoundedRectangle(cornerRadius: ChatLayout.bubbleRadius, style: .continuous).fill(DS.Colors.botBubble))
                 .help(at.map { ChatTimeLine.exact($0) } ?? "")
                 if !isLive && !typing {
                     BotMessageActions(text: text).opacity(hovering ? 1 : 0).padding(.bottom, DS.Space.xs)
