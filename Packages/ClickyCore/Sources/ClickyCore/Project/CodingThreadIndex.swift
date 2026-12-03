@@ -326,3 +326,61 @@ public struct CodingThreadIndex: Equatable, Sendable {
         return asked || now.timeIntervalSince(builtAt) >= refreshSeconds
     }
 }
+
+// MARK: - Reading the stores (the app reads the files; these read their text)
+
+public enum CodingThreadFiles {
+    private static func object(_ line: String) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+    }
+
+    private static func rows(_ json: String) -> [[String: Any]] {
+        guard let start = json.firstIndex(of: "[") else { return [] }
+        return ((try? JSONSerialization.jsonObject(with: Data(json[start...].utf8))) as? [[String: Any]]) ?? []
+    }
+
+    /// The folder a Claude Code session works in: its own `cwd` (the encoded folder name can't be decoded back for certain).
+    public static func claudeFolder(lines: [String]) -> String? {
+        for line in lines where line.contains("\"cwd\"") {
+            guard let event = object(line), let cwd = event["cwd"] as? String else { continue }
+            return (event["relocatedCwd"] as? String) ?? cwd
+        }
+        return nil
+    }
+
+    /// The rows of ~/.codex/state_*.sqlite's `threads` with their folder, as sqlite3's -json prints them.
+    public static func codexThreads(sqliteJSON: String) -> [(id: String, folder: String, title: String, updatedAt: Date)] {
+        rows(sqliteJSON).compactMap { row in
+            guard let id = row["id"] as? String, let cwd = row["cwd"] as? String, !cwd.isEmpty else { return nil }
+            let title = (row["title"] as? String).flatMap { HarnessChatText.title(from: $0, limit: CodingThreadRecord.titleLimit) }
+                ?? (row["first_user_message"] as? String).flatMap { HarnessChatText.title(from: $0, limit: CodingThreadRecord.titleLimit) } ?? "Untitled chat"
+            let updated = (row["updated_at_ms"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .distantPast
+            return (id, cwd, title, updated)
+        }
+    }
+
+    /// Antigravity's conversation_summaries rows (conversation_id, title, preview, last_modified_time, workspace_uris), as sqlite3's -json
+    /// prints them. A conversation with no workspace folder has no project, and isn't listed.
+    public static func antigravityConversations(sqliteJSON: String) -> [(id: String, folder: String, title: String, updatedAt: Date)] {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        return rows(sqliteJSON).compactMap { row in
+            guard let id = row["conversation_id"] as? String, let urisText = row["workspace_uris"] as? String,
+                  let uris = (try? JSONSerialization.jsonObject(with: Data(urisText.utf8))) as? [String],
+                  let first = uris.compactMap({ URL(string: $0) }).first(where: \.isFileURL) else { return nil }
+            let given = (row["title"] as? String).flatMap { $0.isEmpty ? nil : HarnessChatText.title(from: $0, limit: CodingThreadRecord.titleLimit) }
+            let preview = (row["preview"] as? String).flatMap { $0.isEmpty ? nil : HarnessChatText.title(from: $0, limit: CodingThreadRecord.titleLimit) }
+            return (id, first.path, given ?? preview ?? "Untitled conversation", antigravityDate(row["last_modified_time"] as? String, formatter: formatter) ?? .distantPast)
+        }
+    }
+
+    /// "2026-07-08 15:43:21.406307+00:00".
+    static func antigravityDate(_ text: String?, formatter: DateFormatter) -> Date? {
+        guard let text else { return nil }
+        let trimmed = text.replacingOccurrences(of: "+00:00", with: "")
+        let whole = trimmed.split(separator: ".").first.map(String.init) ?? trimmed
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.date(from: whole)
+    }
+}

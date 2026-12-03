@@ -210,3 +210,51 @@ struct CodingThreadIndexTests {
         #expect(!howTo.contains("  "))
     }
 }
+
+struct CodingThreadStreamTests {
+    @Test func aThreadLineSplitAcrossChunksIsNeverSpoken() {
+        var stream = CodingThreadStream()
+        var spoken = ""
+        var orders: [CodingThreadOrder] = []
+        for chunk in ["I'll send it there. [TH", "READ: shop | claude | ", "new | fix it] Anything else?"] {
+            let out = stream.feed(chunk)
+            spoken += out.speech
+            orders += out.orders
+        }
+        let end = stream.finish()
+        spoken += end.speech
+        #expect(spoken == "I'll send it there.  Anything else?")
+        #expect(orders.first?.project == "shop")
+    }
+
+    @Test func otherBracketsAreSpokenAndAnUnfinishedTagIsDropped() {
+        var stream = CodingThreadStream()
+        let first = stream.feed("A [note] here [THREAD: a | b | new | never closes")
+        let end = stream.finish()
+        #expect(first.speech + end.speech == "A [note] here ")
+        #expect(end.orders.isEmpty)
+    }
+}
+
+struct CodingThreadFilesTests {
+    @Test func claudeSessionsSayTheirFolder() {
+        let lines = [#"{"type":"summary","summary":"x"}"#, #"{"type":"user","cwd":"/Users/me/Projects/shop","message":{"content":"hi"}}"#]
+        #expect(CodingThreadFiles.claudeFolder(lines: lines) == "/Users/me/Projects/shop")
+    }
+
+    @Test func codexRowsCarryTheirFolder() {
+        let json = #"[{"id":"t1","cwd":"/p/a","title":"","first_user_message":"Speed up search","updated_at_ms":1800000000000}]"#
+        let rows = CodingThreadFiles.codexThreads(sqliteJSON: json)
+        #expect(rows.first?.folder == "/p/a")
+        #expect(rows.first?.title == "Speed up search")
+    }
+
+    @Test func antigravityConversationsNeedAWorkspace() {
+        let json = #"[{"conversation_id":"c1","title":"","preview":"Add a chart","last_modified_time":"2026-07-08 15:43:21.406307+00:00","workspace_uris":"[\"file:///Users/me/Projects/dash\"]"},{"conversation_id":"c2","title":"t","preview":"","last_modified_time":"2026-07-08 15:43:21+00:00","workspace_uris":""}]"#
+        let rows = CodingThreadFiles.antigravityConversations(sqliteJSON: json)
+        #expect(rows.count == 1)
+        #expect(rows.first?.folder == "/Users/me/Projects/dash")
+        #expect(rows.first?.title == "Add a chart")
+        #expect(rows.first?.updatedAt == ISO8601DateFormatter().date(from: "2026-07-08T15:43:21Z"))
+    }
+}
