@@ -443,7 +443,51 @@ No public ISL set has many signers at a webcam under a licence that allows shipp
 you, ...), roughly 50-60 GB to fetch, not downloaded. Click, scroll, back, next, send, delete, copy and save are in no
 shippable set: they need our own consented recordings. Full table: `~/sign-data/access/research-datasets.md`.
 
-### Planned, not run (retraining, written 2 Dec 2026)
+### Retraining, 2-3 Dec 2026: what ran, what was measured, what remains
+
+The owner said to start training and downloads himself in the project thread (20:52 UTC, 2 Dec), later asked for ISL
+first, stopped ASL for another day, and paused all training at 05:28 IST (3 Dec); ISL ran again 07:52-09:00 IST.
+**Nothing from this retraining is in the app yet**: no model in Resources/SignModels changed, and no final half was
+opened. Every number below is on tuning halves, held-out signers or dataset rows, never a final half. Scripts:
+`Tools/signs/studio/word_models/`, `Tools/signs/signs/train_basics.py`, `Tools/signs/studio/popsign_basics.py`;
+run status, checkpoints and resume commands: `~/sign-data/access/train-dec2/STATUS.md`.
+
+**A leak in how ISL was measured.** INCLUDE's own validation and test splits share every identified signer with its
+training split (val 322/322, test 763/763 clips), so the ISL validation 94.8% and every "INCLUDE test" row is people
+the model has seen. From tonight on, ISL models are chosen only on held-out signers (whole signers left out of
+training: leave-one-signer-out K, Q, W, N; validation signers C, X) and the strangers' tuning halves; INCLUDE's own
+split is a sanity check only. The shipped recipe on held-out signers (leave-one-signer-out, top-1): K 69.0%, Q 80.9%,
+W 80.9%, N 81.7%, pooled 76.9%.
+
+| Step | What ran | Result (tuning-set and held-out numbers) | Ships? |
+| --- | --- | --- | --- |
+| Careful bars | words 0.98, runs 0.97, fitted on strangers' tuning | 0 wrong lines on 95 ISL strangers (8.4% before), right in the end 41.1 → 44.2%, more questions | **Yes**: "Ask before sending" (default), above |
+| T0 | 193 ISL dictionary strangers (already on disk), split before tuning | tuning 83 (merged 95), final 110 (merged 118), unopened | measuring only |
+| T1 basics, ISL | basics model on an encoder that never saw K, Q, W, N, X, C (2 seeds averaged), bar 0.99 | held-out K, Q, W, N: 15 of 38 basic clips answered, 0 wrong (word model at a 0-wrong bar: 0 of 38); laptop tight 8 (1 wrong), loose 9 (0); strangers 1 of 5, 0 wrong; never-taught 0/500 + 0/5. Can't read "letter". | Not yet: the signer-group cross-fit must pool first |
+| T1 basics, ISL, all signers | same recipe from the shipped encoder | strangers at 0.99: 7 wrong of 11; 0 wrong only at 0.9995: overconfident weights, not the bar | No |
+| T1 basics, ASL | head-only and fine-tuned | no better than the word model at equal precision (PopSign test: fine-tuned 10 wrong at 0.99) | No |
+| T1 emergency words | 8 ISL emergency words (CC BY 4.0), hands-only clips, with a no-body guard on every class | 6 new words on held-out signers: 34 of 36 right, 0 wrong at 0.90; but hands-only strangers called an emergency word 2.1% (limit 1%) and never-taught INCLUDE signs called computer/doctor 26 times | No; "help" can be taught as a person's own sign |
+| T3 word model, ISL | person changes (bones, hand turn, perspective, time warp, camera turn, speed, hand dropout) + camera changes | strangers tuning-2: wrong sent 8.4 → 6.0%, right word among the options 34 → 50% of rows; at the careful bars equal to shipped; never-taught 10.0% at 0.95, 7.2% at 0.96 | Undecided: held-out-signer runs unfinished |
+| T4 | test-time averaging (speeds, mirror) | ISL 78.1% plain vs 77.4-77.9%; ASL +2 points only at the 10% edge; 1 ms per extra call | No |
+| T5 | width 384 (6.2M), width 512 (10.9M, 21 MB, 2.8 ms), 3 stages (4.2M, stopped at 92/200) | wider models better on seen signers, worse on strangers (w512 right in the end 34.9 vs 41.0) | No: with this little data, size doesn't help ISL |
+| T2, T3 ASL, larger ASL | ASL word run stopped after 1 epoch; sentence run no checkpoint; larger ASL never started | ASL careful bars: 0 wrong not reachable at a livable asking rate (strangers at 0.99: 2.6% wrong with 90% asked) | ASL waits for another day |
+| T6a | PopSign basics, CC BY 4.0, 60 GB cap | 1,838 clips landed (yes 704, no 721, please 413; 9.75 GB), then stopped | data kept for the next ASL round |
+| T6b | ASL Citizen | not fetched: research-only terms that must be accepted (owner's call) | No |
+| New ISL data | ISL emergency words (2.6 GB, 26 signers) and ISLVT sentences (2.8 GB, one signer) | ISLVT not trained on yet (one signer: vocabulary only, never a strangers result) | data kept |
+
+Training volume (frames seen = frames x passes): shipped SignWordsISL 3,112 clips, 237,812 frames, 47.6M frames seen;
+shipped SignWordsASL 13,408 clips, 1.08M frames, 108M frames seen. Gradient norms and weight changes are logged per
+epoch from commits 7d58eb1 / 084e2b0 on. Weight changes in the ISL basics full fine-tune: the encoder moved 9-11%
+(relative L2), growing with depth (7% at the input, 13% in the last block), the head 22-24%.
+
+**What remains, next session:** finish held-out signers W and N with the person-change recipe (they reached 3 of 120
+passes) and compare with the shipped recipe; pool the basics cross-fit (folds 2-4) and choose between the held-out
+basics candidate, an all-signers model at the pooled bar, or none; the emergency "offer only" check if not done; then
+open the ISL final halves once for the chosen setup, export with the float16 check, and wire what ships. ASL: resume
+the PopSign download (48 GB left of its cap), retrain the word model with the new clips, try one larger ASL model.
+
+<details><summary>The plan as written on 2 Dec, before anything ran</summary>
+
 
 Everything above was done without training (the owner, 2 Dec: the Studio was busy). Later that evening the owner's
 go-ahead to train and to download reached this work only as a relayed quote, and this Mac's safety check refused
@@ -469,6 +513,9 @@ Hard examples from the strangers' tuning half would be used for thresholds only,
 download would start with a plan-only pass and its size written down first, under 150 GB in all, the licence read on
 the source's own page (only CC BY / CC0 / public domain or similar for training; research-only data for measuring only).
 Status file for when it runs: `~/sign-data/access/train-dec2/STATUS.md`.
+
+
+</details>
 
 ## Pick a guess (December 2026)
 
@@ -847,3 +894,16 @@ The models were trained on (and ISL-CSLTR is used only to measure), each under C
   Sepah, Sean Forbes, Thad Starner. 2024. *FSboard: Over 3 million characters of ASL fingerspelling collected via
   smartphones.* arXiv:2407.15806. Data: signdata.cc.gatech.edu/data/fsboard (also kaggle.com/datasets/googleai/fsboard),
   CC BY 4.0 as stated where it was downloaded (November 2026).
+
+Added 3 Dec 2026 (landmarks only, videos deleted after extraction; nothing is redistributed):
+
+- **ISL emergency words** (training, not shipped yet): Adithya V, Rajesh R (Central University of Kerala). 2021. *A
+  Video Dataset of the Hand Gestures of Indian Sign Language Words used in Emergency Situations.* Mendeley Data, V1,
+  doi:10.17632/2vfdm42337.1. CC BY 4.0. Changed: converted to landmarks.
+- **ISLVT** (fetched, not trained on yet): Prachi Waghmare, Ashwini Deshpande. 2024. *Indian Sign Language Video and
+  Text dataset for sentences (ISLVT).* Mendeley Data, V1, doi:10.17632/98mzk82wbb.1. CC BY 4.0. Changed: converted to
+  landmarks.
+- **PopSign ASL v2.1 basic words** (fetched for the next ASL round): as above, CC BY 4.0 as stated on
+  signdata.cc.gatech.edu/view/datasets/popsign_v2_1 (3 Dec 2026).
+- **ISLRTC ISL dictionary videos** (measuring only, never trained on): Indian Sign Language Research and Training
+  Centre's YouTube channel, standard YouTube licence; used as stranger test clips.
