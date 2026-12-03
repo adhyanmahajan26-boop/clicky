@@ -86,7 +86,8 @@ step("sidebar-theo", click="Vello", expect="Message Vello", within=SIDEBAR)
 # API keys: a row opens, a bad key shows the provider's own error.
 go("settings:keys")
 # Opens a provider's row and stops there. It never types or tests a key: a test run shows on the owner's screen.
-step("keys-open-row", click="xAI", expect="Get a key", settle=1.0)
+# "Paste" only shows in an open row. (The row's "Get a key" link is read as "Get a kev" by the screen reader, so it can't be the check.)
+step("keys-open-row", click="xAI", expect="Paste", settle=1.0)
 
 # Harnesses show their state.
 go("settings:coding")
