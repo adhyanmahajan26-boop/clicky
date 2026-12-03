@@ -212,10 +212,16 @@ final class ClaudiaControlInbox {
             // Whether dictation is listening for its keys, and what the last one did. Never the words.
             reply(identifier, ok: true, result: CompanionManager.current?.dictationController.statusReport() ?? [:], error: nil)
         case "routines":
-            // {action: list|pause|resume|run|delete, id}
+            // {action: list|pause|resume|run|delete, id}; {action: "lookAhead", bot: id or name, on: Bool} switches a bot's
+            // Look ahead routine. Each routine in the list says `lookAhead: true` when it's one.
             let store = BotsStore.shared
             let id = command["id"] as? String ?? ""
             switch command["action"] as? String ?? "list" {
+            case "lookAhead":
+                let asked = command["bot"] as? String ?? ""
+                guard let bot = store.bot(asked) ?? store.bots.first(where: { $0.owner == nil && $0.name.caseInsensitiveCompare(asked) == .orderedSame }),
+                      store.mayLookAhead(bot.id) else { reply(identifier, ok: false, result: nil, error: "No such bot of the owner's."); return }
+                store.setLookAhead(command["on"] as? Bool ?? true, botID: bot.id)
             case "pause": store.setPaused(true, routineID: id)
             case "resume": store.setPaused(false, routineID: id)
             case "run": store.runRoutineNow(id)
@@ -407,7 +413,7 @@ final class ClaudiaControlInbox {
                                            "branch": $0.branch ?? NSNull(), "pullRequest": $0.pullRequest ?? NSNull()] as [String: Any] }
             reply(identifier, ok: true, result: ["replying": Array(store.replying.keys), "replyingIn": store.replyingIn, "runs": runs, "exchanges": store.liveExchanges.map { ["id": $0.key, "from": $0.value.senderID, "to": $0.value.targetID, "room": $0.value.room, "replying": $0.value.isReplying] as [String: Any] },
                                                  "threads": store.conversations.keys.filter(BotDMThread.isThread),
-                                                 "bots": store.bots.map { ["id": $0.id, "provider": $0.provider, "model": $0.model] },
+                                                 "bots": store.bots.map { ["id": $0.id, "name": $0.name, "provider": $0.provider, "model": $0.model] },
                                                  "groups": store.groups.map { ["id": $0.id, "name": $0.name, "head": $0.headID ?? NSNull(),
                                                                                "members": $0.memberIDs] as [String: Any] }],
                   error: nil)

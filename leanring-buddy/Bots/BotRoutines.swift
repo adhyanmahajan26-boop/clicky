@@ -75,6 +75,8 @@ struct BotRoutine: Codable, Identifiable, Equatable {
     var createdAt = Date()
     var nextRunAt: Date?
     var runs: [Run] = []
+    /// The bot's "Look ahead" routine (`BotLookAhead.swift`): its runs get `LookAheadRoutine.prompt`. Nil for every other routine.
+    var lookAhead: Bool?
 
     struct Run: Codable, Equatable, Identifiable {
         var id: String = UUID().uuidString

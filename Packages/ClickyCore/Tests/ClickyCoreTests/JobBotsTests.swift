@@ -129,6 +129,8 @@ struct JobBotsTests {
         #expect(prompt.contains("Not now: leave it for today]"))
         #expect(prompt.contains("at most 3 concrete next steps"))
         #expect(prompt.contains("answer with exactly [SILENT] and nothing else"))
+        // The chat's card takes its first option by itself after a while, so no option may be one that sends.
+        #expect(prompt.contains("never a send, post, booking, purchase or deletion: if nobody answers, the chat takes the first step by itself after \(BotCallPrompt.autoPickMinutes) minutes"))
     }
 
     @Test func theLookAheadPromptNeverStartsWorkOnItsOwn() {
