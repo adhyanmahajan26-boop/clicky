@@ -913,6 +913,8 @@ struct BotChatScreen: View {
                                 BotDMCard(store: store, senderID: message.author, targetID: exchange.targetID, exchangeID: exchange.exchangeID, at: message.at)
                             } else if let waiting = BotWaitingCard.id(of: message.card) {
                                 BotWaitingCard(store: store, id: waiting, text: message.text)
+                            } else if let codingThread = CodingThreads.id(of: message.card) {
+                                CodingThreadCard(id: codingThread)
                             } else if message.author == BotsStore.noteAuthor {
                                 if let filePath = BotFileOrder.path(card: message.card, noteText: message.text) {
                                     // A file a bot made: the note's words, then the file as an attachment (BotFileCards.swift).

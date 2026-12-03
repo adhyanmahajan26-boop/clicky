@@ -180,6 +180,9 @@ enum CallPrompt {
         rules += "\n" + ClickyTeamPrompts.callHowTo(owner: owner, ownChatApps: ownApps, hasHands: VelloHands.isOn,
                                                     leavesSafariAlone: ClickySettings.actionsLeaveSafariAlone)
         rules += "\n" + languageRule(owner: owner, usesSarvamVoice: usesSarvamVoice, language: language)
+        // The owner's coding projects and threads, and the [THREAD:] line: on a call its card waits in Vello's text chat.
+        let threadsNote = CodingThreads.shared.turnNote()
+        if !threadsNote.isEmpty { rules += "\n" + threadsNote.trimmingCharacters(in: .whitespacesAndNewlines) + " On a call, say the card to confirm is waiting in your text chat." }
         parts.append(rules)
         if let theo {
             parts += BotPrompts.reportingLines(for: theo, store: store)
@@ -291,6 +294,8 @@ final class TheoCallSession: ObservableObject {
     private var chunker = CallSpeechChunker()
     /// Keeps Theo's orders to Clicky out of the voice, wherever a tag splits.
     private var orders = ClickyOrderStream()
+    /// Keeps Vello's [THREAD: …] lines (coding work into one of the owner's threads) out of the voice: each becomes a card in Vello's text chat.
+    private var threadLines = CodingThreadStream()
     /// Keeps the call's own switches ([POINTER: on], [ROUTINE: …]) out of the voice the same way.
     private var controls = CallControlStream()
     /// Takes Vello's own screen work out of the voice: [LOOK] and <actions> blocks (ClickyCore `CallHands`).
@@ -1128,6 +1133,7 @@ final class TheoCallSession: ObservableObject {
         rawAnswerOfThisTurn = ""
         chunker = CallSpeechChunker()
         orders = ClickyOrderStream()
+        threadLines = CodingThreadStream()
         controls = CallControlStream()
         screenPieces = CallScreenStream()
         bracketLines = CallBracketLineStream()
@@ -1174,7 +1180,9 @@ final class TheoCallSession: ObservableObject {
             switched.controls.forEach(carryOut)
             let filtered = orders.feed(switched.speech)
             filtered.orders.forEach(orderClicky)
-            delta = filtered.speech
+            let threaded = threadLines.feed(filtered.speech)
+            threaded.orders.forEach(takeThreadOrder)
+            delta = threaded.speech
         } else {
             // Another bot has none of Vello's controls: its bracket lines are taken out and never spoken.
             delta = bracketLines.feed(rawDelta)
@@ -1211,8 +1219,10 @@ final class TheoCallSession: ObservableObject {
                 let switched = CallControlStream.extract(from: looked.text)
                 switched.controls.forEach(carryOut)
                 let taken = ClickyOrder.extract(from: switched.text)
-                unstreamed = taken.text
+                let threadTaken = CodingThreadTag.extract(from: taken.text)
+                unstreamed = threadTaken.text
                 taken.orders.forEach(orderClicky)
+                threadTaken.order.map(takeThreadOrder)
             }
             let lookedRest = screenPieces.finish()
             lookedRest.pieces.forEach(takeScreenPiece)
@@ -1224,7 +1234,10 @@ final class TheoCallSession: ObservableObject {
             tail.orders.forEach(orderClicky)
             let finished = orders.finish()
             finished.orders.forEach(orderClicky)
-            restSpeech = tail.speech + finished.speech
+            let threadedTail = threadLines.feed(tail.speech + finished.speech)
+            let threadedEnd = threadLines.finish()
+            (threadedTail.orders + threadedEnd.orders).forEach(takeThreadOrder)
+            restSpeech = threadedTail.speech + threadedEnd.speech
         } else {
             if case .success(let whole) = result, neverStreamed { unstreamed = CallBracketLineStream.strip(whole) }
             restSpeech = bracketLines.finish()
@@ -1293,6 +1306,14 @@ final class TheoCallSession: ObservableObject {
                                                  speaksHindi: speaksHindi, readsDevanagari: voice is SarvamCallVoice)
         brainFailures += 1
         sayWithoutThinking(words)
+    }
+
+    /// Vello sent coding work to one of the owner's threads on the call: everything said on a call is the owner's own voice, so it becomes
+    /// the confirm card in Vello's text chat (CodingThreads.swift), where the owner says yes.
+    private func takeThreadOrder(_ order: CodingThreadOrder) {
+        turnActedOnTheCall = true
+        let ownerSaid = lines.filter { $0.who == .addy && !$0.isLive }.suffix(3).map(\.text).joined(separator: "\n")
+        CodingThreads.shared.received(order, ownerWords: ownerSaid, room: BotsRootView.theoID, author: BotsRootView.theoID, fromOwner: true)
     }
 
     /// Theo gave Clicky an order on the call. What Clicky says comes back to him as his next turn, once nobody's talking.

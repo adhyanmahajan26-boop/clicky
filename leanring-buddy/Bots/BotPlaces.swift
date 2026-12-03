@@ -45,11 +45,14 @@ enum DeviceSnapshotBuilder {
             if let status = HarnessCenter.shared.statuses[info.id] { ready[info.id] = status.ready }
         }
         for provider in ProviderKeys.shared.usableChatProviders { ready["api:\(provider.id)"] = true }
-        return DeviceSnapshot(name: TheoLink.localName, projectsFolder: BotsT3.projectsFolder.path, projects: BotsT3.projects(), harnesses: ready,
+        var snapshot = DeviceSnapshot(name: TheoLink.localName, projectsFolder: BotsT3.projectsFolder.path, projects: BotsT3.projects(), harnesses: ready,
                               hasScreens: StudioController.isAvailable, t3Version: HarnessCenter.shared.statuses["t3"]?.version, firesRoutines: DeviceRoles.runsHere(.routines),
                               deviceID: DeviceRoles.thisMacID, isDesktop: DeviceRoles.thisMacIsDesktop, routinesChoice: DeviceRoles.choice(.routines).rawValue,
                               mainMacID: DeviceRoles.mainMacPick?.id, mainMacChosenAt: DeviceRoles.mainMacPick?.at,
                               syncFolder: LinkSyncFolderController.shared.folderKindForOtherMac)
+        // The owner's recent coding threads here, so the other Mac's Vello knows them too (CodingThreads.swift).
+        snapshot.codingThreads = CodingThreads.shared.snapshotRecords
+        return snapshot
     }
 }
 
