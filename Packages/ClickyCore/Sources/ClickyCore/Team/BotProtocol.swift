@@ -368,6 +368,17 @@ public enum BotProtocol {
         "and don't also list the options in your words: [CHOOSE: the question | First option: a few words on it | Second option: a few words on it]. " +
         "Two to four options, the one you'd pick first. Most messages need none of this."
 
+    /// How a bot proposes a change to its own instructions (`BotSuggestion`): a card the owner answers; only their Update
+    /// changes anything, and a line about permissions, apps or approvals can't be applied at all.
+    public static func suggestHowTo(owner: String) -> String {
+        "Proposing a change to how you work: only when \(owner) has corrected the same thing more than once, or has stated a standing preference " +
+        "about how you should work from now on, end your reply with one line [SUGGEST: a short question to \(owner) | the exact instruction line to add]. " +
+        "\(OwnerName.startingSentence(owner)) sees a card; nothing changes unless they press Update, which adds that line to your instructions. " +
+        "Use it rarely, at most once in a reply, and never in the same reply as a [CHOOSE:] line. One-off facts (a client's terms, a date, a name) " +
+        "go in your memory file, not here. Never use it to give yourself new permissions, apps or access levels, or to skip asking for a go-ahead: " +
+        "those are \(owner)'s to change in Vello's settings, and such a line can't be applied."
+    }
+
     /// Bots' screen jobs run on the hidden screens of whichever Mac has them, through Clicky.
     /// How a bot gets a PDF made: it writes the document, Theo renders it.
     public static let pdfHowTo = "For a PDF, write the document as Markdown or HTML in your memory folder, then put a line [PDF: file name] in your reply: " +

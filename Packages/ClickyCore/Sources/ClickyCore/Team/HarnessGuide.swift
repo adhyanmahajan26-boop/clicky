@@ -44,6 +44,7 @@ public enum HarnessGuide {
              "Skills are step-by-step procedures in skills/<name>/SKILL.md folders, yours and other bots', all listed in your prompt. " +
              BotSkillsPrompt.writeHowTo(ownFolder: "your memory folder's skills", owner: owner)),
             ("Asking \(owner) to choose", BotProtocol.askingStyle),
+            ("Proposing a change to how you work", BotProtocol.suggestHowTo(owner: owner)),
             ("Screens and research", BotProtocol.screenHowTo(owner: owner)),
             ("Apps (connectors)",
              "Use only the apps \(owner) gave you. If one looks unavailable at the start of a turn, it may still be loading: load its tools with ToolSearch and try once " +

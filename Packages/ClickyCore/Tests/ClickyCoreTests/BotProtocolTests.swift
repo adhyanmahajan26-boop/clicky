@@ -313,7 +313,7 @@ struct BotProtocolTests {
         let whereNow = BotAwareness.whereYouAre(place)
         let reach = BotProtocol.reachHowTo(reachable: reachable, owner: "Sam")
         let reporting = role.reporting.map { BotProtocol.reportingLine($0, ceoName: "Vello") }.joined(separator: "\n")
-        let shared = [identity, whereNow, reach, reporting, BotProtocol.houseStyle(owner: "Sam"), BotProtocol.routineHowTo(owner: "Sam"), BotProtocol.codingHowTo(harnessLabel: "Claude Code"), BotProtocol.screenHowTo(owner: "Sam"), BotProtocol.askingStyle].joined(separator: "\n\n")
+        let shared = [identity, whereNow, reach, reporting, BotProtocol.houseStyle(owner: "Sam"), BotProtocol.routineHowTo(owner: "Sam"), BotProtocol.codingHowTo(harnessLabel: "Claude Code"), BotProtocol.screenHowTo(owner: "Sam"), BotProtocol.askingStyle, BotProtocol.suggestHowTo(owner: "Sam")].joined(separator: "\n\n")
         let group = BotProtocol.groupTurnPrompt(botName: role.identity.name, groupName: "IT guys", owner: "Sam", others: reachable, firstTimeIntro: [], transcript: [("Sam", "hi"), ("Coder", "hello")],
                                                 includesScreenHowTo: true, turnNote: BotProtocol.memberTurnNote(name: role.identity.name, headName: "Mira"))
         let head = BotProtocol.groupTurnPrompt(botName: role.identity.name, groupName: "IT guys", owner: "Sam", others: reachable, firstTimeIntro: [], transcript: [("Sam", "hi")],
@@ -343,6 +343,23 @@ struct BotProtocolTests {
                 // @Name is only ever about a group chat.
                 #expect(prompt.contains("@Name means something only inside a group chat"), "\(role.name)")
                 #expect(!prompt.contains("@Name reaches"), "\(role.name)")
+            }
+        }
+    }
+
+    /// [SUGGEST:] and [CHOOSE:] both end a reply, memory takes facts and the instructions take standing rules: no prompt may
+    /// say otherwise, or tell a bot it can change its own instructions, permissions or apps by itself.
+    @Test func suggestingAChangeNeverContradictsChoosingOrMemory() {
+        let banned = ["edit your instructions", "write to your instructions", "change your own instructions yourself", "update your instructions.md",
+                      "SUGGEST: to ask for access", "suggest new permissions", "put facts in a [SUGGEST", "every reply with [SUGGEST"]
+        for role in roles {
+            for prompt in allPrompts(role) {
+                #expect(prompt.contains("[SUGGEST: a short question to Sam | the exact instruction line to add]"), "\(role.name)")
+                #expect(prompt.contains("never in the same reply as a [CHOOSE:] line"), "\(role.name)")
+                #expect(prompt.contains("[CHOOSE: the question |"), "\(role.name)")
+                #expect(prompt.contains("One-off facts (a client's terms, a date, a name) go in your memory file"), "\(role.name)")
+                #expect(prompt.contains("nothing changes unless they press Update"), "\(role.name)")
+                for phrase in banned { #expect(!prompt.lowercased().contains(phrase.lowercased()), "\(role.name): \(phrase)") }
             }
         }
     }
