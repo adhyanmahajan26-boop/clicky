@@ -15,6 +15,21 @@ const IRREVERSIBLE_WORDS: &[&str] = &[
     "terminate", "execute", "run", "deploy", "submit", "approve", "reject", "close",
 ];
 
+/// Words in a tool's name that mean it spends the owner's money on its own: `checkout`, `buy_now`, `pay_invoice`, `purchase`.
+/// "payment" alone isn't one (`get_payment_options`, `check_payment_status` only read).
+const SPENDING_WORDS: &[&str] = &["checkout", "purchase", "buy", "pay", "charge"];
+
+/// With "order" in the same name, these place one: `place_food_order`, `confirm_order`, `submit_order`.
+const ORDER_PLACING_WORDS: &[&str] = &["place", "confirm", "submit"];
+
+/// True when the tool's name says it places an order or pays. Such a tool is `ToolEffect::Spends`, which no bot may run.
+pub fn spends_money(tool_name: &str) -> bool {
+    let words = words_in_tool_name(tool_name);
+    let says_spending = words.iter().any(|word| SPENDING_WORDS.contains(&word.as_str()));
+    let places_an_order = words.iter().any(|word| word == "order") && words.iter().any(|word| ORDER_PLACING_WORDS.contains(&word.as_str()));
+    says_spending || places_an_order
+}
+
 /// Words that mean it writes something that can be looked at and undone.
 const CHANGE_WORDS: &[&str] = &[
     "create", "update", "edit", "write", "add", "insert", "append", "set", "put", "patch", "move", "copy", "duplicate", "rename",
@@ -67,6 +82,10 @@ pub fn tool_effect(tool_name: &str, annotations: Option<&serde_json::Value>) -> 
     let name_says_change = first_verb.map(|word| CHANGE_WORDS.contains(&word.as_str())).unwrap_or(false);
     let name_says_read = first_verb.map(|word| READ_WORDS.contains(&word.as_str())).unwrap_or(false);
 
+    // Checked first, whatever the server says: a read-only hint on `checkout` is not believed.
+    if spends_money(tool_name) {
+        return ToolEffect::Spends;
+    }
     let read_only_hint = annotations.and_then(|value| value.get("readOnlyHint")).and_then(|value| value.as_bool());
     let destructive_hint = annotations.and_then(|value| value.get("destructiveHint")).and_then(|value| value.as_bool());
 
@@ -133,6 +152,32 @@ mod tests {
                      "mark_message_spam", "mark_thread_spam", "notion-delete-pages", "notion-delete-databases", "notion-delete-comment",
                      "notion-calendar-cancel-events", "trash_file", "share_file", "batch_clear_values"] {
             assert_eq!(tool_effect(tool, None), ToolEffect::Irreversible, "{tool}");
+        }
+    }
+
+    #[test]
+    fn swiggys_ordering_and_paying_tools_spend_and_its_other_tools_do_not() {
+        // Swiggy Food and Instamart (mcp.swiggy.com/food and /im), from their reference pages.
+        for tool in ["place_food_order", "checkout", "confirm_order", "buy_now", "pay_invoice", "purchase_item", "submitOrder"] {
+            assert_eq!(tool_effect(tool, Some(&json!({"readOnlyHint": true}))), ToolEffect::Spends, "{tool}");
+        }
+        for tool in ["search_products", "search_restaurants", "search_menu", "get_restaurant_menu", "get_cart", "get_food_cart",
+                     "get_addresses", "get_payment_options", "check_payment_status", "get_orders", "get_food_orders",
+                     "get_food_order_details", "get_delivery_status", "fetch_food_coupons"] {
+            assert_eq!(tool_effect(tool, None), ToolEffect::Reads, "{tool}");
+        }
+        // Their names say nothing either way, so they read only when the server says so.
+        for tool in ["track_order", "track_food_order", "your_go_to_items"] {
+            assert_eq!(tool_effect(tool, Some(&json!({"readOnlyHint": true}))), ToolEffect::Reads, "{tool}");
+        }
+        for tool in ["update_cart", "update_food_cart", "apply_food_coupon", "create_address"] {
+            assert_eq!(tool_effect(tool, None), ToolEffect::Changes, "{tool}");
+        }
+        for tool in ["clear_cart", "delete_address"] {
+            assert_eq!(tool_effect(tool, None), ToolEffect::Irreversible, "{tool}");
+        }
+        for level in [AccessLevel::Read, AccessLevel::ReadAndDraft, AccessLevel::Full] {
+            assert!(!level.allows(ToolEffect::Spends));
         }
     }
 

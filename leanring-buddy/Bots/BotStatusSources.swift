@@ -444,6 +444,17 @@ final class BotAlerts: ObservableObject {
         raise(Alert(botID: bot.id, state: .needs, title: "\(bot.name) needs you", line: line))
     }
 
+    /// Shopping: "Pay ₹211 for your Instamart order" while the QR waits, then "Order placed" (Shopping/ShoppingCheckoutCard.swift).
+    func needs(bot: NativeBot, title: String, line: String) {
+        raise(Alert(botID: bot.id, state: .needs, title: title, line: line))
+    }
+
+    func done(bot: NativeBot, title: String, line: String) {
+        // The payment it asked for is settled, so its "needs you" goes.
+        recent.removeAll { $0.botID == bot.id && $0.state == .needs }
+        raise(Alert(botID: bot.id, state: .done, title: title, line: line))
+    }
+
     func dismiss(_ alert: Alert) {
         recent.removeAll { $0.id == alert.id }
         BotAlertPanel.shared.update()

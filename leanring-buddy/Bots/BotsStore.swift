@@ -1391,6 +1391,14 @@ final class BotsStore: ObservableObject {
                 answer = taken.text
                 suggestion = taken.suggestion
             }
+            // A ```checkout block: a cart ready to order. Never placed here: a checkout card whose Place order only the owner presses
+            // (Shopping/ShoppingCheckoutCard.swift).
+            var checkoutRequest: ShoppingCheckoutRequest?
+            if bot.owner == nil, let said = answer {
+                let taken = ShoppingCheckout.extract(from: said)
+                answer = taken.text
+                checkoutRequest = taken.request
+            }
             // A ```team block: the CEO making the new bots and categories the owner asked for (`buildTeamFromChat`).
             var teamBuildOrder: TeamBuildOrder?
             if bot.owner == nil, let said = answer {
@@ -1446,7 +1454,7 @@ final class BotsStore: ObservableObject {
                 self.noteUnread(message, in: conversationID)
                 record.messages.append(message)
                 if self.isRoom(conversationID) { record.ownAnswers = (record.ownAnswers ?? [:]).merging([bot.id: (record.ownAnswers?[bot.id] ?? []) + [message.id]]) { _, new in new } }
-            } else if answer != nil && orders.isEmpty && screenOrders.isEmpty && directMessages.isEmpty && pdfFiles.isEmpty && attachedFiles.isEmpty && fileSaves.isEmpty && teamBuildOrder == nil && suggestion == nil && threadOrder == nil {
+            } else if answer != nil && orders.isEmpty && screenOrders.isEmpty && directMessages.isEmpty && pdfFiles.isEmpty && attachedFiles.isEmpty && fileSaves.isEmpty && teamBuildOrder == nil && suggestion == nil && threadOrder == nil && checkoutRequest == nil {
                 record.messages.append(BotChatMessage(author: bot.id, text: "(No answer this time. Send it again, or try another model.)", exchangeID: privately?.exchangeID))
             }
             // Its engine session has now seen everything in this chat, on this Mac.
@@ -1464,6 +1472,9 @@ final class BotsStore: ObservableObject {
             self.carryOutFileOrders(pdfs: pdfFiles, attached: attachedFiles, saves: fileSaves, bot: bot, conversationID: conversationID,
                                     fromOwner: fromOwner, exchangeID: privately?.exchangeID)
             if let teamBuildOrder { self.buildTeamFromChat(teamBuildOrder, maker: bot, conversationID: conversationID, fromOwner: fromOwner) }
+            if let checkoutRequest {
+                self.postCheckout(checkoutRequest, from: bot, conversationID: conversationID, ownerTurn: fromOwner && !quietAllowed, exchangeID: privately?.exchangeID)
+            }
             // Only the owner's own words in a chat (not a routine's run, a private thread or another bot's ask) get a card to confirm.
             if let threadOrder {
                 CodingThreads.shared.received(threadOrder, ownerWords: ownerSaid, room: conversationID, author: bot.id, fromOwner: fromOwner && !quietAllowed && privately == nil)
@@ -2223,6 +2234,9 @@ enum BotPrompts {
             parts.append(BotPrompts.codingHowTo)
             if !bot.provider.hasPrefix("api:") { parts.append(BotProtocol.pdfHowTo) }
             parts.append(BotFileOrder.howTo(owner: ownerName))
+            // Shopping: for a bot given Swiggy, and for Vello's own bot (which also shops Blinkit with its hands).
+            let stores = ShoppingStore.all.filter { bot.apps.contains($0.appID) }
+            if !stores.isEmpty || bot.id == BotsRootView.theoID { parts.append(ShoppingHowTo.text(owner: ownerName, connectedStores: stores)) }
         }
         parts += BotPrompts.reportingLines(for: bot, store: BotsStore.shared)
         if bot.owner == nil { parts.append(reachNote(for: bot)) }

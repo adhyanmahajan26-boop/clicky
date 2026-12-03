@@ -188,6 +188,9 @@ Control commands (theod's inbox and the window): `teams`, `teamAdd`, `teamUpdate
 - The app sign-in card for a bot blocked on one connector app (the Mac's `ConnectorHealth.blockingConnector`) and the
   permission card (macOS privacy permissions). The Connectors page shows which apps need a sign-in instead.
 - Theo's own MCP server (`claudia_*` tools) isn't ported.
+- The checkout card (shopping): a bot's ```checkout block comes out of the chat with a line saying to finish the order in Vello
+  on a Mac or in the Swiggy app (`shopping.rs`). Bots can fill a Swiggy cart here, but nothing here places an order: the hub
+  never lets a bot run a spending tool on any platform.
 - Fast mode for a bot (Claude Opus and Fable only: `fastMode` for Claude Code, `speed: "fast"` on an Anthropic key). Bots
   here have no fast switch yet. Asking Claude Code which model each alias means today (the Mac's alias probe) isn't ported
   either: the Claude list here is the bundled one.

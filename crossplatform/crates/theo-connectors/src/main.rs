@@ -11,7 +11,7 @@ use theo_connectors::catalog::{catalog_entry, load_catalog};
 use theo_connectors::claude_account::claude_code_servers;
 use theo_connectors::hub::{AppConnection, Hub};
 use theo_connectors::mcp_client::McpSession;
-use theo_connectors::model::{now_rfc3339, AppEntry, AppKind, AppStatus, ConnectorList, ConnectorState, RemoteSignIn};
+use theo_connectors::model::{now_rfc3339, AppEntry, AppKind, AppStatus, ConnectorList, ConnectorState, RemoteSignIn, ToolEffect};
 use theo_connectors::oauth;
 use theo_connectors::serve::{effect_words, exposed_tool_name, level_words, serve};
 use theo_connectors::ticket::{issue_ticket, load_ticket, remove_stale_tickets, revoke_ticket, Ticket};
@@ -223,7 +223,9 @@ fn run(raw_arguments: Vec<String>) -> Result<Option<Value>, String> {
                     let listed: Vec<Value> = tools
                         .iter()
                         .map(|tool| {
-                            let mut item = serde_json::to_value(tool).unwrap_or(Value::Null);
+                            let mut tool = tool.clone();
+                            tool.effect = Hub::listed_effect(&entry, &tool.name, tool.effect);
+                            let mut item = serde_json::to_value(&tool).unwrap_or(Value::Null);
                             item["exposedName"] = Value::String(exposed_tool_name(&app_id, &tool.name));
                             item
                         })
@@ -440,7 +442,17 @@ fn call_tool(hub: &Hub, command_line: &CommandLine) -> Result<Option<Value>, Str
     };
     let tool = tools.iter().find(|tool| tool.name == tool_name).ok_or_else(|| format!("{} has no tool called {tool_name}.", entry.name))?;
     let effect = hub.effect_of_call(&entry, &tool_name, tool.effect, &arguments);
-    if !level.allows(effect) {
+    if effect == ToolEffect::Spends {
+        // Placing an order or paying: only with the owner's approval of this one order, used up as it runs.
+        if !ticket.approves_spending(&app_id, &tool_name) {
+            return Err(format!(
+                "Not allowed: {tool_name} {}. No bot can do that in {}.",
+                effect_words(effect),
+                entry.name
+            ));
+        }
+        theo_connectors::ticket::use_up_spending(&hub.paths, std::path::Path::new(&ticket_file), &app_id, &tool_name)?;
+    } else if !level.allows(effect) {
         let why = if ticket.is_held_back_only_because_owner_did_not_ask(&app_id, effect) { " This turn didn't come from the owner's own words, so nothing is sent, shared or deleted." } else { "" };
         let what = if entry.is_composio() { theo_connectors::composio::call_words(&tool_name, &arguments) } else { tool_name.clone() };
         return Err(format!("Not allowed: {what} {}, and this bot may {} in {}.{why}", effect_words(effect), level_words(level), entry.name));

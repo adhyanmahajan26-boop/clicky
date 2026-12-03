@@ -451,6 +451,10 @@ pub fn level_for_turn(granted_level: &str, from_owner: bool) -> &'static str {
 
 /// Whether a tool with this effect may run at this level (the hub's own table).
 pub fn effect_allowed(effect: &str, level: &str) -> bool {
+    // Placing an order or paying is never a bot's: only the owner's press of Place order on the Mac's checkout card.
+    if effect == "spends" {
+        return false;
+    }
     match level {
         "full" => true,
         "readAndDraft" => effect == "read" || effect == "change",
@@ -902,6 +906,7 @@ mod tests {
         assert!(effect_allowed("change", "readAndDraft"));
         assert!(!effect_allowed("irreversible", "readAndDraft"));
         assert!(effect_allowed("irreversible", "full"));
+        assert!(!effect_allowed("spends", "full"));
     }
 
     #[test]

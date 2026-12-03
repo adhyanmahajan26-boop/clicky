@@ -217,7 +217,9 @@ public enum HubAccessLevel: String, CaseIterable, Sendable {
 /// What a tool does, from its name, the way the hub decides it (crates/theo-connectors/src/safety.rs) for the words the Mac app
 /// needs: Claude bots reach claude-account apps directly through Claude Code, so the app denies those tools itself.
 public enum HubToolEffect: String, Sendable {
-    case read, change, irreversible
+    /// `spends`: places an order or pays (the hub's `ToolEffect::Spends`). No level allows it: only the owner's press of
+    /// Place order on a checkout card runs one, with that order's approval in its ticket (`ConnectorHubTicket.purchaseJSON`).
+    case read, change, irreversible, spends
 
     /// Any of these words in a tool's name makes it irreversible, whatever the server claims. The hub's own list
     /// (`IRREVERSIBLE_WORDS` in crates/theo-connectors/src/safety.rs), so both sides decide the same way.
@@ -251,7 +253,20 @@ public enum HubToolEffect: String, Sendable {
     }
 
     /// `listedAsWriting`: the app lists it among its writing tools (a claude-account app's `writeTools`).
+    /// Words that mean a tool spends money (`SPENDING_WORDS` in safety.rs); "payment" alone doesn't (`check_payment_status`).
+    static let spendingWords: Set<String> = ["checkout", "purchase", "buy", "pay", "charge"]
+    /// With "order" in the same name these place one (`place_food_order`, `confirm_order`; `ORDER_PLACING_WORDS`).
+    static let orderPlacingWords: Set<String> = ["place", "confirm", "submit"]
+
+    /// True when the tool's name says it places an order or pays, the hub's `spends_money`.
+    public static func spendsMoney(toolName: String) -> Bool {
+        let nameWords = words(inToolName: toolName)
+        if nameWords.contains(where: spendingWords.contains) { return true }
+        return nameWords.contains("order") && nameWords.contains(where: orderPlacingWords.contains)
+    }
+
     public static func of(toolName: String, listedAsWriting: Bool) -> HubToolEffect {
+        if spendsMoney(toolName: toolName) { return .spends }
         if words(inToolName: toolName).contains(where: irreversibleWords.contains) { return .irreversible }
         return listedAsWriting ? .change : .read
     }
@@ -261,6 +276,7 @@ public enum HubToolEffect: String, Sendable {
         case (.read, _): return true
         case (.change, .readAndDraft), (.change, .full): return true
         case (.irreversible, .full): return true
+        case (.spends, _): return false
         default: return false
         }
     }
@@ -342,6 +358,20 @@ public enum ConnectorHubTicket {
             "apps": apps.mapValues(\.rawValue),
             "ownerAsked": ownerAsked,
             "expiresAt": HubDates.format(expiresAt),
+        ]
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// The ticket for one order the owner just approved by pressing Place order: the app at `read` (so the payment can be
+    /// checked) and the spending tools that order needs, each of which the hub lets run once (crossplatform/docs/CONNECTORS.md,
+    /// "Spending tools").
+    public static func purchaseJSON(appID: String, spendingTools: [String], approvalID: String, expiresAt: Date) -> Data {
+        let object: [String: Any] = [
+            "botId": "vello-checkout",
+            "apps": [appID: HubAccessLevel.read.rawValue],
+            "ownerAsked": true,
+            "expiresAt": HubDates.format(expiresAt),
+            "purchase": ["app": appID, "tools": spendingTools, "approvalId": approvalID],
         ]
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }

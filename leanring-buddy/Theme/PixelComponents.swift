@@ -512,7 +512,7 @@ struct BotAlertView: View {
                 Text(alert.title).font(.system(size: 15, weight: .semibold)).foregroundColor(DS.Colors.textPrimary)
                 Text(alert.line).font(.system(size: 13)).foregroundColor(DS.Colors.textSecondary).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    Button(alert.state == .failed ? "Open" : "Answer") {
+                    Button(alert.state == .failed || alert.state == .done ? "Open" : "Answer") {
                         NotificationCenter.default.post(name: .theoOpenBot, object: alert.botID)
                         onClose()
                     }

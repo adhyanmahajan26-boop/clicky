@@ -27,6 +27,7 @@ pub fn effect_words(tool_effect: ToolEffect) -> &'static str {
         ToolEffect::Reads => "only reads",
         ToolEffect::Changes => "changes something",
         ToolEffect::Irreversible => "can't be taken back (it sends, deletes or shares)",
+        ToolEffect::Spends => "places an order or pays, which only the owner does, by pressing Place order on Vello's checkout card",
     }
 }
 
@@ -112,7 +113,8 @@ impl ServerState {
                     continue;
                 }
             };
-            for tool in tools {
+            for mut tool in tools {
+                tool.effect = Hub::listed_effect(&entry, &tool.name, tool.effect);
                 if !level.allows(tool.effect) {
                     continue;
                 }

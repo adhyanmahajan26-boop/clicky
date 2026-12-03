@@ -98,6 +98,8 @@ Each tool has an **effect**:
 - `read`: only looks things up.
 - `change`: writes something that can be looked at and undone (a draft, a page, a label).
 - `irreversible`: can't be taken back (sends, replies, forwards, deletes, shares, cancels, clears).
+- `spends`: places an order or pays (`checkout`, `place_food_order`, `confirm_order`, `buy_now`, `pay_invoice`). No level
+  runs it, `full` included: see "Spending tools" below.
 
 It comes from the tool's name first and its MCP hints second (`crates/theo-connectors/src/safety.rs`). Any word in the name
 like send, reply, delete, share, cancel, clear, publish makes it irreversible, whatever the server claims. Otherwise the
@@ -117,6 +119,26 @@ Each bot has a **level** per app:
 **A turn that did not come from the owner's own words (a routine, another bot, the local API) never gets more than
 `readAndDraft`:** it looks things up and drafts as bots always could, and never sends, shares or deletes.
 A tool the level doesn't allow is not offered to the brain, and is refused if the brain asks for it by name anyway.
+
+## Spending tools
+
+A tool spends money when its name says so (`checkout`, `purchase`, `buy`, `pay`, `charge`, or `order` with `place`,
+`confirm` or `submit`: `safety::spends_money`), whatever the server's hints, or when its app lists it in `spendingTools`
+(Swiggy's entries list `place_food_order`, `checkout` and `confirm_order`). "payment" alone isn't one, so
+`check_payment_status` and `get_payment_options` read. No bot ever runs a spending tool: `serve` never offers one and
+refuses one asked for by name, and `call` refuses it under a bot's ticket at any level.
+
+The one way one runs is the owner's press of Place order on a checkout card (the Mac's `Shopping/ShoppingCheckoutCard.swift`).
+The app then writes a ticket with a `purchase` approval for that one order:
+
+```json
+{"botId": "vello-checkout", "apps": {"swiggy-instamart": "read"}, "ownerAsked": true, "expiresAt": "…",
+ "purchase": {"app": "swiggy-instamart", "tools": ["checkout", "confirm_order"], "approvalId": "<card id>"}}
+```
+
+`call` runs each listed tool once: it takes the tool off the ticket before the call goes out (`ticket::use_up_spending`), so
+one press can never place two orders, and a ticket whose turn didn't come from the owner (`ownerAsked: false`) approves
+nothing. Tested end to end against `tests/swiggy_stub_mcp.py` (`hub_end_to_end.rs`).
 
 ## Bot turns: tickets
 
@@ -187,6 +209,12 @@ the Mac app is package 3.
 `crates/theo-connectors/catalog.json` is data, built into the program; a `catalog.json` next to the program replaces it
 without a new build. It lists only apps whose address and sign-in were actually tested, which tonight means the six
 claude-account entries (ported from the route the owner's Macs use daily). Everything else goes through "Add your own".
+
+**Swiggy Food and Swiggy Instamart** (added 3 December 2026): Swiggy's official MCP servers (`https://mcp.swiggy.com/food`,
+`/im`), OAuth 2.1 with PKCE and dynamic registration, signed in with the owner's Swiggy phone number and OTP. Swiggy only
+allows `http://localhost` redirects, so these entries set `"oauth": {"loopbackHost": "localhost"}` (the hub still listens on
+127.0.0.1). Their ordering tools are listed in `spendingTools`. Built from Swiggy's reference pages; the address couldn't be
+reached from the cloud machine, so the first real sign-in is on a Mac.
 
 What was found on 13 November 2026:
 
