@@ -135,7 +135,9 @@ final class ModelPickerProbe: ObservableObject {
     @Published var query = ""
     /// What the open picker shows now, and its pick.
     var openWhere: String?
-    var shownGroups: [ModelPickerGroup] = []
+    var shownGroups: [ModelPickerGroup] { groupsNow?() ?? [] }
+    /// The open picker's groups as they are now (its lists can change while it's open).
+    var groupsNow: (() -> [ModelPickerGroup])?
     var pick: ((String, String) -> Void)?
 }
 
@@ -326,14 +328,18 @@ struct ModelPickerPopover: View {
         }
         .onChange(of: probe.query) { _, typed in if probe.openWhere == place, typed != query { query = typed } }
         .onDisappear {
-            if probe.openWhere == place { probe.openWhere = nil; probe.pick = nil; probe.shownGroups = [] }
+            if probe.openWhere == place { probe.openWhere = nil; probe.pick = nil; probe.groupsNow = nil }
         }
         .onExitCommand { close() }
     }
 
     private func registerProbe() {
         probe.openWhere = place
-        probe.shownGroups = ModelPickerCatalog.filter(allGroups, query: query)
+        let typed = query
+        probe.groupsNow = { [makeSources, currentSource, currentModel] in
+            ModelPickerCatalog.filter(ModelPickerCatalog.build(sources: makeSources(), seen: CLIWatcher.shared.seen, now: Date(),
+                                                               currentSource: currentSource, currentModel: currentModel), query: typed)
+        }
         probe.pick = { group, model in
             onPick(group, model)
         }

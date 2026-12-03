@@ -49,6 +49,10 @@ enum ModelPickerTestCommands {
             probe.requestedOpen = place
             for _ in 0..<40 where probe.openWhere != place { try? await Task.sleep(nanoseconds: 100_000_000) }
             try? await Task.sleep(nanoseconds: 300_000_000)
+        case "showBotSettings":
+            // The bot's settings column, where bot settings' pickers are (the chat's Settings button does the same).
+            NotificationCenter.default.post(name: .theoShowBotSettings, object: nil)
+            try? await Task.sleep(nanoseconds: 600_000_000)
         case "close":
             probe.requestedOpen = "close:\(probe.openWhere ?? place)"
             for _ in 0..<20 where probe.openWhere != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
