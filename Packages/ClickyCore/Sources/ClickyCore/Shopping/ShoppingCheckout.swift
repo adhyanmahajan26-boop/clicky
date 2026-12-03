@@ -286,6 +286,14 @@ public struct ShoppingPaymentState: Equatable, Sendable {
     /// The store finalised the order itself, so Vello doesn't confirm it.
     public var confirmedByStore: Bool
 
+    public init(status: String, isFinished: Bool, succeeded: Bool, failed: Bool, confirmedByStore: Bool) {
+        self.status = status
+        self.isFinished = isFinished
+        self.succeeded = succeeded
+        self.failed = failed
+        self.confirmedByStore = confirmedByStore
+    }
+
     public static func read(_ payload: [String: Any]) -> ShoppingPaymentState {
         let status = (payload["status"] as? String) ?? (payload["orderStatus"] as? String) ?? ""
         let lowered = status.lowercased()

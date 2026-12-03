@@ -20,6 +20,7 @@
 
 import AppKit
 import ClickyCore
+import Combine
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
