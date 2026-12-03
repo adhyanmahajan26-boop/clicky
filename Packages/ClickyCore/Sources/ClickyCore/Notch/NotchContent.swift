@@ -267,6 +267,9 @@ public struct NotchContent: Equatable, Sendable {
     /// `apply(botBoard:)`. Beside a camera notch those words are not drawn: the chips say it, and the companion's own
     /// status ("thinking…", "listening…") is what the right wing is for.
     public var statusIsFromBots = false
+    /// Vello's own bot (BotsStore's primary bot, id "theo"): its face lives in the notch while Vello is busy or all is quiet.
+    public var selfBotID = NotchContent.defaultSelfBotID
+    public static let defaultSelfBotID = "theo"
 
     /// The status the collapsed pill beside a camera notch shows in its right wing ("" for none).
     public var wingStatusText: String { statusIsFromBots ? "" : statusText }

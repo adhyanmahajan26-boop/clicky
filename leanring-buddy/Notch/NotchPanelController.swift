@@ -68,6 +68,8 @@ final class NotchPanelController: NSObject {
     /// the main thread; going full screen changes the Space or the frontmost app, and those notifications check at once.
     private var lastFullScreenCheck: (displayID: CGDirectDisplayID, isCovering: Bool, checkedAt: TimeInterval)?
     private static let fullScreenRecheckSeconds: TimeInterval = 5
+    /// From the same window list read: the free menu bar right of the notch (the island's count wing stays 4 pt clear of it).
+    private var lastFreeWidthRightOfNotch: CGFloat?
     private var collapseCheckTask: Task<Void, Never>?
     private var panelShrinkTask: Task<Void, Never>?
 
@@ -249,8 +251,8 @@ final class NotchPanelController: NSObject {
     }
 
     /// The menu bar status items on this display (level-25 windows in its top band, Clicky's own included), from one
-    /// on-screen window list read; the simulated ones while the notch is simulated. Only `notchStatus` reports them: the
-    /// drop is the notch's own width, so nothing beside the notch has to keep clear of them.
+    /// on-screen window list read; the simulated ones while the notch is simulated. The leftmost one right of the notch
+    /// limits the island's count wing (`freeWidthRightOfNotch`); `notchStatus` reports them all.
     private static func statusItemFrames(on screen: NSScreen, displayID: CGDirectDisplayID, windows: [WindowInfo]) -> [CGRect] {
         if isSimulatingNotch(on: screen) {
             let height = metrics(of: screen).safeAreaTopInset
@@ -283,13 +285,18 @@ final class NotchPanelController: NSObject {
         }
         func slotsObject(_ slots: NotchContentSlots) -> [String: Any] {
             ["panelFrame": rectObject(slots.panelFrame), "overlapsNotch": slots.overlapsNotch, "isResting": slots.isResting,
-             "rowHeight": slots.rowHeight, "dropStatusText": slots.dropStatusText,
+             "leftWing": slots.leftWingWidth, "rightWing": slots.rightWingWidth,
+             "face": slots.faceChoice.map { ["bot": $0.botID, "state": $0.state, "reason": $0.reason.rawValue] as [String: Any] } ?? NSNull(),
+             "chip": slots.islandChipLane.map { ["lane": $0.lane.countWord, "count": $0.count, "text": NotchBotTally.countText($0.count)] as [String: Any] } ?? NSNull(),
              "visibleChipCount": slots.visibleChipCount, "hasOverflowChip": slots.hasOverflowChip,
              "slots": Dictionary(uniqueKeysWithValues: slots.namedSlots.map { ($0.name, rectObject($0.rect)) })]
         }
         let metrics = Self.metrics(of: screen)
-        let statusItems = Self.statusItemFrames(on: screen, displayID: displayID, windows: WindowListReader.readWindowInfos())
-        let layout = Self.layout(for: screen)
+        let windows = WindowListReader.readWindowInfos()
+        let statusItems = Self.statusItemFrames(on: screen, displayID: displayID, windows: windows)
+        let freeRight = Self.freeWidthRightOfNotch(on: screen, displayID: displayID, windows: windows)
+        var layout = Self.layout(for: screen)
+        layout.freeWidthRightOfNotch = freeRight.width
         let controller = current
         let sample = NotchGeometry.contentSlots(content: NotchContent(phase: .thinking, statusText: "thinking…"), layout: layout, isExpanded: false)
         // The live pill (none in a test profile: then a resting content, as the pill would be with nothing to say).
@@ -308,7 +315,10 @@ final class NotchPanelController: NSObject {
                 "content": ["phase": content.phase.rawValue, "statusText": content.statusText, "statusIsFromBots": content.statusIsFromBots,
                             "chipLanes": content.botTally.chips.map { "\($0.lane.countWord):\($0.count)" },
                             "orbitingHelpers": content.orbitingAgentIDs.count],
-                "isResting": NotchGeometry.isResting(content), "rowHeight": live.rowHeight,
+                "isResting": NotchGeometry.isResting(content),
+                // The collapsed island: its frame, wings, whose face in which state, the count chip, and the room right of the notch.
+                "island": slotsObject(NotchGeometry.contentSlots(content: content, layout: liveLayout, isExpanded: false)),
+                "freeWidthRightOfNotch": freeRight.width.map { $0 as Any } ?? NSNull(), "nearestStatusItem": rectObject(freeRight.nearestItem),
                 "live": slotsObject(live), "sampleThinking": slotsObject(sample),
                 // Back-compatible keys (the sample "thinking…" pill).
                 "panelFrame": rectObject(sample.panelFrame), "slots": Dictionary(uniqueKeysWithValues: sample.namedSlots.map { ($0.name, rectObject($0.rect)) }),
@@ -340,7 +350,7 @@ final class NotchPanelController: NSObject {
             panel.collectionBehavior = NotchPanel.collectionBehavior(showsOverFullScreenApps: showsOverFullScreenApps)
         }
         // Move to another display only while collapsed (never yank it from under the pointer).
-        let newLayout = Self.layout(for: screen)
+        let newLayout = layoutWithStatusItems(for: screen)
         let placement = ClickySettings.islandPlacement
         if (displayID != currentDisplayID || newLayout != viewModel.layout || placement != lastPlacement) && !viewModel.isExpanded {
             lastPlacement = placement
@@ -365,7 +375,29 @@ final class NotchPanelController: NSObject {
         let windows = WindowListReader.readWindowInfos()
         let isCovering = Self.isFullScreenAppCovering(displayID: displayID, cameraBandHeight: screen.safeAreaInsets.top, windows: windows)
         lastFullScreenCheck = (displayID, isCovering, now)
+        // The same read tells how far the island's count wing may reach before the first status item.
+        lastFreeWidthRightOfNotch = Self.freeWidthRightOfNotch(on: screen, displayID: displayID, windows: windows).width
         return isCovering
+    }
+
+    /// The free menu bar right of the notch: from the notch's right edge to the leftmost status item (layer 25) right of
+    /// it, and that item. Nil without a notch or without a status item there (no limit).
+    static func freeWidthRightOfNotch(on screen: NSScreen, displayID: CGDirectDisplayID, windows: [WindowInfo]) -> (width: CGFloat?, nearestItem: CGRect?) {
+        let layout = Self.layout(for: screen)
+        guard layout.hasPhysicalNotch else { return (nil, nil) }
+        let nearest = statusItemFrames(on: screen, displayID: displayID, windows: windows)
+            .filter { $0.minX >= layout.notchRect.maxX - 0.5 }
+            .min { $0.minX < $1.minX }
+        return (nearest.map { $0.minX - layout.notchRect.maxX }, nearest)
+    }
+
+    /// This screen's layout with the free width right of the notch from the last window list read.
+    private func layoutWithStatusItems(for screen: NSScreen) -> NotchLayout {
+        var layout = Self.layout(for: screen)
+        if layout.hasPhysicalNotch, let displayID = Self.displayID(of: screen), lastFullScreenCheck?.displayID == displayID {
+            layout.freeWidthRightOfNotch = lastFreeWidthRightOfNotch
+        }
+        return layout
     }
 
     /// Full screen on this display, from the on-screen window list (bounds,
@@ -511,7 +543,7 @@ final class NotchPanelController: NSObject {
     /// Settings changed (placement or theme): re-lay out now.
     func placementDidChange() {
         guard let screen = targetScreen() else { return }
-        viewModel.layout = Self.layout(for: screen)
+        viewModel.layout = layoutWithStatusItems(for: screen)
         refreshStyle()
         applyPanelFrame(immediately: true)
     }
@@ -593,6 +625,19 @@ final class NotchPanelController: NSObject {
         }
     }
 
+    /// A bot's real avatar for the notch: 26 pt in the expanded rows, 24 pt (the "lite" tier) in the collapsed island,
+    /// whose frame NotchView sets. Vello's own bot (`theo`) falls back to the starter look while the store has none.
+    static func botFace(botID: String, state: String) -> AnyView {
+        let bot = BotsStore.shared.bot(botID)
+            ?? (botID == NotchContent.defaultSelfBotID ? BotImport.starter(on: BotImport.starterEngineBeforeAnyBrain) : nil)
+        guard let bot else { return AnyView(EmptyView()) }
+        return AnyView(GeometryReader { proxy in
+            CrewAvatar(look: bot.crewLook, size: min(proxy.size.width, proxy.size.height), pose: PixelState(rawValue: state) ?? .awake, interactive: false,
+                       name: bot.name, ring: .black)
+                .environment(\.colorScheme, .dark)
+        })
+    }
+
     /// The bot's chat in the main window, where its card can be answered, fixed or retried.
     private func openBotChat(_ botID: String) {
         TheoHomeWindowController.show(companionManager: companionManager)
@@ -626,11 +671,7 @@ final class NotchPanelController: NSObject {
                 self?.companionManager.codeModeController.setEnabled(isEnabled)
             }
         )
-        actions.botFace = { botID, state in
-            guard let bot = BotsStore.shared.bot(botID) else { return AnyView(EmptyView()) }
-            return AnyView(CrewAvatar(look: bot.crewLook, size: 26, pose: PixelState(rawValue: state) ?? .awake, interactive: false, name: bot.name, ring: .black)
-                .environment(\.colorScheme, .dark))
-        }
+        actions.botFace = { botID, state in Self.botFace(botID: botID, state: state) }
         actions.botLineAction = { [weak self] botID in
             guard let self else { return }
             let store = BotsStore.shared
