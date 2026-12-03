@@ -441,49 +441,18 @@ struct BrainModelPicker: View {
     var claudeOnly = false
     @ObservedObject private var catalog = BrainCatalog.shared
     @ObservedObject private var keys = ProviderKeys.shared
-    private static let addKeyTag = "__add_key"
 
     var body: some View {
-        Picker(title, selection: Binding(get: { setting }, set: { value in
-            if value == Self.addKeyTag { TheoSettingsWindowController.show(section: .keys) } else { setting = value }
-        })) {
-            ForEach(claudeOnly ? [BrainProvider.claude] : BrainProvider.allCases, id: \.self) { provider in
-                let identifiers = catalog.models[provider] ?? []
-                if !identifiers.isEmpty {
-                    Section(provider.displayName) {
-                        ForEach(identifiers, id: \.self) { identifier in
-                            let value = BrainModel(provider: provider, modelIdentifier: identifier).setting
-                            Text(catalog.label(for: value)).tag(value)
-                        }
-                    }
-                }
-            }
-            if !claudeOnly {
-                ForEach(keys.usableChatProviders(for: .clicky)) { provider in
-                    Section("\(provider.label) API") {
-                        ForEach(keys.models(for: provider), id: \.self) { model in
-                            Text(model).tag(BrainModel(provider: .api, modelIdentifier: "\(provider.id)/\(model)").setting)
-                        }
-                    }
-                }
-            }
-            if !isListed { Text(catalog.label(for: setting)).tag(setting) }
-            if !claudeOnly {
-                Divider()
-                Text("Add an API key…").tag(Self.addKeyTag)
-            }
-        }
-        .labelsHidden()
-        .onAppear { catalog.load() }
-    }
-
-    private var isListed: Bool {
-        let model = BrainModel(setting: setting)
-        if model.provider == .api {
-            let parts = model.modelIdentifier.split(separator: "/", maxSplits: 1).map(String.init)
-            return parts.count == 2 && keys.usableChatProviders(for: .clicky).contains { $0.id == parts[0] && keys.models(for: $0).contains(parts[1]) }
-        }
-        return (catalog.models[model.provider] ?? []).contains(model.modelIdentifier)
+        // The one model picker (Bots/ModelSelector.swift): searchable, with each source's state and Connect / Update rows.
+        let (group, model) = ModelPickerSources.brainCurrent(setting)
+        ModelPickerButton(place: "brain:\(title)", logoID: ModelSelectorSources.logoID(for: group), title: catalog.label(for: setting),
+                          maxWidth: nil, makeSources: { ModelPickerSources.forBrain(claudeOnly: claudeOnly, current: setting) },
+                          currentSource: group, currentModel: model, allowsTyping: false,
+                          footerTitle: claudeOnly ? nil : "Add an API key\u{2026}",
+                          footerAction: claudeOnly ? nil : { TheoSettingsWindowController.show(section: .keys) },
+                          onPick: { pickedGroup, pickedModel in setting = ModelPickerSources.brainSetting(group: pickedGroup, model: pickedModel) })
+            .help(title)
+            .onAppear { catalog.load() }
     }
 }
 

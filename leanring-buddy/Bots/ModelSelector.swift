@@ -514,6 +514,8 @@ struct ModelPickerButton: View {
     let currentModel: String?
     var allowsTyping = true
     var effort: ModelPickerEffort?
+    var footerTitle: String?
+    var footerAction: (() -> Void)?
     let onPick: (String, String) -> Void
 
     @ObservedObject private var probe = ModelPickerProbe.shared
@@ -541,7 +543,7 @@ struct ModelPickerButton: View {
         }
         .popover(isPresented: $open, arrowEdge: .bottom) {
             ModelPickerPopover(place: place, makeSources: makeSources, currentSource: currentSource, currentModel: currentModel,
-                               allowsTyping: allowsTyping, effort: effort,
+                               allowsTyping: allowsTyping, effort: effort, footerTitle: footerTitle, footerAction: footerAction,
                                onPick: { group, model in onPick(group, model); open = false }, close: { open = false })
         }
     }

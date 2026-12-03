@@ -231,6 +231,9 @@ struct NewBotSheet: View {
         ("claude", "Claude Code"), ("codex", "Codex"), ("cursor", "Cursor"), ("opencode", "OpenCode"), ("grok", "Grok"), ("gemini", "Gemini"),
     ].map { ($0.0, $0.1, EngineSetupRules.starterModels[$0.0] ?? "") }
     /// The engines installed on this Mac (all of them until the check has run).
+    /// The same engines as `installedEngines`, for the model picker.
+    private var pickerEngines: [HarnessInfo] { HarnessCatalog.botEngines.filter { engine in installedEngines.contains { $0.id == engine.id } } }
+
     private var installedEngines: [(id: String, label: String, model: String)] {
         let center = HarnessCenter.shared
         let ready = Self.engines.filter { center.status(for: $0.id).installed }
@@ -295,24 +298,15 @@ struct NewBotSheet: View {
             }
             HStack(alignment: .top, spacing: 12) {
                 field("Runs on") {
-                    Picker("Runs on", selection: Binding(get: { provider }, set: { choice in
-                        if choice == "__add_key" {
-                            onDone(nil)
-                            TheoSettingsWindowController.show(section: .keys)
-                            return
-                        }
-                        provider = choice
-                        model = BotModels.startingModel(for: choice)
-                    })) {
-                        Section("Subscriptions") {
-                            ForEach(installedEngines, id: \.id) { engine in Text(engine.label).tag(engine.id) }
-                        }
-                        Section("API keys") {
-                            ForEach(keys.usableChatProviders(for: .bots)) { key in Text(key.label).tag("api:\(key.id)") }
-                            Text("Add a key…").tag("__add_key")
-                        }
-                    }
-                    .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                    ModelPickerButton(place: "newBot", logoID: ModelSelectorSources.logoID(for: provider), title: HarnessCatalog.label(provider), maxWidth: nil,
+                                      makeSources: { ModelPickerSources.forBots(forPrimaryBot: false, currentEngine: provider, currentModel: model, engines: pickerEngines) },
+                                      currentSource: provider, currentModel: model,
+                                      footerTitle: "Add an API key\u{2026}", footerAction: { onDone(nil); TheoSettingsWindowController.show(section: .keys) },
+                                      onPick: { engine, picked in
+                                          // As before: a new engine starts on its starting model, then the model picked.
+                                          if engine != provider { provider = engine; model = BotModels.startingModel(for: engine) }
+                                          if !picked.isEmpty { model = picked }
+                                      })
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 field("Model") {
@@ -320,10 +314,13 @@ struct NewBotSheet: View {
                     if choices.isEmpty {
                         TextField("Model id", text: $model).textFieldStyle(.roundedBorder)
                     } else {
-                        Picker("Model", selection: $model) {
-                            ForEach(choices, id: \.self) { choice in Text(BotModels.label(choice, on: provider)).tag(choice) }
-                        }
-                        .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                        ModelPickerButton(place: "newBot.model", logoID: nil, title: BotModels.label(model, on: provider), maxWidth: nil,
+                                          makeSources: { ModelPickerSources.forBots(forPrimaryBot: false, currentEngine: provider, currentModel: model, engines: pickerEngines) },
+                                          currentSource: provider, currentModel: model,
+                                          onPick: { engine, picked in
+                                              if engine != provider { provider = engine; model = BotModels.startingModel(for: engine) }
+                                              if !picked.isEmpty { model = picked }
+                                          })
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
