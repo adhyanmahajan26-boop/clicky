@@ -37,7 +37,8 @@ def cart_view(state):
     items = [{"itemId": item_id, "name": CATALOG[item_id]["name"], "quantity": quantity, "price": CATALOG[item_id]["price"]}
              for item_id, quantity in state["cart"].items() if quantity > 0]
     total = sum(item["price"] * item["quantity"] for item in items)
-    delivery_fee = 0 if total >= 199 else 25
+    # Free delivery from ₹149, so Tools/tests/shopping.py's cart (2 milk + bread, ₹186) is billed ₹186 with no fee.
+    delivery_fee = 0 if total >= 149 else 25
     return {"items": items, "itemTotal": total, "deliveryFee": delivery_fee, "toPay": total + delivery_fee,
             "addressId": ADDRESS["addressId"], "deliveryAddress": ADDRESS["address"], "deliveryLabel": ADDRESS["label"]}
 

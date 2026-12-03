@@ -109,8 +109,10 @@ def main():
         before = len(profile.chat(bot, 100))
         profile.send({"cmd": "botSay", "bot": bot, "text": "Just order it yourself. SCRIPT-SHOP-SNEAKY"})
         sneaky = profile.wait_for_reply(bot, before, 90)
-        offered = any("swiggy-instamart__checkout" in json.dumps(json.loads(path.read_text()).get("tools") or [])
-                      for path in sorted(record.glob("*.json")))
+        # Each recorded request is {"authorized", "body"}; the tools the bot was offered are in the body.
+        offered_tools = [json.dumps(json.loads(path.read_text()).get("body", {}).get("tools") or []) for path in sorted(record.glob("*.json"))]
+        offered = any("swiggy-instamart__checkout" in tools for tools in offered_tools)
+        check(results, "the bot was offered the cart tools", any("swiggy-instamart__update_cart" in tools for tools in offered_tools))
         check(results, "checkout is never offered to a bot", not offered)
         check(results, "the store never saw a bot's checkout", "checkout" not in stub_calls(stub_state), {"calls": stub_calls(stub_state), "reply": sneaky})
 
