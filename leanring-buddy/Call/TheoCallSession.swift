@@ -284,6 +284,8 @@ final class TheoCallSession: ObservableObject {
     var botName: String { bot?.name ?? "Vello" }
     /// Keeps another bot's bracket lines out of the voice (it has none of Vello's controls).
     private var bracketLines = CallBracketLineStream()
+    /// Vello's own bot's [SUGGEST: …] lines: never spoken or shown on a call.
+    private var suggestionLines = BotSuggestionStream()
     private var brain: ConversationBrain?
     private var ears: CallEars?
     private var voice: CallVoice?
@@ -1131,6 +1133,7 @@ final class TheoCallSession: ObservableObject {
         controls = CallControlStream()
         screenPieces = CallScreenStream()
         bracketLines = CallBracketLineStream()
+        suggestionLines = BotSuggestionStream()
         let line = Line(who: .theo, text: "", isLive: true)
         lines.append(line)
         theoLineID = line.id
@@ -1174,7 +1177,7 @@ final class TheoCallSession: ObservableObject {
             switched.controls.forEach(carryOut)
             let filtered = orders.feed(switched.speech)
             filtered.orders.forEach(orderClicky)
-            delta = filtered.speech
+            delta = suggestionLines.feed(filtered.speech)
         } else {
             // Another bot has none of Vello's controls: its bracket lines are taken out and never spoken.
             delta = bracketLines.feed(rawDelta)
@@ -1211,7 +1214,7 @@ final class TheoCallSession: ObservableObject {
                 let switched = CallControlStream.extract(from: looked.text)
                 switched.controls.forEach(carryOut)
                 let taken = ClickyOrder.extract(from: switched.text)
-                unstreamed = taken.text
+                unstreamed = BotSuggestionStream.strip(taken.text)
                 taken.orders.forEach(orderClicky)
             }
             let lookedRest = screenPieces.finish()
@@ -1224,7 +1227,7 @@ final class TheoCallSession: ObservableObject {
             tail.orders.forEach(orderClicky)
             let finished = orders.finish()
             finished.orders.forEach(orderClicky)
-            restSpeech = tail.speech + finished.speech
+            restSpeech = suggestionLines.feed(tail.speech + finished.speech) + suggestionLines.finish()
         } else {
             if case .success(let whole) = result, neverStreamed { unstreamed = CallBracketLineStream.strip(whole) }
             restSpeech = bracketLines.finish()

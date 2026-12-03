@@ -13,6 +13,7 @@
 //  uiPixel {action: "alert", which?}                shows the newest alert inside a Theo window.
 //  uiPixel {action: "reply", bot, text?}            a bot shown replying (text nil: stop).
 //  uiPixel {action: "botFiles", bot, text, fromOwner?}  a finished reply's [PDF:], [FILE:] and [SAVE FILE:] lines, carried out as after a turn.
+//  uiPixel {action: "memoryNote" | "memoryNoteOpen" | "memoryForget" | "suggest" | "suggestAnswer" | "smarterState", …}  SmarterBotsTestCommands.swift.
 //
 
 import AppKit
@@ -133,6 +134,9 @@ enum PixelTestCommands {
             let messages = store.conversation(bot.id).messages.suffix(pdfs.files.count + files.attached.count + files.saves.count)
             return ["said": files.text, "notes": messages.map { ["text": $0.text, "card": $0.card ?? NSNull()] as [String: Any] },
                     "opened": TheoOpen.recorded]
+        case let action where SmarterBotsTestCommands.actions.contains(action):
+            // Bots getting smarter: memory notes and [SUGGEST:] cards (SmarterBotsTestCommands.swift).
+            return SmarterBotsTestCommands.run(command)
         case "makeYourBot":
             let target = bot() ?? store.bots.first { $0.name == "Builder" } ?? store.primary
             guard let target else { return ["error": "No bot."] }

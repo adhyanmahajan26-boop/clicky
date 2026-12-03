@@ -338,9 +338,27 @@ enum BotMemory {
         let merged = BotMemoryMerge.merged(mine: mine, theirs: theirs, lastTheirs: peerCopy(botID: botID))
         notePeerCopy(theirs, botID: botID)
         guard BotMemoryMerge.digest(merged) != BotMemoryMerge.digest(mine) else { return }
+        noteSyncedIn(BotMemoryChange.diff(before: mine, after: merged).added, botID: botID)
         let target = file(botID: botID)
         try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? merged.write(to: target, atomically: true, encoding: .utf8)
+    }
+
+    /// Lines the other Mac's copy added here this session, by bot: only this Mac's own turn raises a "Saved to memory" note.
+    nonisolated(unsafe) private static var syncedIn: [String: Set<String>] = [:]
+    private static let syncedInLock = NSLock()
+
+    private static func noteSyncedIn(_ lines: [String], botID: String) {
+        guard !lines.isEmpty else { return }
+        syncedInLock.lock()
+        syncedIn[botID, default: []].formUnion(lines)
+        syncedInLock.unlock()
+    }
+
+    static func linesSyncedIn(botID: String) -> Set<String> {
+        syncedInLock.lock()
+        defer { syncedInLock.unlock() }
+        return syncedIn[botID] ?? []
     }
 
     /// Both Macs hold the same lines (the fingerprints matched): that's the other Mac's copy now. Without this, a copy this Mac

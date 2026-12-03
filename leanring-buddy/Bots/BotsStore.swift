@@ -1299,6 +1299,8 @@ final class BotsStore: ObservableObject {
         // An app's `full` level (send, share, delete) holds only on the owner's own words, never on a routine's scheduled run;
         // those still read and draft.
         let ownerAsked = fromOwner && !quietAllowed
+        // Its memory before the turn, for the "Saved to memory" note after it (BotMemoryNotes.swift).
+        let memoryBefore = bot.owner == nil ? BotMemory.read(botID: bot.id) : nil
         Task { [weak self] in
             var answer: String?
             var newSession = session
@@ -1372,6 +1374,13 @@ final class BotsStore: ObservableObject {
                 attachedFiles = taken.attached
                 fileSaves = taken.saves
             }
+            // [SUGGEST: question | line]: a change to how it works, for the owner to decide on a card (BotSuggestionCard.swift).
+            var suggestion: BotSuggestion?
+            if bot.owner == nil, let said = answer {
+                let taken = BotSuggestion.extract(from: said)
+                answer = taken.text
+                suggestion = taken.suggestion
+            }
             // A ```team block: the CEO making the new bots and categories the owner asked for (`buildTeamFromChat`).
             var teamBuildOrder: TeamBuildOrder?
             if bot.owner == nil, let said = answer {
@@ -1420,7 +1429,7 @@ final class BotsStore: ObservableObject {
                 self.noteUnread(message, in: conversationID)
                 record.messages.append(message)
                 if self.isRoom(conversationID) { record.ownAnswers = (record.ownAnswers ?? [:]).merging([bot.id: (record.ownAnswers?[bot.id] ?? []) + [message.id]]) { _, new in new } }
-            } else if answer != nil && orders.isEmpty && screenOrders.isEmpty && directMessages.isEmpty && pdfFiles.isEmpty && attachedFiles.isEmpty && fileSaves.isEmpty && teamBuildOrder == nil {
+            } else if answer != nil && orders.isEmpty && screenOrders.isEmpty && directMessages.isEmpty && pdfFiles.isEmpty && attachedFiles.isEmpty && fileSaves.isEmpty && teamBuildOrder == nil && suggestion == nil {
                 record.messages.append(BotChatMessage(author: bot.id, text: "(No answer this time. Send it again, or try another model.)", exchangeID: privately?.exchangeID))
             }
             // Its engine session has now seen everything in this chat, on this Mac.
@@ -1429,6 +1438,8 @@ final class BotsStore: ObservableObject {
             record.heard = heard
             self.conversations[conversationID] = record
             self.writeConversation(conversationID)
+            self.noteWhatTheTurnLearned(bot: bot, conversationID: conversationID, memoryBefore: memoryBefore, suggestion: suggestion,
+                                        ownerTurn: fromOwner && !quietAllowed, exchangeID: privately?.exchangeID)
             TheoHooks.fire(.turnFinished, ["bot": bot.id, "botName": bot.name, "chat": conversationID, "fromOwner": fromOwner,
                                            "privately": privately != nil, "ok": answer != nil, "reply": answer ?? ""])
             let ownerSaid = fromOwner ? self.recentOwnerWords(in: conversationID) : nil
@@ -2186,6 +2197,7 @@ enum BotPrompts {
             parts.append(BotProtocol.teamBuildHowTo(owner: ownerName, readyMadeTeams: ReadyMadeTeamLibrary.shared.teams.map(\.name)))
         }
         if bot.owner == nil {
+            parts.append(BotProtocol.suggestHowTo(owner: ownerName))
             parts.append(BotPrompts.routineHowTo)
             parts.append(BotPrompts.codingHowTo)
             if !bot.provider.hasPrefix("api:") { parts.append(BotProtocol.pdfHowTo) }

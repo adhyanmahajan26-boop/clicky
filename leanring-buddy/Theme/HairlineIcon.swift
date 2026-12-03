@@ -23,6 +23,7 @@ enum HairlineIcons {
         "studio": #"<rect class="fl" x="3" y="4.5" width="18" height="12.5" rx="2.5"/><path d="M12 4.5V17M12 17v3.5M8.5 20.5h7"/><circle class="f ac rec" cx="17.6" cy="7.9" r="1.3"/>"#,
         "routines": #"<path d="M19.5 12A7.5 7.5 0 1 1 17.3 6.7"/><path d="M13.9 6.8h3.6V3.2"/><path class="ac hand" d="M12 8.6V12l2.3 1.5"/>"#,
         "notes": #"<path class="fl" d="M6.5 3.5h7.5l4.5 4.5v10.5a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M13.5 3.5V8h5M8 12.5h8M8 16h5"/><path class="ac" d="M8 9h3"/>"#,
+        "memory": #"<path class="fl" d="M5.5 4.5h11a2 2 0 0 1 2 2v13h-11a2 2 0 0 1-2-2z"/><path d="M5.5 17.5a2 2 0 0 1 2-2h11"/><path class="ac" d="M10 4.5v5.2l1.75-1.3 1.75 1.3V4.5"/>"#,
         "connectors": #"<path class="ac zap" d="M9 3.5v4M15 3.5v4"/><path class="fl" d="M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0z"/><path d="M12 16v4.5"/>"#,
         "clicky": #"<path class="fl ac spk" d="M10.5 3.5c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7z"/><path class="ac tw" d="M18.5 15.5v4M16.5 17.5h4"/>"#,
         "settings": #"<path d="M4 7.5h7.5M16.5 7.5H20M4 16.5h3.5M12.5 16.5H20"/><circle class="fl ac knob" cx="14" cy="7.5" r="2.5"/><circle class="fl" cx="10" cy="16.5" r="2.5"/>"#,
