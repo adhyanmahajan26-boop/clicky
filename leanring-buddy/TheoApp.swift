@@ -71,6 +71,9 @@ final class TheoAppDelegate: NSObject, NSApplicationDelegate {
     /// Started with `--background` (an update, a reinstall): the window opens behind whatever the owner is doing.
     static var launchedInBackground: Bool { CommandLine.arguments.contains("--background") }
 
+    /// The notch pill runs while Vello (the bots) or Vello's hands is on.
+    static var showsNotchPill: Bool { TheoProducts.isOn(.theo) || TheoProducts.isOn(.clicky) }
+
     /// `--tab=bots` (or another home tab) opens the home window on that tab.
     static var launchTab: TheoHomeView.Tab? {
         CommandLine.arguments.first { $0.hasPrefix("--tab=") }.flatMap { TheoHomeView.Tab(rawValue: String($0.dropFirst(6))) }
@@ -130,16 +133,24 @@ final class TheoAppDelegate: NSObject, NSApplicationDelegate {
         // The test profile is only the windows: no mic, key tap, spark overlay or pill alongside the real Theo.
         if !TheoProfile.isTest {
             companionManager.start()
-            // The pill is Clicky's: it comes and goes with Clicky (Settings › Products).
+            // The pill is the bots' face in the notch as much as the hands' status, so it stays while either Vello (the
+            // bots) or Vello's hands is on (Settings › Products); only with both off does it go. It used to follow the
+            // hands alone, so a Mac with the hands off had nothing in the notch at all.
             pill = NotchPanelController(companionManager: companionManager)
-            if TheoProducts.isOn(.clicky) { pill?.start() }
+            if Self.showsNotchPill { pill?.start() }
             productsObserver = NotificationCenter.default.addObserver(forName: .theoProductsChanged, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let pill = self?.pill else { return }
-                    if TheoProducts.isOn(.clicky) { pill.start() } else { pill.stop() }
+                    if Self.showsNotchPill { pill.start() } else { pill.stop() }
                 }
             }
         } else {
+            // A test profile may run the real notch pill window (over a simulated notch) to check what it really draws:
+            // `defaults write <test domain> test.notch.livePill -bool YES` before starting it. Off by default.
+            if UserDefaults.standard.bool(forKey: "test.notch.livePill") {
+                pill = NotchPanelController(companionManager: companionManager)
+                pill?.start()
+            }
             // Theo Link starts inside the companion. A test profile links by address only (no Bonjour), so it can come back up
             // after a restart like the real one does, which is what the two-Mac tests need to see.
             TheoLink.shared.start()

@@ -33,6 +33,7 @@
 //
 
 import AppKit
+import ApplicationServices
 import ClickyCore
 import Combine
 import SwiftUI
@@ -407,7 +408,40 @@ final class NotchPanelController: NSObject {
         let windowStack = WindowListReader.stack(from: windows, displays: ScreenTopology.current())
         return NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: CGDisplayBounds(displayID), windows: windowStack.windows,
                                                              frontmostProcessIdentifier: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                                                             cameraBandHeight: cameraBandHeight)
+                                                             cameraBandHeight: cameraBandHeight,
+                                                             isInNativeFullScreen: { Self.isInNativeFullScreen($0) })
+    }
+
+    /// Whether this window's app says the window is in full screen (AXFullScreen on its window with the same frame).
+    /// Asked only for a window that fills a notched display below its menu bar, where a zoomed window and a full-screen
+    /// one have the same bounds. A short timeout so a busy app never holds the main thread; no answer is "no".
+    private static func isInNativeFullScreen(_ window: WindowInfo) -> Bool {
+        let application = AXUIElementCreateApplication(window.processIdentifier)
+        AXUIElementSetMessagingTimeout(application, 0.25)
+        var windowsValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &windowsValue) == .success,
+              let axWindows = windowsValue as? [AXUIElement] else { return false }
+        for axWindow in axWindows.prefix(20) {
+            var fullScreenValue: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axWindow, "AXFullScreen" as CFString, &fullScreenValue) == .success,
+                  (fullScreenValue as? Bool) == true else { continue }
+            var positionValue: CFTypeRef?
+            var sizeValue: CFTypeRef?
+            var position = CGPoint.zero
+            var size = CGSize.zero
+            if AXUIElementCopyAttributeValue(axWindow, kAXPositionAttribute as CFString, &positionValue) == .success,
+               AXUIElementCopyAttributeValue(axWindow, kAXSizeAttribute as CFString, &sizeValue) == .success,
+               let positionValue, let sizeValue,
+               AXValueGetValue(positionValue as! AXValue, .cgPoint, &position), AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) {
+                // AX frames are in the same top-left global space as the window list.
+                let frame = CGRect(origin: position, size: size)
+                if abs(frame.minX - window.boundsCG.minX) < 2, abs(frame.minY - window.boundsCG.minY) < 2,
+                   abs(frame.width - window.boundsCG.width) < 2, abs(frame.height - window.boundsCG.height) < 2 { return true }
+            } else {
+                return true
+            }
+        }
+        return false
     }
 
     private func hidePanel() {

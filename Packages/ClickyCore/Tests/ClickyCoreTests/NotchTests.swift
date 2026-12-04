@@ -380,24 +380,49 @@ struct NotchFullScreenPolicyTests {
         #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: Self.display, windows: [zoomed], frontmostProcessIdentifier: 10, onlyOwners: nil))
     }
 
-    /// On a notched display a full-screen app stops below the camera band (which stays black): covering everything
-    /// under a band as tall as the top inset counts, and the pill hides over full-screen video.
+    /// On a notched display a full-screen app stops below the camera band (which stays black). Only a window its app
+    /// says is in full screen counts there: a zoomed or "Fill" browser on a MacBook has the very same bounds (the menu
+    /// bar is as tall as the band), and treating it as full screen hid the notch's bot face whenever a browser filled
+    /// the screen.
     @Test func fullScreenBelowTheCameraBandCovers() {
         let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
         let belowBand = Self.window(1, pid: 10, bounds: CGRect(x: 0, y: 37, width: 1512, height: 945))
+        let fullScreen: (WindowInfo) -> Bool = { _ in true }
         #expect(NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [belowBand], frontmostProcessIdentifier: 10,
-                                                              onlyOwners: nil, cameraBandHeight: 37))
+                                                              onlyOwners: nil, cameraBandHeight: 37, isInNativeFullScreen: fullScreen))
         #expect(NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [belowBand], frontmostProcessIdentifier: 99,
-                                                              onlyOwners: nil, cameraBandHeight: 37))
+                                                              onlyOwners: nil, cameraBandHeight: 37, isInNativeFullScreen: fullScreen))
         // Without the band (a plain display), the same window is not full screen.
-        #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [belowBand], frontmostProcessIdentifier: 10, onlyOwners: nil))
+        #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [belowBand], frontmostProcessIdentifier: 10, onlyOwners: nil,
+                                                               isInNativeFullScreen: fullScreen))
         // A window starting lower than the band, or short of the bottom, still isn't.
         let lower = Self.window(1, pid: 10, bounds: CGRect(x: 0, y: 60, width: 1512, height: 922))
         #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [lower], frontmostProcessIdentifier: 10,
-                                                               onlyOwners: nil, cameraBandHeight: 37))
+                                                               onlyOwners: nil, cameraBandHeight: 37, isInNativeFullScreen: fullScreen))
         let short = Self.window(1, pid: 10, bounds: CGRect(x: 0, y: 37, width: 1512, height: 900))
         #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: laptop, windows: [short], frontmostProcessIdentifier: 10,
-                                                               onlyOwners: nil, cameraBandHeight: 37))
+                                                               onlyOwners: nil, cameraBandHeight: 37, isInNativeFullScreen: fullScreen))
+    }
+
+    /// The regression: Chrome zoomed to fill an Air's screen under its 32 pt menu bar (= the notch's height) is not full
+    /// screen, so the pill and its bot face stay in the notch.
+    @Test func zoomedBrowserUnderANotchedMenuBarKeepsThePill() {
+        let air = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let filledChrome = WindowInfo(windowID: 1, processIdentifier: 10, layer: 0, boundsCG: CGRect(x: 0, y: 32, width: 1470, height: 924),
+                                      alpha: 1, ownerName: "Google Chrome", title: nil)
+        // The app says it isn't in full screen.
+        #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: air, windows: [filledChrome], frontmostProcessIdentifier: 10,
+                                                               cameraBandHeight: 32, isInNativeFullScreen: { _ in false }))
+        // No answer (no Accessibility) keeps the pill too.
+        #expect(!NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: air, windows: [filledChrome], frontmostProcessIdentifier: 10,
+                                                               cameraBandHeight: 32))
+        // Really full screen: hidden.
+        #expect(NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: air, windows: [filledChrome], frontmostProcessIdentifier: 10,
+                                                              cameraBandHeight: 32, isInNativeFullScreen: { $0.processIdentifier == 10 }))
+        // A borderless video covering the whole screen, band included, hides it without asking.
+        let borderless = WindowInfo(windowID: 2, processIdentifier: 11, layer: 0, boundsCG: air, alpha: 1, ownerName: "IINA", title: nil)
+        #expect(NotchFullScreenPolicy.isFullScreenAppCovering(displayBoundsCG: air, windows: [borderless], frontmostProcessIdentifier: 11,
+                                                              cameraBandHeight: 32, isInNativeFullScreen: { _ in false }))
     }
 
     @Test func menuBarAndOverlayLayersDontCount() {
