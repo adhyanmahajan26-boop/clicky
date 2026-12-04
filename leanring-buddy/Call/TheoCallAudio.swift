@@ -262,11 +262,12 @@ final class CallAudio {
     private let meeting: MeetAudioSetup?
     private var browserTap: BotBrowserAudioTap?
     private var virtualMic: DeviceVoicePlayer?
-    private var monitor: DeviceVoicePlayer?
-    private var monitorSegmentOpen = false
     /// In a meeting: why the voice can't reach it (no BlackHole), or the hearing can't start.
     private(set) var meetingProblem: String?
     var onMeetingProblem: ((String) -> Void)?
+    /// In a meeting: the tap on the bot's browser couldn't be made at all, so the meeting can't be heard and would play
+    /// on this Mac's speakers.
+    var onMeetingHearingFailed: ((String) -> Void)?
     var isInAMeeting: Bool { meeting != nil }
 
     init(hub: AudioEngineHub, isLive: Bool, meeting: MeetAudioSetup? = nil) {
@@ -346,22 +347,23 @@ final class CallAudio {
         } else {
             reportMeetingProblem(MeetSetupWords.noVirtualMic)
         }
-        if setup.alsoPlaysVelloHere {
-            let player = DeviceVoicePlayer(channel: SharedEnginePlayerChannel())
-            do {
-                try player.start(deviceUID: nil, fullVolume: false)
-                monitor = player
-            } catch {
-                callLog("📞 Meet: couldn't also play Vello on this Mac: \(error.localizedDescription)")
-            }
-        }
+        // Vello's voice goes only into the virtual mic, never to this Mac's speakers: the owner hears it once, in the
+        // meeting, if they're in it, and not at all over a different meeting of their own.
         // A test profile with no browser to hear: the meeting's words come in through `feed` and the captions feed.
         guard let browserBundleID = setup.browserBundleID else { return }
         let converter = self.converter
-        let tap = BotBrowserAudioTap(browserBundleID: browserBundleID, browserAppPath: setup.browserAppPath, mutesOnThisMac: setup.mutesMeetingOnThisMac)
+        // The meeting is always kept off this Mac's speakers: Vello hears it through the tap, and the owner, in the
+        // same meeting or another one, never hears it a second time from here.
+        let tap = BotBrowserAudioTap(browserBundleID: browserBundleID, browserAppPath: setup.browserAppPath, mutesOnThisMac: true)
         tap.onSamples = { buffer in converter.append(buffer) }
-        tap.onProblem = { [weak self] message in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.reportMeetingProblem(message) } }
+        tap.onProblem = { [weak self, weak tap] message in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.reportMeetingProblem(message)
+                    if tap?.isTapping != true { self.onMeetingHearingFailed?(message) }
+                }
+            }
         }
         tap.start()
         browserTap = tap
@@ -377,16 +379,26 @@ final class CallAudio {
     var meetingAudioReport: [String: Any] {
         ["hearing": browserTap?.tappedProcessNames ?? [], "buffersHeard": browserTap?.buffersHeard ?? 0,
          "loudestHeardDecibels": browserTap?.loudestDecibels ?? -100, "hearingProblem": browserTap?.lastError ?? "",
-         "voiceDevice": virtualMic?.deviceName ?? "", "monitor": monitor != nil, "problem": meetingProblem ?? ""]
+         "voiceDevice": virtualMic?.deviceName ?? "", "keptOffThisMacsSpeakers": browserTap?.isTapping ?? false, "problem": meetingProblem ?? ""]
     }
 
-    func close() {
-        browserTap?.stop()
+    /// `keepingTheMeetingQuietFor`: the tap on the bot's browser stays that long after the rest closes, so the meeting
+    /// stays off this Mac's speakers while its window closes.
+    func close(keepingTheMeetingQuietFor quietSeconds: TimeInterval = 0) {
+        if let tap = browserTap {
+            tap.onProblem = nil
+            if quietSeconds > 0 {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(quietSeconds * 1_000_000_000))
+                    tap.stop()
+                }
+            } else {
+                tap.stop()
+            }
+        }
         browserTap = nil
         virtualMic?.stop()
         virtualMic = nil
-        monitor?.stop()
-        monitor = nil
         stopVoice()
         if isEchoCancelled { hub.stopVoiceProcessingCapture() }
         plainEngine?.inputNode.removeTap(onBus: 0)
@@ -407,14 +419,6 @@ final class CallAudio {
     func play(_ buffer: AVAudioPCMBuffer) {
         // A meeting's virtual mic engine can stop under a device change: started again before anything is lost.
         virtualMic?.ensureRunning()
-        if let monitor {
-            monitor.ensureRunning()
-            if !monitorSegmentOpen {
-                monitor.channel.startSegment(rate: 1)
-                monitorSegmentOpen = true
-            }
-            _ = monitor.channel.schedule(buffer) {}
-        }
         if !segmentOpen {
             channel.startSegment(rate: 1)
             segmentOpen = true
@@ -443,8 +447,6 @@ final class CallAudio {
         segmentOpen = false
         voiceLevel = 0
         channel.stop()
-        monitorSegmentOpen = false
-        monitor?.channel.stop()
     }
 
     private static func level(of buffer: AVAudioPCMBuffer) -> CGFloat {

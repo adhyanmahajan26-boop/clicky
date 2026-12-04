@@ -71,10 +71,25 @@ enum TheoCallController {
         if isActive { return session?.meeting == nil ? "A call is going on. End it first, then ask again." : "Vello is already in a meeting." }
         let isTest = TheoProfile.isTest
         if !isTest, MeetSettings.browserAppURL == nil { return MeetSetupWords.noBrowser }
+        // Hearing the bot's browser is also what keeps the meeting off this Mac's speakers, so Vello only goes in once
+        // macOS allows it: never a meeting playing out loud here while the question waits.
+        if !isTest {
+            switch AudioCapturePermission.isGranted {
+            case .some(false):
+                return MeetSetupWords.hearingRefused
+            case .none:
+                AudioCapturePermission.request { granted in
+                    if granted { joinMeet(link: link, mode: mode) }
+                }
+                return MeetSetupWords.hearingAsked
+            case .some(true):
+                break
+            }
+        }
         let room = MeetRoomController(link: link, selfName: MeetSettings.selfName, ownerNames: MeetSettings.ownerNames, mode: mode ?? MeetSettings.mode,
                                       browser: MeetSettings.browser, isFedByTests: isTest)
         // A test profile hears nothing and speaks into nothing: the meeting's words come in through the test commands.
-        let audio = isTest ? MeetAudioSetup(browserBundleID: nil, browserAppPath: nil, voiceDeviceUID: nil, mutesMeetingOnThisMac: false, alsoPlaysVelloHere: false)
+        let audio = isTest ? MeetAudioSetup(browserBundleID: nil, browserAppPath: nil, voiceDeviceUID: nil)
                            : MeetSettings.audioSetup()
         start(activates: false, meeting: room, meetingAudio: audio)
         room.open()

@@ -457,6 +457,14 @@ final class TheoCallSession: ObservableObject {
             // Everyone in a meeting counts, and lines are named from Meet's captions.
             isGroupMode = true
             audio.onMeetingProblem = { [weak self] message in self?.problem = message }
+            // Without the tap Vello can't hear the meeting and can't keep it off this Mac's speakers, where the owner
+            // would hear it a second time: it says why and leaves.
+            audio.onMeetingHearingFailed = { [weak self] message in
+                guard let self, self.state != .ended else { return }
+                self.problem = message
+                callLog("📞 Meet: leaving, the meeting can't be heard or kept quiet here: \(message)")
+                self.end()
+            }
             meeting.onEnded = { [weak self] in self?.end() }
         }
         startVoice()
@@ -522,8 +530,8 @@ final class TheoCallSession: ObservableObject {
         guard state != .ended else { return }
         state = .ended
         if let meeting {
-            if meeting.pageState == .inCall { meeting.leave() } else { meeting.finishTranscript() }
-            meeting.stop()
+            // Always leaves, even a meeting it was still joining: once the call ends nothing would keep it quiet here.
+            meeting.leave()
             writeMeetingNotes(meeting)
         }
         heldTurnTask?.cancel()
@@ -538,7 +546,8 @@ final class TheoCallSession: ObservableObject {
         ears?.stop()
         voice?.shutDown()
         brain?.stop()
-        audio.close()
+        // The meeting stays off this Mac's speakers until its window has closed.
+        audio.close(keepingTheMeetingQuietFor: meeting == nil ? 0 : MeetRoomController.closeWindowAfterLeavingSeconds + 2)
         store.recordCall(lines.filter { !$0.text.isEmpty }.map { line in
                              let prefix = line.wasOnlyHeard ? "(heard in listen mode) " : (line.isGroupTalk ? "(in the group) " : "")
                              return (line.who == .addy, prefix + line.text)

@@ -105,11 +105,25 @@ final class MeetRoomController: ObservableObject {
         hasEnded = true
     }
 
-    /// Leaves the call (Meet's own Leave button), then stops reading.
+    /// How long after Leave the meeting's window is closed, and the meeting kept off this Mac's speakers until then.
+    static let closeWindowAfterLeavingSeconds: TimeInterval = 2
+
+    /// Leaves the call (Meet's own Leave button, when it's in the call), then stops reading and, a moment later, closes
+    /// the meeting's window in the bot's browser, so a meeting it was still joining, or one whose Leave didn't take, can
+    /// never go on playing on this Mac once Vello's quieting tap is gone.
     func leave() {
-        if press(MeetPage.leaveButton(in:)) { callLog("📞 Meet: left the call") }
+        if pageState == .inCall, press(MeetPage.leaveButton(in:)) { callLog("📞 Meet: left the call") }
         finishTranscript()
         stop()
+        guard !isFedByTests, let browser else { return }
+        let code = self.code
+        let bundleID = browser.bundleID
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(Self.closeWindowAfterLeavingSeconds * 1_000_000_000))
+            let pids = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier)
+            let closed = await Task.detached(priority: .userInitiated) { MeetPageReader.closeMeetingWindow(processIDs: pids, meetingCode: code) }.value
+            if closed { callLog("📞 Meet: closed the meeting's window") }
+        }
     }
 
     /// What's still on screen becomes final.
@@ -307,6 +321,25 @@ nonisolated enum MeetPageReader {
             }
         }
         return nil
+    }
+
+    /// Closes the bot's browser window showing this meeting (its own close button). False when there's none.
+    static func closeMeetingWindow(processIDs: [pid_t], meetingCode: String) -> Bool {
+        for pid in processIDs {
+            let app = AXUIElementCreateApplication(pid)
+            for window in elements(kAXWindowsAttribute, of: app) {
+                let title = string(kAXTitleAttribute, of: window) ?? ""
+                let url = findWebArea(in: window).map { urlString(of: $0) } ?? ""
+                let isThisMeeting = (!meetingCode.isEmpty && (url.contains(meetingCode) || title.lowercased().contains(meetingCode.lowercased())))
+                    || (url.contains("meet.google.com") && score(title, code: meetingCode) > 0)
+                guard isThisMeeting else { continue }
+                var value: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &value) == .success, let value,
+                      CFGetTypeID(value) == AXUIElementGetTypeID() else { continue }
+                if AXUIElementPerformAction(value as! AXUIElement, kAXPressAction as CFString) == .success { return true }
+            }
+        }
+        return false
     }
 
     static func string(_ attributeName: String, of element: AXUIElement) -> String? {

@@ -16,10 +16,8 @@ struct MeetSettingsContent: View {
     @AppStorage(MeetSettings.selfNameKey) private var selfName = ""
     @AppStorage(MeetSettings.ownerNamesKey) private var ownerNames = ""
     @AppStorage(MeetSettings.modeKey) private var mode = MeetMode.participate.rawValue
-    @AppStorage(MeetSettings.mutesMeetingKey) private var mutesMeeting = true
-    @AppStorage(MeetSettings.alsoPlaysVelloKey) private var alsoPlaysVello = false
     @State private var checklist: [MeetChecklist.Item] = []
-    @State private var outputs: [AudioDevices.Device] = []
+    @State private var virtualOutputs: [AudioDevices.Device] = []
     @State private var link = ""
     @State private var joinResult: String?
 
@@ -82,17 +80,13 @@ struct MeetSettingsContent: View {
                 SettingRow(title: "Virtual mic", detail: "Vello's voice goes into the meeting through this.") {
                     Picker("Virtual mic", selection: $voiceDeviceUID) {
                         Text("BlackHole (automatic)").tag("")
-                        ForEach(outputs, id: \.uid) { Text($0.name).tag($0.uid) }
+                        ForEach(virtualOutputs, id: \.uid) { Text($0.name).tag($0.uid) }
                     }
                     .labelsHidden().frame(width: 200)
                 }
                 RowDivider()
-                SettingRow(title: "Keep the meeting off this Mac's speakers", detail: "You're in the meeting on your own device, so you'd hear it twice.") {
-                    Toggle("Keep the meeting off this Mac's speakers", isOn: $mutesMeeting).toggleStyle(.switch).labelsHidden()
-                }
-                RowDivider()
-                SettingRow(title: "Also play Vello here", detail: "Hear Vello's voice on this Mac as well.") {
-                    Toggle("Also play Vello here", isOn: $alsoPlaysVello).toggleStyle(.switch).labelsHidden()
+                SettingRow(title: "Never on this Mac's speakers", detail: "The meeting Vello is in and Vello's own voice never play on this Mac, so you hear nothing twice, whether you're in the same meeting or a different one.") {
+                    Image(systemName: "speaker.slash.fill").foregroundColor(DS.Colors.textTertiary)
                 }
             }
 
@@ -113,7 +107,7 @@ struct MeetSettingsContent: View {
 
     private func refresh() {
         checklist = MeetSettings.checklist()
-        outputs = AudioDevices.outputs()
+        virtualOutputs = AudioDevices.virtualOutputs()
     }
 
     private func join() {

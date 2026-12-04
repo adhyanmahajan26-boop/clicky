@@ -25,6 +25,17 @@ enum AudioDevices {
 
     static func device(uid: String) -> Device? { all().first { $0.uid == uid } }
 
+    /// Outputs that are virtual devices (BlackHole, Loopback): sound sent there never reaches a speaker or headphones.
+    static func virtualOutputs() -> [Device] { outputs().filter { isVirtual($0.id) } }
+
+    static func isVirtual(_ id: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &transport) == noErr else { return false }
+        return transport == kAudioDeviceTransportTypeVirtual
+    }
+
     static func all() -> [Device] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0

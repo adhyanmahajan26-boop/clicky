@@ -5,11 +5,11 @@
 //  The sound of a Space joined on Vello's own X account. Vello hears only the bot's browser, through a Core Audio
 //  process tap on that browser and its helpers (Chromium plays a page's sound from a helper process, not the app), and
 //  speaks to the virtual mic (BlackHole) through an engine of its own whose output is set to that device, so nothing
-//  goes to the Mac's speakers unless "Also play Vello on this Mac" is on. The Mac's own mic isn't used.
+//  goes to the Mac's speakers (a Space can also play Vello here, "Also play Vello on this Mac"; a meeting never does). The Mac's own mic isn't used.
 //
 //  A Google Meet Vello joins on its own account uses the same pieces (Meet/MeetRoomController.swift), with the tap
-//  muting the meeting on this Mac when the owner asks (`mutesOnThisMac`), since the owner is in the meeting on their own
-//  device and would hear it twice. The same file is on feature/vello-x-account: keep one copy when the two meet.
+//  always muting the meeting on this Mac (`mutesOnThisMac`): the owner, in the same meeting or another one, must never
+//  hear it a second time from here. The same file is on feature/vello-x-account: keep one copy when the two meet.
 //
 
 import AudioToolbox
@@ -21,18 +21,23 @@ import Foundation
 import ScreenCaptureKit
 
 /// Hears one app (and its helper processes) with a process tap, as mono float samples, whatever else plays on the Mac.
-/// Helpers come and go (Chromium starts its audio helper when a page first plays), so the tapped set is checked every
-/// second and a half and the tap made again when it changes.
+/// Helpers come and go (Chromium starts its audio helper when a page first plays), so the tapped set is checked the
+/// moment Core Audio's list of processes changes (and every second and a half besides), and a new tap is made with them.
+/// The new tap is running before the old one goes, so a tap that mutes never lets the browser through while it changes.
 final class BotBrowserAudioTap: @unchecked Sendable {
     private let browserBundleID: String
     private let browserAppPath: String?
     private let queue = DispatchQueue(label: "vello.bot-browser.tap", qos: .userInteractive)
-    private var tapID = AudioObjectID(kAudioObjectUnknown)
-    private var aggregateID = AudioObjectID(kAudioObjectUnknown)
-    private var procID: AudioDeviceIOProcID?
+    /// One working tap: the process tap, the private device holding it, and the block reading it. Only on `queue`.
+    private struct Running {
+        var tapID: AudioObjectID
+        var aggregateID: AudioObjectID
+        var procID: AudioDeviceIOProcID?
+    }
+    private var running: Running?
     private var tappedProcesses: [AudioObjectID] = []
     private var refreshTimer: Timer?
-    private var tapFormat: AVAudioFormat?
+    private var processListListener: AudioObjectPropertyListenerBlock?
 
     /// Mono float32 samples, on the tap's own queue.
     var onSamples: ((AVAudioPCMBuffer) -> Void)?
@@ -40,6 +45,8 @@ final class BotBrowserAudioTap: @unchecked Sendable {
     var onProblem: ((String) -> Void)?
     private(set) var tappedProcessNames: [String] = []
     private(set) var lastError: String?
+    /// A tap is running now (on the main actor): the browser is heard, and, when it mutes, kept off the speakers.
+    private(set) var isTapping = false
     /// Blocks heard since the start, and the loudest one, for `ownAccountStatus`.
     private let counters = TapCounters()
 
@@ -55,11 +62,24 @@ final class BotBrowserAudioTap: @unchecked Sendable {
     var buffersHeard: Int { counters.buffers }
     var loudestDecibels: Double { counters.loudest }
 
+    private static var processListAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
+
     @MainActor
     func start() {
         refresh()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
+        }
+        // A new helper (Chromium's audio service, started when the page first plays) is tapped at once, not up to a
+        // second and a half later.
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        var address = Self.processListAddress
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main, listener) == noErr {
+            processListListener = listener
         }
     }
 
@@ -68,8 +88,18 @@ final class BotBrowserAudioTap: @unchecked Sendable {
         isStopped = true
         refreshTimer?.invalidate()
         refreshTimer = nil
-        queue.async { [weak self] in self?.tearDown() }
+        if let processListListener {
+            var address = Self.processListAddress
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main, processListListener)
+        }
+        processListListener = nil
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let running = self.running { Self.tearDown(running) }
+            self.running = nil
+        }
         tappedProcesses = []
+        isTapping = false
     }
 
     /// The browser's processes that make sound now: if they changed, the tap is made again with them.
@@ -77,10 +107,16 @@ final class BotBrowserAudioTap: @unchecked Sendable {
     /// first try it held the whole app for a minute and a half).
     private var isBuilding = false
     private var isStopped = false
+    /// The process list changed while a tap was being made: looked at again once it's done.
+    private var refreshAgain = false
 
     @MainActor
     private func refresh() {
-        guard !isBuilding, !isStopped else { return }
+        guard !isStopped else { return }
+        guard !isBuilding else {
+            refreshAgain = true
+            return
+        }
         let found = Self.audioProcesses().filter {
             BotBrowserChoice.processBelongs(processBundleID: $0.bundleID, processPath: $0.path, browserBundleID: browserBundleID, browserAppPath: browserAppPath)
         }
@@ -90,27 +126,47 @@ final class BotBrowserAudioTap: @unchecked Sendable {
         let names = found.map { ($0.path as NSString?)?.lastPathComponent ?? $0.bundleID ?? "pid \($0.pid)" }
         queue.async { [weak self] in
             guard let self else { return }
-            self.tearDown()
             var failure: Error?
-            if !objects.isEmpty {
-                do { try self.build(processes: objects) } catch {
+            if objects.isEmpty {
+                if let running = self.running { Self.tearDown(running) }
+                self.running = nil
+            } else {
+                do {
+                    // The new tap first, then the old one goes.
+                    let made = try self.build(processes: objects)
+                    if let running = self.running { Self.tearDown(running) }
+                    self.running = made
+                } catch {
                     failure = error
-                    self.tearDown()
                 }
             }
+            let isRunning = self.running != nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.isBuilding = false
-                    if self.isStopped { self.queue.async { self.tearDown() }; return }
-                    self.tappedProcesses = objects
-                    self.tappedProcessNames = names
+                    if self.isStopped {
+                        self.queue.async {
+                            if let running = self.running { Self.tearDown(running) }
+                            self.running = nil
+                        }
+                        return
+                    }
+                    self.isTapping = isRunning
                     if let failure {
                         self.lastError = failure.localizedDescription
                         callLog("📞 Space: couldn't hear the bot's browser: \(failure.localizedDescription)")
                         self.onProblem?("Vello can't hear the bot's browser: \(failure.localizedDescription)")
-                    } else if !objects.isEmpty {
-                        self.lastError = nil
-                        callLog("📞 Space: hearing the bot's browser (\(objects.count) process\(objects.count == 1 ? "" : "es"): \(names.joined(separator: ", ")))")
+                    } else {
+                        self.tappedProcesses = objects
+                        self.tappedProcessNames = names
+                        if !objects.isEmpty {
+                            self.lastError = nil
+                            callLog("📞 Space: hearing the bot's browser (\(objects.count) process\(objects.count == 1 ? "" : "es"): \(names.joined(separator: ", ")))")
+                        }
+                    }
+                    if self.refreshAgain {
+                        self.refreshAgain = false
+                        self.refresh()
                     }
                 }
             }
@@ -122,71 +178,75 @@ final class BotBrowserAudioTap: @unchecked Sendable {
         init(_ what: String, _ status: OSStatus) { errorDescription = "\(what) failed (\(status))" }
     }
 
-    /// On the tap's queue.
-    private func build(processes: [AudioObjectID]) throws {
+    /// On the tap's queue. A tap that fails part way is taken down before it throws.
+    private func build(processes: [AudioObjectID]) throws -> Running {
         let description = CATapDescription(stereoMixdownOfProcesses: processes)
         description.uuid = UUID()
         description.name = "Vello hears the bot's browser"
-        // The browser stays audible as it was and Vello only listens in, unless the owner asked for the meeting to be
-        // quiet on this Mac.
+        // The browser stays audible as it was and Vello only listens in, unless it must stay off this Mac's speakers
+        // (a meeting: the owner must never hear it twice).
         description.muteBehavior = mutesOnThisMac ? .muted : .unmuted
         description.isPrivate = true
-        var newTap = AudioObjectID(kAudioObjectUnknown)
-        var status = AudioHardwareCreateProcessTap(description, &newTap)
-        guard status == noErr else { throw TapError("Making the process tap", status) }
-        tapID = newTap
+        var made = Running(tapID: AudioObjectID(kAudioObjectUnknown), aggregateID: AudioObjectID(kAudioObjectUnknown), procID: nil)
+        do {
+            var newTap = AudioObjectID(kAudioObjectUnknown)
+            var status = AudioHardwareCreateProcessTap(description, &newTap)
+            guard status == noErr else { throw TapError("Making the process tap", status) }
+            made.tapID = newTap
 
-        var formatAddress = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var streamDescription = AudioStreamBasicDescription()
-        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        status = AudioObjectGetPropertyData(tapID, &formatAddress, 0, nil, &size, &streamDescription)
-        guard status == noErr, let format = AVAudioFormat(streamDescription: &streamDescription) else { throw TapError("Reading the tap's format", status) }
-        tapFormat = format
+            var formatAddress = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            var streamDescription = AudioStreamBasicDescription()
+            var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+            status = AudioObjectGetPropertyData(made.tapID, &formatAddress, 0, nil, &size, &streamDescription)
+            guard status == noErr, let format = AVAudioFormat(streamDescription: &streamDescription) else { throw TapError("Reading the tap's format", status) }
 
-        // A private device holding the tap, on the Mac's own output's clock.
-        let outputUID = AudioDevices.defaultOutputUID ?? ""
-        var aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Vello bot browser",
-            kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: description.uuid.uuidString]],
-        ]
-        if !outputUID.isEmpty {
-            aggregate[kAudioAggregateDeviceMainSubDeviceKey] = outputUID
-            aggregate[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: outputUID]]
+            // A private device holding the tap, on the Mac's own output's clock.
+            let outputUID = AudioDevices.defaultOutputUID ?? ""
+            var aggregate: [String: Any] = [
+                kAudioAggregateDeviceNameKey: "Vello bot browser",
+                kAudioAggregateDeviceUIDKey: UUID().uuidString,
+                kAudioAggregateDeviceIsPrivateKey: true,
+                kAudioAggregateDeviceIsStackedKey: false,
+                kAudioAggregateDeviceTapAutoStartKey: true,
+                kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: description.uuid.uuidString]],
+            ]
+            if !outputUID.isEmpty {
+                aggregate[kAudioAggregateDeviceMainSubDeviceKey] = outputUID
+                aggregate[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: outputUID]]
+            }
+            var newAggregate = AudioObjectID(kAudioObjectUnknown)
+            status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &newAggregate)
+            guard status == noErr else { throw TapError("Making the tap's device", status) }
+            made.aggregateID = newAggregate
+
+            let counters = self.counters
+            var newProc: AudioDeviceIOProcID?
+            status = AudioDeviceCreateIOProcIDWithBlock(&newProc, made.aggregateID, queue) { [weak self] _, inputData, _, _, _ in
+                guard let self, let mono = Self.mono(of: inputData, format: format) else { return }
+                counters.heard(mono)
+                self.onSamples?(mono)
+            }
+            guard status == noErr, newProc != nil else { throw TapError("Listening to the tap", status) }
+            made.procID = newProc
+            status = AudioDeviceStart(made.aggregateID, made.procID)
+            guard status == noErr else { throw TapError("Starting the tap", status) }
+            return made
+        } catch {
+            Self.tearDown(made)
+            throw error
         }
-        var newAggregate = AudioObjectID(kAudioObjectUnknown)
-        status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &newAggregate)
-        guard status == noErr else { throw TapError("Making the tap's device", status) }
-        aggregateID = newAggregate
-
-        let counters = self.counters
-        status = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) { [weak self] _, inputData, _, _, _ in
-            guard let self, let format = self.tapFormat,
-                  let mono = Self.mono(of: inputData, format: format) else { return }
-            counters.heard(mono)
-            self.onSamples?(mono)
-        }
-        guard status == noErr, procID != nil else { throw TapError("Listening to the tap", status) }
-        status = AudioDeviceStart(aggregateID, procID)
-        guard status == noErr else { throw TapError("Starting the tap", status) }
     }
 
     /// On the tap's queue.
-    private func tearDown() {
-        if aggregateID != kAudioObjectUnknown {
-            if let procID {
-                AudioDeviceStop(aggregateID, procID)
-                AudioDeviceDestroyIOProcID(aggregateID, procID)
+    private static func tearDown(_ running: Running) {
+        if running.aggregateID != kAudioObjectUnknown {
+            if let procID = running.procID {
+                AudioDeviceStop(running.aggregateID, procID)
+                AudioDeviceDestroyIOProcID(running.aggregateID, procID)
             }
-            AudioHardwareDestroyAggregateDevice(aggregateID)
+            AudioHardwareDestroyAggregateDevice(running.aggregateID)
         }
-        if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
-        procID = nil
-        aggregateID = AudioObjectID(kAudioObjectUnknown)
-        tapID = AudioObjectID(kAudioObjectUnknown)
+        if running.tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(running.tapID) }
     }
 
     /// The tap's buffer (stereo, interleaved or not) as one mono float channel.

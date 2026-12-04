@@ -18,8 +18,6 @@ enum MeetSettings {
     static let selfNameKey = "v5.meet.selfName"
     static let ownerNamesKey = "v5.meet.ownerNames"
     static let modeKey = "v5.meet.mode"
-    static let mutesMeetingKey = "v5.meet.mutesMeetingOnThisMac"
-    static let alsoPlaysVelloKey = "v5.meet.alsoPlaysVelloHere"
 
     /// The bot's browser: the saved one, else the first allowed one installed. Never the everyday Chrome.
     static var browser: BotBrowserApp? {
@@ -39,8 +37,10 @@ enum MeetSettings {
     }
 
     /// The virtual mic's output device: the saved one if it's connected, else the first BlackHole.
+    /// Only a virtual device (BlackHole): Vello's voice must never play on this Mac's speakers or headphones, where the
+    /// owner would hear it a second time.
     static var voiceDeviceUID: String? {
-        let outputs = AudioDevices.outputs()
+        let outputs = AudioDevices.virtualOutputs()
         if let saved = UserDefaults.standard.string(forKey: voiceDeviceKey), outputs.contains(where: { $0.uid == saved }) { return saved }
         return VirtualMicChoice.defaultDeviceUID(among: outputs.map { (uid: $0.uid, name: $0.name) })
     }
@@ -68,22 +68,9 @@ enum MeetSettings {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: modeKey) }
     }
 
-    /// The owner is in the meeting on their own device, so the bot's browser stays quiet on this Mac (on by default).
-    static var mutesMeetingOnThisMac: Bool {
-        get { UserDefaults.standard.object(forKey: mutesMeetingKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: mutesMeetingKey) }
-    }
-
-    /// Vello's voice also on this Mac's speakers (off by default: the owner hears it in the meeting).
-    static var alsoPlaysVelloHere: Bool {
-        get { UserDefaults.standard.bool(forKey: alsoPlaysVelloKey) }
-        set { UserDefaults.standard.set(newValue, forKey: alsoPlaysVelloKey) }
-    }
-
     /// What a meeting's sound is wired to now.
     static func audioSetup() -> MeetAudioSetup {
-        MeetAudioSetup(browserBundleID: browser?.bundleID, browserAppPath: browserAppURL?.path, voiceDeviceUID: voiceDeviceUID,
-                       mutesMeetingOnThisMac: mutesMeetingOnThisMac, alsoPlaysVelloHere: alsoPlaysVelloHere)
+        MeetAudioSetup(browserBundleID: browser?.bundleID, browserAppPath: browserAppURL?.path, voiceDeviceUID: voiceDeviceUID)
     }
 
     static func checklist() -> [MeetChecklist.Item] {
@@ -99,11 +86,13 @@ struct MeetAudioSetup {
     var browserAppPath: String?
     /// The virtual mic's output device (BlackHole). Nil: Vello can't be heard in the meeting, and says so.
     var voiceDeviceUID: String?
-    var mutesMeetingOnThisMac: Bool
-    var alsoPlaysVelloHere: Bool
+    // Nothing of a meeting ever plays on this Mac: the bot's browser is always muted here and Vello's voice goes only
+    // into the virtual mic, so the owner, in the same meeting or another one, hears nothing twice.
 }
 
 enum MeetSetupWords {
+    static let hearingRefused = "Vello isn't allowed to hear the bot's browser, so it would play the meeting out loud on this Mac. Allow it in System Settings › Privacy & Security › Screen & System Audio Recording, then send Vello in again."
+    static let hearingAsked = "macOS is asking whether Vello may hear the bot's browser. Vello joins as soon as you allow it."
     static let noVirtualMic = "BlackHole isn't installed, so the meeting can't hear Vello. Install BlackHole 2ch (free) and pick it in Settings › Meetings."
     static let noBrowser = "No browser of Vello's own is installed. Install Brave, Edge or Chromium (free) and sign in to Vello's Google account there."
     static let blackHoleURL = URL(string: "https://existential.audio/blackhole/")!
