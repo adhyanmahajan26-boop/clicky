@@ -21,7 +21,8 @@ enum TheoCallController {
     /// bot gets a call of its own. One call at a time: asking for another while one runs brings up the running one.
     /// `activates` false leaves focus alone. `openingWords`: what the owner already said ("hey vello, find my mails from
     /// Sam" → "find my mails from Sam"), the call's first turn instead of the hello.
-    static func start(botID: String? = nil, activates: Bool = true, openingWords: String = "") {
+    static func start(botID: String? = nil, activates: Bool = true, openingWords: String = "", meeting: MeetRoomController? = nil,
+                      meetingAudio: MeetAudioSetup? = nil) {
         if let window, isActive {
             if activates { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
             window.orderFrontRegardless()
@@ -30,7 +31,8 @@ enum TheoCallController {
         }
         guard let manager = CompanionManager.current else { return }
         let isLive = !TheoProfile.isTest
-        if isLive, AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+        // A meeting hears the bot's browser, not this Mac's mic.
+        if isLive, meeting == nil, AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
             AVCaptureDevice.requestAccess(for: .audio) { granted in
                 DispatchQueue.main.async { MainActor.assumeIsolated { if granted { start(botID: botID, activates: activates, openingWords: openingWords) } } }
             }
@@ -40,11 +42,12 @@ enum TheoCallController {
         manager.speechOutputClient.stopPlayback()
         manager.speechOutputClient.audioEngineHub.claimMicrophone(for: .call)
         CompanionSpeechOutput.isZeroVolumeForTests = TheoProfile.isTest || CompanionSpeechOutput.isZeroVolumeForTests
-        let session = TheoCallSession(store: BotsStore.shared, hub: manager.speechOutputClient.audioEngineHub, isLive: isLive, botID: botID)
+        let session = TheoCallSession(store: BotsStore.shared, hub: manager.speechOutputClient.audioEngineHub, isLive: isLive, botID: botID,
+                                      meeting: meeting, meetingAudio: meetingAudio)
         self.session = session
         let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 660),
                                styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        created.title = "Call with \(session.botName)"
+        created.title = meeting == nil ? "Call with \(session.botName)" : "\(session.botName) in Google Meet"
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
         created.isReleasedWhenClosed = false
@@ -59,6 +62,23 @@ enum TheoCallController {
         if activates { NSApp.activate(ignoringOtherApps: true); created.makeKeyAndOrderFront(nil) }
         created.orderFrontRegardless()
         session.start(openingWords: openingWords)
+    }
+
+    /// Vello joins a Google Meet on its own account, in the bot's browser (Meet/MeetRoomController.swift). Words for the
+    /// owner when it can't, nil once it's on its way in.
+    @discardableResult
+    static func joinMeet(link: URL, mode: MeetMode? = nil) -> String? {
+        if isActive { return session?.meeting == nil ? "A call is going on. End it first, then ask again." : "Vello is already in a meeting." }
+        let isTest = TheoProfile.isTest
+        if !isTest, MeetSettings.browserAppURL == nil { return MeetSetupWords.noBrowser }
+        let room = MeetRoomController(link: link, selfName: MeetSettings.selfName, ownerNames: MeetSettings.ownerNames, mode: mode ?? MeetSettings.mode,
+                                      browser: MeetSettings.browser, isFedByTests: isTest)
+        // A test profile hears nothing and speaks into nothing: the meeting's words come in through the test commands.
+        let audio = isTest ? MeetAudioSetup(browserBundleID: nil, browserAppPath: nil, voiceDeviceUID: nil, mutesMeetingOnThisMac: false, alsoPlaysVelloHere: false)
+                           : MeetSettings.audioSetup()
+        start(activates: false, meeting: room, meetingAudio: audio)
+        room.open()
+        return nil
     }
 
     static func end() {

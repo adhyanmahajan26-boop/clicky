@@ -715,6 +715,47 @@ extension TheoUIDriver {
         case "uiCallEnd":
             TheoCallController.end()
             respond(true, [:], nil)
+        case "uiMeet":
+            // {action: join|status|leave|look|page|captions|people|say|sessions, link, mode, page, blocks, names, speaker, text}.
+            // Vello in Google Meet (Meet/MeetRoomController.swift). In a test profile nothing opens a browser: pages, captions
+            // and heard lines are fed in.
+            let room = TheoCallController.session?.meeting
+            switch command["action"] as? String ?? "status" {
+            case "join":
+                guard let link = MeetLink.url(from: command["link"] as? String ?? "") else { respond(false, nil, "Needs a Meet link."); return true }
+                let mode = (command["mode"] as? String).flatMap(MeetMode.init(rawValue:))
+                if let trouble = TheoCallController.joinMeet(link: link, mode: mode) { respond(false, nil, trouble); return true }
+                settle { respond(true, TheoCallController.session?.report() ?? [:], nil) }
+            case "status":
+                respond(true, ["meeting": room?.report() as Any? ?? NSNull(), "checklist": MeetSettings.checklist().map { ["title": $0.title, "done": $0.isDone, "detail": $0.detail] },
+                               "browser": MeetSettings.browser?.name ?? "", "voiceDevice": MeetSettings.voiceDeviceUID ?? ""], nil)
+            case "leave":
+                TheoCallController.end()
+                respond(true, [:], nil)
+            case "look":
+                respond(room != nil, ["state": room?.pageState.rawValue ?? "", "page": room?.lastPage?.dump() ?? ""], room == nil ? "Not in a meeting." : nil)
+            case "page":
+                guard let room else { respond(false, nil, "Not in a meeting."); return true }
+                room.feedPage((command["page"] as? [String: Any]).map(Self.meetNode(from:)))
+                respond(true, room.report(), nil)
+            case "captions":
+                guard let room else { respond(false, nil, "Not in a meeting."); return true }
+                let blocks = (command["blocks"] as? [[String: Any]] ?? []).map { MeetCaptionBlock(speaker: $0["speaker"] as? String, text: $0["text"] as? String ?? "") }
+                room.feedCaptions(blocks, at: Date().addingTimeInterval(command["secondsLater"] as? Double ?? 0))
+                respond(true, room.report(), nil)
+            case "people":
+                guard let room else { respond(false, nil, "Not in a meeting."); return true }
+                room.feedParticipants(command["names"] as? [String] ?? [])
+                respond(true, room.report(), nil)
+            case "say":
+                guard let session = TheoCallController.session, room != nil else { respond(false, nil, "Not in a meeting."); return true }
+                session.takeMeetingLineForTest(speaker: command["speaker"] as? String, text: command["text"] as? String ?? "")
+                settle { respond(true, session.report(), nil) }
+            case "sessions":
+                Task { @MainActor in respond(true, ["report": await ClaudeSessionsReader.report()], nil) }
+            default:
+                respond(false, nil, "Unknown uiMeet action.")
+            }
         case "uiCallFeed":
             guard let session = TheoCallController.session, let path = command["path"] as? String else { respond(false, nil, "Needs a call and a path."); return true }
             let silence = command["silence"] as? Double ?? 1.5
@@ -880,3 +921,13 @@ extension TheoUIDriver {
         return search(window, depth: 0).map { ($0, app.processIdentifier) }
     }
 }
+
+extension TheoUIDriver {
+    /// A page for `uiMeet {action: page}`: {role, subrole, title, description, value, children}.
+    static func meetNode(from object: [String: Any]) -> MeetAXNode {
+        MeetAXNode(role: object["role"] as? String ?? "", subrole: object["subrole"] as? String ?? "", title: object["title"] as? String ?? "",
+                   description: object["description"] as? String ?? "", value: object["value"] as? String ?? "",
+                   children: (object["children"] as? [[String: Any]] ?? []).map(meetNode(from:)))
+    }
+}
+

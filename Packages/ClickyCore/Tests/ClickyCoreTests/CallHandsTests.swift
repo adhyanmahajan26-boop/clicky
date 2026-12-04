@@ -99,4 +99,23 @@ struct CallHandsTests {
         #expect(!howTo.contains("Safari and Netflix"))
         #expect(CallHands.howTo(owner: "Addy", leavesSafariAlone: true).contains("Safari and Netflix"))
     }
+    @Test func whiteboardBlockAndBoardLinesComeOut() {
+        let board = "{\"type\":\"board\",\"title\":\"Plan\"}\n{\"type\":\"node\",\"id\":\"a\",\"label\":\"Ship\"}"
+        let reply = "Here's the plan. <whiteboard>\(board)</whiteboard> [BOARD: Next] [SESSIONS] [MEET: share whiteboard]"
+        for size in [1, 3, 9, 64, 5_000] {
+            let result = streamed(reply, size: size)
+            #expect(result.speech.trimmingCharacters(in: .whitespaces) == "Here's the plan.", "size \(size)")
+            #expect(result.pieces == [.whiteboard(board), .board("next"), .claudeSessions, .meet("share whiteboard")], "size \(size)")
+        }
+        #expect(CallScreenStream.extract(from: "Fine [BOARD: ] [MEET:]").pieces.isEmpty)
+        #expect(CallScreenStream.extract(from: "[Boardroom] and [Sessionsly]").pieces.isEmpty)
+    }
+
+    @Test func whiteboardHowToCarriesTheGrammar() {
+        let howTo = CallHands.whiteboardHowTo(owner: "Addy")
+        #expect(howTo.contains("<whiteboard>"))
+        #expect(howTo.contains("[BOARD: next"))
+        #expect(!CallHands.whiteboardGrammar.isEmpty)
+        #expect(CallHands.sessionsHowTo(owner: "Addy").contains("[SESSIONS]"))
+    }
 }

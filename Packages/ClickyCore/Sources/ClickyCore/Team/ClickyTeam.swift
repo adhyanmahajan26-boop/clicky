@@ -421,7 +421,7 @@ public enum ClickyTeamPrompts {
         let screen = hasHands
             ? CallHands.howTo(owner: owner, leavesSafariAlone: leavesSafariAlone) + "\nIf \(owner) asks you to stop using the screen, put [POINTER: off]; [POINTER: on] turns it back on.\n"
             : "Using the screen is switched off right now, so you can't see or click anything. When \(owner) wants something done on screen, offer to switch it on, and once they say yes put [POINTER: on], then [LOOK].\n"
-        return screen +
+        return screen + CallHands.whiteboardHowTo(owner: owner) + "\n" + CallHands.sessionsHowTo(owner: owner) + "\n" +
             "Lines in brackets and blocks go at the very end of your reply and are never read aloud. " +
             "To run one of \(owner)'s routines now, put [ROUTINE: its name]. " +
             "When \(owner) says you're in an X Space, a group call or a room where other people will talk to you too, put [GROUP: on], and [GROUP: off] once it's just the two of you again. " +

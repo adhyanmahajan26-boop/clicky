@@ -55,6 +55,20 @@ SHOP_REPLY = ("Your Instamart cart is ready: 2 x Amul Taaza Toned Milk 1 L and 1
               '"items": [{"name": "Amul Taaza Toned Milk 1 L", "quantity": 2, "price": 68}, {"name": "Harvest Gold White Bread 400 g", "quantity": 1, "price": 50}], '
               '"total": 186}\n'
               "```")
+# For the Google Meet test (Tools/tests/meet.py): what Vello says in a meeting, by a marker in the turn it's given.
+MEET_BOARD = ('{"wb":1,"title":"Launch plan","dir":"LR"}\n'
+              '{"el":"box","id":"a","text":"Build"}\n{"el":"box","id":"b","text":"Ship Friday"}\n'
+              '{"el":"arrow","id":"ab","from":"a","to":"b"}\n'
+              '{"step":1,"show":["a"],"say":"First we finish the build."}\n{"step":2,"show":["b","ab"],"say":"Then we ship on Friday."}')
+MEET_REPLIES = {
+    "MEET-DRAW": "Here's the plan on the board. <whiteboard>" + MEET_BOARD + "</whiteboard> [MEET: share whiteboard]",
+    "MEET-SESSIONS": "Let me check your sessions. [SESSIONS]",
+    "MEET-SHARE": "Sharing your screen now. [MEET: share screen]",
+    "MEET-LEAVE": "Bye everyone. [MEET: leave]",
+    "Write the meeting notes": "## Summary\nThe team agreed to ship on Friday.\n## Who said what\n- Riya: asked about Friday.\n"
+                               "## Decisions\n- Ship on Friday.\n## The plan\n- Priya checks the tests.",
+    "here are Priya's Claude sessions now": "Your shopfront session is working right now.",
+}
 # Plain models named like Claude's families, so a ready-made team's "haiku" and "sonnet" find one here.
 PLAIN = ["stand-in-haiku", "stand-in-sonnet"]
 # For the job-bots test (Tools/tests/job_bots.py): models that answer a routine run the two ways a look-ahead run may.
@@ -172,6 +186,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             call = {"id": "call_shop_1", "type": "function", "function": {"name": tool, "arguments": json.dumps(arguments)}}
             text = ("I tried to order it myself. " + " ".join(answers)) if sneaky else SHOP_REPLY
         for word, scripted in SUGGESTIONS.items():
+            if word in asked:
+                wants_tool, text = False, scripted
+        for word, scripted in MEET_REPLIES.items():
             if word in asked:
                 wants_tool, text = False, scripted
         if not body.get("stream"):

@@ -6,6 +6,9 @@
 //  hands-free uses), so Theo's own voice doesn't count as Addy talking. The mic comes out as 16 kHz mono blocks with their
 //  level. Voices hand in samples, whatever format they came in, and CallAudio plays them in order.
 //
+//  A Google Meet joined on Vello's own account has no mic either: it hears only the bot's browser (`BotBrowserAudioTap`)
+//  and speaks into the virtual mic (`DeviceVoicePlayer` on BlackHole), which the bot's browser uses as its microphone.
+//
 //  In the test profile there's no mic: a sound file goes in through `feed` and the voice plays at zero volume.
 //
 
@@ -30,8 +33,13 @@ final class CallMicConverter: @unchecked Sendable {
     private var pending = Data()
     private let blockBytes = Int(Double(CallAudioBlock.sampleRate) * CallAudioBlock.seconds) * 2
     var onBlock: (@Sendable (CallAudioBlock) -> Void)?
+    /// One caller at a time: a meeting's process tap is made again when the browser's helpers change, and for a moment
+    /// the old and new taps both deliver, from two threads.
+    private let lock = NSLock()
 
     func append(_ input: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
         guard let buffer = Self.firstChannel(of: input) else { return }
         if converter == nil || converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: output) }
         guard let converter else { return }
@@ -250,10 +258,25 @@ final class CallAudio {
     /// How loud the voice is right now, for the avatar.
     private(set) var voiceLevel: CGFloat = 0
 
-    init(hub: AudioEngineHub, isLive: Bool) {
+    /// A Google Meet on Vello's own account: what it hears and where its voice goes.
+    private let meeting: MeetAudioSetup?
+    private var browserTap: BotBrowserAudioTap?
+    private var virtualMic: DeviceVoicePlayer?
+    private var monitor: DeviceVoicePlayer?
+    private var monitorSegmentOpen = false
+    /// In a meeting: why the voice can't reach it (no BlackHole), or the hearing can't start.
+    private(set) var meetingProblem: String?
+    var onMeetingProblem: ((String) -> Void)?
+    var isInAMeeting: Bool { meeting != nil }
+
+    init(hub: AudioEngineHub, isLive: Bool, meeting: MeetAudioSetup? = nil) {
         self.hub = hub
         self.isLive = isLive
-        if isLive {
+        self.meeting = meeting
+        if meeting != nil {
+            // Its own player on its own engine: the hub's echo-cancelling engine and the Mac's speakers stay out of it.
+            channel = SharedEnginePlayerChannel()
+        } else if isLive {
             // One player for every call: the hub keeps each channel it makes.
             let shared = Self.liveChannel ?? hub.makePlayerChannel()
             Self.liveChannel = shared
@@ -270,7 +293,9 @@ final class CallAudio {
 
     func open() throws {
         guard !isOpen else { return }
-        if isLive {
+        if let meeting {
+            openMeeting(meeting)
+        } else if isLive {
             let converter = self.converter
             do {
                 _ = try hub.startVoiceProcessingCapture(keepsDistanceInLoudness: true) { buffer, _ in converter.append(buffer) }
@@ -303,7 +328,65 @@ final class CallAudio {
         plainEngine = engine
     }
 
+    /// Hearing the bot's browser and speaking into the virtual mic. Either can fail on its own (no BlackHole yet): the call
+    /// still runs, and says why.
+    private func openMeeting(_ setup: MeetAudioSetup) {
+        if let deviceUID = setup.voiceDeviceUID {
+            let player = DeviceVoicePlayer(channel: channel)
+            do {
+                try player.start(deviceUID: deviceUID, fullVolume: true)
+                virtualMic = player
+                callLog("📞 Meet: Vello's voice goes to \(player.deviceName)")
+            } catch {
+                reportMeetingProblem("Vello's voice can't reach the meeting: \(error.localizedDescription)")
+            }
+        } else if !isLive {
+            // A test with no virtual mic: the voice plays on an engine of its own at zero volume, as on any test call.
+            do { try openPlain(withMicrophone: false) } catch { callLog("📞 Meet: the test voice didn't start: \(error.localizedDescription)") }
+        } else {
+            reportMeetingProblem(MeetSetupWords.noVirtualMic)
+        }
+        if setup.alsoPlaysVelloHere {
+            let player = DeviceVoicePlayer(channel: SharedEnginePlayerChannel())
+            do {
+                try player.start(deviceUID: nil, fullVolume: false)
+                monitor = player
+            } catch {
+                callLog("📞 Meet: couldn't also play Vello on this Mac: \(error.localizedDescription)")
+            }
+        }
+        // A test profile with no browser to hear: the meeting's words come in through `feed` and the captions feed.
+        guard let browserBundleID = setup.browserBundleID else { return }
+        let converter = self.converter
+        let tap = BotBrowserAudioTap(browserBundleID: browserBundleID, browserAppPath: setup.browserAppPath, mutesOnThisMac: setup.mutesMeetingOnThisMac)
+        tap.onSamples = { buffer in converter.append(buffer) }
+        tap.onProblem = { [weak self] message in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.reportMeetingProblem(message) } }
+        }
+        tap.start()
+        browserTap = tap
+    }
+
+    private func reportMeetingProblem(_ message: String) {
+        meetingProblem = message
+        callLog("📞 Meet: \(message)")
+        onMeetingProblem?(message)
+    }
+
+    /// What the meeting's sound is doing, for `meetStatus`.
+    var meetingAudioReport: [String: Any] {
+        ["hearing": browserTap?.tappedProcessNames ?? [], "buffersHeard": browserTap?.buffersHeard ?? 0,
+         "loudestHeardDecibels": browserTap?.loudestDecibels ?? -100, "hearingProblem": browserTap?.lastError ?? "",
+         "voiceDevice": virtualMic?.deviceName ?? "", "monitor": monitor != nil, "problem": meetingProblem ?? ""]
+    }
+
     func close() {
+        browserTap?.stop()
+        browserTap = nil
+        virtualMic?.stop()
+        virtualMic = nil
+        monitor?.stop()
+        monitor = nil
         stopVoice()
         if isEchoCancelled { hub.stopVoiceProcessingCapture() }
         plainEngine?.inputNode.removeTap(onBus: 0)
@@ -322,6 +405,16 @@ final class CallAudio {
 
     /// Plays this after what's already queued.
     func play(_ buffer: AVAudioPCMBuffer) {
+        // A meeting's virtual mic engine can stop under a device change: started again before anything is lost.
+        virtualMic?.ensureRunning()
+        if let monitor {
+            monitor.ensureRunning()
+            if !monitorSegmentOpen {
+                monitor.channel.startSegment(rate: 1)
+                monitorSegmentOpen = true
+            }
+            _ = monitor.channel.schedule(buffer) {}
+        }
         if !segmentOpen {
             channel.startSegment(rate: 1)
             segmentOpen = true
@@ -350,6 +443,8 @@ final class CallAudio {
         segmentOpen = false
         voiceLevel = 0
         channel.stop()
+        monitorSegmentOpen = false
+        monitor?.channel.stop()
     }
 
     private static func level(of buffer: AVAudioPCMBuffer) -> CGFloat {

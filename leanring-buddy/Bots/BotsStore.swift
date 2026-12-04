@@ -628,6 +628,16 @@ final class BotsStore: ObservableObject {
     /// A bot's turn in its own chat: everything it needs to know goes on top of the owner's words.
     private func startOwnTurn(_ bot: NativeBot, text: String, command: String?, ownerMessageID: String, cancelNote: String?, chatsNote: String?) {
         let botID = bot.id
+        // "Join this meet: meet.google.com/…" to Vello's own bot: Vello goes into the meeting on its own account.
+        if botID == BotsRootView.theoID, let meetLink = MeetJoinIntent.link(inOwnerWords: command ?? text) {
+            let asksForNotes = (command ?? text).lowercased().contains("note")
+            let trouble = TheoCallController.joinMeet(link: meetLink, mode: asksForNotes ? .notes : nil)
+            post(BotChatMessage(author: Self.noteAuthor,
+                                text: trouble ?? "Joining the meeting \(MeetLink.code(of: meetLink)) in Vello's own browser\(asksForNotes ? ", only taking notes" : ""). The notes come here when it ends."),
+                 to: botID)
+            ownerSpoke(in: botID)
+            return
+        }
         let record = conversation(botID)
         let firstTurn = record.sessions[botID] == nil
         var prompt = firstTurn ? BotPrompts.firstMessage(bot: bot, team: bots, text: text) : text

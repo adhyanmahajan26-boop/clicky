@@ -26,7 +26,7 @@ enum TheoSettingsWindowController {
 
 enum SettingsTab {
     enum Section: String, CaseIterable, Identifiable {
-        case bots, products, teams, look, devices, studio, clicky, accessibility, coding, keys, voice, dictation, screen, link, permissions, updates, about
+        case bots, products, teams, look, devices, studio, clicky, accessibility, coding, keys, voice, meetings, dictation, screen, link, permissions, updates, about
         var id: String { rawValue }
 
         /// The pages this Mac has: VM screens on any Mac that can make them (it sets them up here in one click), or that's linked to one.
@@ -46,6 +46,7 @@ enum SettingsTab {
             case .coding: return "term"
             case .keys: return "key"
             case .voice: return "voice"
+            case .meetings: return "group"
             case .dictation: return "mic"
             case .screen: return "screen"
             case .link: return "link"
@@ -68,6 +69,7 @@ enum SettingsTab {
             case .coding: return "Harnesses"
             case .keys: return "Models & API keys"
             case .voice: return "Voice"
+            case .meetings: return "Meetings"
             case .dictation: return "Dictation"
             case .screen: return "Screen"
             case .link: return "Your other Mac"
@@ -90,6 +92,7 @@ enum SettingsTab {
             case .coding: return "Your coding agents: install, sign in, and where builds go."
             case .keys: return "Bring your own key for any provider, and use it anywhere in Vello."
             case .voice: return "How Pointer Assistant and Vello speak, how they hear you, and calls."
+            case .meetings: return "Vello joins Google Meet on its own account: it hears, talks, shares its whiteboard and writes the notes."
             case .dictation: return "Talk into the chat box, or hold a shortcut in any app."
             case .screen: return "The monitor Vello works on, leaving your main screen alone."
             case .link: return "Both Macs run as one Vello: the same bots, group chats, chats and memory."
@@ -112,6 +115,7 @@ enum SettingsTab {
             case .coding: return "terminal.fill"
             case .keys: return "key.fill"
             case .voice: return "waveform"
+            case .meetings: return "video.fill"
             case .dictation: return "mic.fill"
             case .screen: return "display"
             case .link: return "link"
@@ -134,6 +138,7 @@ enum SettingsTab {
             case .coding: return TileColors.graphite
             case .keys: return TileColors.amber
             case .voice: return TileColors.rose
+            case .meetings: return TileColors.sky
             case .dictation: return TileColors.violet
             case .screen: return TileColors.sky
             case .link: return TileColors.teal
@@ -216,6 +221,7 @@ struct SettingsPage: View {
         case .coding: CodingSettingsView()
         case .keys: ProviderKeysView()
         case .voice: VoiceSettingsContent()
+        case .meetings: MeetSettingsContent()
         case .dictation: DictationSettingsContent()
         case .screen: ScreenSettingsContent()
         case .link: LinkSettingsContent()

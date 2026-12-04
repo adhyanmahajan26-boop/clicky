@@ -408,12 +408,22 @@ final class TheoCallSession: ObservableObject {
     private var rawAnswerOfThisTurn = ""
     /// This turn's answer was [PASS]: Vello chose to stay quiet.
     private var turnPassed = false
+    /// A Google Meet Vello is in on its own account (Meet/MeetRoomController.swift); nil on an ordinary call.
+    let meeting: MeetRoomController?
+    /// This reply may do things (screen work, orders to bots, [SESSIONS], sharing the screen): in a meeting only when the
+    /// owner's own words were in the turn. Everyone else in the meeting can ask questions, not give work.
+    private var replyMayDoWork = true
+    /// What thinks for this call, for the meeting's notes.
+    private var brainSetting = ""
+    /// Turns waiting for the call to be free (a [SESSIONS] report).
+    private var waitingNotes: [String] = []
 
     /// `botID` nil, or Vello's own bot's id: the call with Vello. Any other bot: a call with that bot.
-    init(store: BotsStore, hub: AudioEngineHub, isLive: Bool, botID: String? = nil) {
+    init(store: BotsStore, hub: AudioEngineHub, isLive: Bool, botID: String? = nil, meeting: MeetRoomController? = nil, meetingAudio: MeetAudioSetup? = nil) {
         self.store = store
         self.isLive = isLive
-        audio = CallAudio(hub: hub, isLive: isLive)
+        self.meeting = meeting
+        audio = CallAudio(hub: hub, isLive: isLive, meeting: meeting == nil ? nil : meetingAudio)
         if let chosen = botID.flatMap({ store.bot($0) }), !chosen.primary {
             bot = chosen
             isVellosOwnBot = false
@@ -440,8 +450,15 @@ final class TheoCallSession: ObservableObject {
             problem = "The microphone didn't start."
             callLog("📞 Call audio: \(error)")
         }
-        // Theo's voice reaches the mic with no echo cancelling: it takes a much louder voice to count as a cut-in.
-        if isLive && !audio.isEchoCancelled { gate.bargeInMarginDecibels = 34 }
+        // Theo's voice reaches the mic with no echo cancelling: it takes a much louder voice to count as a cut-in. A meeting
+        // never plays Vello's own voice back to it, so there it's not needed.
+        if isLive && !audio.isEchoCancelled && !audio.isInAMeeting { gate.bargeInMarginDecibels = 34 }
+        if let meeting {
+            // Everyone in a meeting counts, and lines are named from Meet's captions.
+            isGroupMode = true
+            audio.onMeetingProblem = { [weak self] message in self?.problem = message }
+            meeting.onEnded = { [weak self] in self?.end() }
+        }
         startVoice()
         startEars()
         // Any other bot thinks with its own engine and model. One that can't take a call says why and what fixes it.
@@ -460,9 +477,13 @@ final class TheoCallSession: ObservableObject {
             }
         }
         brainNameForWords = BrainAvailability.name(of: brainSetting)
+        self.brainSetting = brainSetting
         // The call starts with as much of the chat as its brain has room for.
-        let prompt = CallPrompt.system(store: store, bot: bot, isVellosOwnBot: isVellosOwnBot, usesSarvamVoice: voice is SarvamCallVoice, language: language,
+        var prompt = CallPrompt.system(store: store, bot: bot, isVellosOwnBot: isVellosOwnBot, usesSarvamVoice: voice is SarvamCallVoice, language: language,
                                        carriedOverCharacters: CallPrompt.carriedOverCharacters(brainSetting: brainSetting))
+        if let meeting {
+            prompt += "\n\n" + MeetPrompt.section(owner: BotPrompts.ownerName, botName: botName, selfName: meeting.selfName, mode: meeting.mode)
+        }
         let brain = ConversationBrains.make(model: brainSetting, systemPrompt: prompt,
                                             promptFileName: isVellosOwnBot ? CallPrompt.fileName : CallPrompt.otherBotFileName, effort: "low")
         brain.onEnded = { [weak self] message in self?.problem = message }
@@ -473,6 +494,8 @@ final class TheoCallSession: ObservableObject {
             problem = error.localizedDescription
         }
         state = .listening
+        // In a meeting Vello doesn't say hello to the room on its own: it waits to be spoken to.
+        if meeting != nil { return }
         // Called with "hey vello, …": the words said with the name are the first turn, answered straight away.
         if !openingWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             takeWordsSaidBeforeTheCall(openingWords)
@@ -498,6 +521,11 @@ final class TheoCallSession: ObservableObject {
     func end() {
         guard state != .ended else { return }
         state = .ended
+        if let meeting {
+            if meeting.pageState == .inCall { meeting.leave() } else { meeting.finishTranscript() }
+            meeting.stop()
+            writeMeetingNotes(meeting)
+        }
         heldTurnTask?.cancel()
         screenTurnPump?.cancel()
         if isVellosOwnBot {
@@ -858,7 +886,13 @@ final class TheoCallSession: ObservableObject {
         if isGroupMode {
             // Only the part that's new goes on the speaker's line (`CallHeldWords` leaves a repeat out).
             let added = heldTurnWords.hasPrefix(wordsHeldBefore) ? String(heldTurnWords.dropFirst(wordsHeldBefore.count)) : words
-            heldGroupLines = CallGroupMode.adding(added, isOwner: wordsSoundLikeTheOwner(), to: heldGroupLines)
+            if let meeting {
+                // Who said it, from Meet's captions: the owner is told apart by name, not by how loud they are.
+                let speaker = meeting.speaker(forHeard: added)
+                heldGroupLines = CallGroupMode.adding(added, isOwner: meeting.isOwner(speaker), speaker: speaker, to: heldGroupLines)
+            } else {
+                heldGroupLines = CallGroupMode.adding(added, isOwner: wordsSoundLikeTheOwner(), to: heldGroupLines)
+            }
         }
         if let liveIndex {
             lines[liveIndex].text = heldTurnWords
@@ -889,6 +923,8 @@ final class TheoCallSession: ObservableObject {
     /// speakers. Just after the voice stops, the ears can still hand over its last words: those are told by how much of them
     /// Vello had just said.
     private func isVellosOwnVoiceComingBack(_ heard: String) -> Bool {
+        // A meeting never sends Vello's own voice back to it.
+        if meeting != nil { return false }
         let voiceIsOn = audio.isVoicePlaying || state == .speaking
         if voiceIsOn { return !isOwnerSpeaking }
         guard let voiceLastStoppedAt, Date().timeIntervalSince(voiceLastStoppedAt) < 2.0 else { return false }
@@ -982,7 +1018,14 @@ final class TheoCallSession: ObservableObject {
     private func releaseHeldTurn(quietSeconds: TimeInterval) {
         let words = heldTurnWords
         let lineID = heldTurnLineID
-        let groupLines = isGroupMode ? (heldGroupLines.isEmpty ? [CallGroupMode.HeardLine(isOwner: true, text: words)] : heldGroupLines) : nil
+        var groupLines = isGroupMode ? (heldGroupLines.isEmpty ? [CallGroupMode.HeardLine(isOwner: meeting == nil, text: words)] : heldGroupLines) : nil
+        // Meet's captions come a little after the words: a line with no name yet gets one now, if the captions have it.
+        if let meeting, let unnamed = groupLines {
+            groupLines = unnamed.map { line in
+                guard line.speaker == nil, let speaker = meeting.speaker(forHeard: line.text) else { return line }
+                return CallGroupMode.HeardLine(isOwner: meeting.isOwner(speaker), text: line.text, speaker: speaker)
+            }
+        }
         heldTurnWords = ""
         heldGroupLines = []
         heldTurnStartedAt = nil
@@ -1033,6 +1076,10 @@ final class TheoCallSession: ObservableObject {
 
     /// The owner's whole turn: a Listen mode switch, something heard in Listen mode, or a question for Vello.
     private func takeTurn(_ words: String, lineID: UUID?, groupLines: [CallGroupMode.HeardLine]? = nil) {
+        if let meeting {
+            takeMeetingTurn(words, groupLines: groupLines ?? [CallGroupMode.HeardLine(isOwner: false, text: words)], meeting: meeting)
+            return
+        }
         // Only the owner switches group mode by voice: someone else in the Space saying "group mode off" doesn't.
         let saidByTheOwner = groupLines.map { lines in lines.contains(where: \.isOwner) } ?? true
         if saidByTheOwner, let groupCommand = CallGroupMode.command(in: words) {
@@ -1137,8 +1184,9 @@ final class TheoCallSession: ObservableObject {
     /// `acknowledgesIfSlow`: an answer to the owner. If none of it has sounded `CallQuietLimit.acknowledgeAfterSeconds`
     /// after the turn was let go, Vello says a few words first, so a slow answer never sounds like it wasn't heard.
     private func ask(_ text: String, images: [ClaudeContentBlock] = [], acknowledgesIfSlow: Bool = false, isScreenWork: Bool = false,
-                     ownerWords: String? = nil) {
+                     ownerWords: String? = nil, mayDoWork: Bool = true) {
         guard let brain else { return }
+        replyMayDoWork = mayDoWork
         replyIsScreenWork = isScreenWork
         replyHadBlock = false
         replyStartedSteps = false
@@ -1339,6 +1387,7 @@ final class TheoCallSession: ObservableObject {
     /// the confirm card in Vello's text chat (CodingThreads.swift), where the owner says yes.
     private func takeThreadOrder(_ order: CodingThreadOrder) {
         turnActedOnTheCall = true
+        guard workIsAllowed("a [THREAD:] line") else { return }
         let ownerSaid = lines.filter { $0.who == .addy && !$0.isLive }.suffix(3).map(\.text).joined(separator: "\n")
         CodingThreads.shared.received(order, ownerWords: ownerSaid, room: BotsRootView.theoID, author: BotsRootView.theoID, fromOwner: true)
     }
@@ -1346,6 +1395,7 @@ final class TheoCallSession: ObservableObject {
     /// Theo gave Clicky an order on the call. What Clicky says comes back to him as his next turn, once nobody's talking.
     private func orderClicky(_ order: String) {
         turnActedOnTheCall = true
+        guard workIsAllowed("an order") else { return }
         // There's no Pointer Assistant between Vello and the screen any more: a line for it out of habit is done by Vello's
         // own hands, after Vello sees the screen. [TELL: …] lines still go to their bots.
         if VelloHands.isOn, ClickyOrder.tellTarget(in: order) == nil {
@@ -1364,6 +1414,9 @@ final class TheoCallSession: ObservableObject {
     /// One of the call's own switches. Everything said on a call is the owner's own voice, so these run straight away.
     private func carryOut(_ control: CallControl) {
         turnActedOnTheCall = true
+        if case .stayQuiet = control {} else if case .groupMode = control {} else {
+            guard workIsAllowed("a call switch") else { return }
+        }
         switch control {
         case .pointerAssistant(let turnOn):
             // [POINTER: on|off] is Vello's own hands now: seeing and using the screen on calls.
@@ -1447,7 +1500,218 @@ final class TheoCallSession: ObservableObject {
             if looksAfterReply == nil, !replyStartedSteps { looksAfterReply = CallHands.lookMessage(owner: BotPrompts.ownerName) }
         case .actions(let body):
             replyHadBlock = true
+            guard workIsAllowed("screen steps") else { return }
             startSteps(body)
+        case .whiteboard(let body):
+            showWhiteboard(body)
+        case .board(let command):
+            boardCommand(command)
+        case .claudeSessions:
+            guard workIsAllowed("[SESSIONS]") else { return }
+            Task { @MainActor [weak self] in
+                let report = await ClaudeSessionsReader.report()
+                self?.askWhenFree(CallHands.sessionsMessage(report: report, owner: BotPrompts.ownerName))
+            }
+        case .meet(let body):
+            meetCommand(body)
+        }
+    }
+
+    /// In a meeting, work comes only from the owner's own words. Anything else asked for is dropped (Vello's instructions
+    /// tell it to check with the owner first, so this only catches a slip).
+    private func workIsAllowed(_ what: String) -> Bool {
+        guard !replyMayDoWork else { return true }
+        callLog("📞 Meet: \(what) dropped: the owner didn't ask for it")
+        return false
+    }
+
+    /// A turn for the brain once nobody's talking and nothing's being answered.
+    private func askWhenFree(_ text: String) {
+        guard state != .ended else { return }
+        waitingNotes.append(text)
+        Task { @MainActor [weak self] in
+            for _ in 0..<120 {
+                guard let self, self.state != .ended, !self.waitingNotes.isEmpty else { return }
+                if !self.replyInProgress, !self.audio.isVoicePlaying, !self.isOwnerSpeaking, self.heldTurnWords.isEmpty {
+                    self.speechEndedAt = nil
+                    self.lastReleasedTurn = nil
+                    self.ask(self.waitingNotes.removeFirst())
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+    }
+
+    // MARK: Whiteboard
+
+    /// A <whiteboard> block: the board opens with everything on it, then each step's words are said. A board that doesn't
+    /// read is mended first by a helper brain, as Pointer Assistant's were.
+    private func showWhiteboard(_ body: String) {
+        guard let manager = CompanionManager.current else { return }
+        let outcome = WBStreamParser.parse(body)
+        if outcome.isUsable {
+            present(outcome.board, on: manager)
+            return
+        }
+        callLog("📞 Call: the whiteboard didn't read, mending it")
+        let model = brainSetting
+        Task { @MainActor [weak self] in
+            let repaired = await WhiteboardRepairRunner.repair(brokenBoardText: body, model: model)
+            guard let self, self.state != .ended else { return }
+            guard let board = repaired.outcome?.board else {
+                self.sayAside("The whiteboard didn't come out right, sorry.")
+                return
+            }
+            self.present(board, on: manager)
+        }
+    }
+
+    private func present(_ board: WBBoard, on manager: CompanionManager) {
+        manager.boardController.presentOnCall(board: board)
+        callLog("📞 Call: whiteboard \"\(board.title)\" with \(board.elements.count) things and \(board.steps.count) steps")
+        let said = board.steps.map(\.say).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !said.isEmpty { sayAside(said.joined(separator: " ")) }
+    }
+
+    /// [BOARD: next|back|replay|expand|export|close]
+    private func boardCommand(_ command: String) {
+        guard let board = CompanionManager.current?.boardController else { return }
+        switch command {
+        case "expand", "bigger", "full screen":
+            board.expand()
+        case "export", "save":
+            if let url = board.exportBoard() { sayAside("Saved the board as \(url.lastPathComponent).") }
+        case "close", "hide":
+            board.close()
+        default:
+            if let said = board.stepOnCall(command), !said.isEmpty { sayAside(said) }
+        }
+    }
+
+    // MARK: Google Meet
+
+    /// The owner's words in a meeting: lines named from the captions, Vello answers when it fits, and only the owner's
+    /// words may make it do things. In notes mode it only answers when called by name.
+    private func takeMeetingTurn(_ words: String, groupLines: [CallGroupMode.HeardLine], meeting: MeetRoomController) {
+        let owner = BotPrompts.ownerName
+        let ownerSpoke = MeetPrompt.hasTheOwner(groupLines)
+        let ownerWords = groupLines.filter(\.isOwner).map(\.text).joined(separator: " ")
+        if ownerSpoke {
+            switch CallListenMode.command(in: ownerWords) {
+            case .start?:
+                meeting.mode = .notes
+                sayWithoutThinking("Okay, I'll just take notes.")
+                return
+            case .stop?:
+                meeting.mode = .participate
+                sayWithoutThinking("Okay, I'm back.")
+                return
+            case nil:
+                break
+            }
+            // A yes or no to a step, or new words while Vello works on screen.
+            if ownerWordsReachTheScreenWork(ownerWords) { return }
+        }
+        var names = assistantNames
+        names += meeting.selfName.split(separator: " ").map { String($0).lowercased() }.filter { $0.count > 2 }
+        let isAddressed = CallGroupMode.isAddressed(words, assistantNames: names)
+        // Notes mode: the captions keep everything; the brain is asked only when someone calls Vello.
+        if meeting.mode == .notes, !isAddressed { return }
+        ask(MeetPrompt.message(lines: groupLines, owner: owner, participants: meeting.participants, isAddressed: isAddressed, passesInARow: groupPassesInARow),
+            acknowledgesIfSlow: isAddressed, ownerWords: ownerSpoke ? ownerWords : nil, mayDoWork: ownerSpoke)
+    }
+
+    /// TEST ONLY (`uiMeet {action: say}`): a line heard in the meeting, by `speaker` (nil: no caption named them), taken as a
+    /// turn straight away, the way a held turn is let go.
+    func takeMeetingLineForTest(speaker: String?, text: String) {
+        guard let meeting, state != .ended else { return }
+        let line = CallGroupMode.HeardLine(isOwner: meeting.isOwner(speaker), text: text, speaker: speaker)
+        var shown = Line(who: .addy, text: CallGroupMode.labelled([line], owner: BotPrompts.ownerName), isLive: false)
+        shown.isGroupTalk = true
+        lines.append(shown)
+        takeTurn(text, lineID: shown.id, groupLines: [line])
+    }
+
+    /// [MEET: …]
+    private func meetCommand(_ body: String) {
+        guard let meeting else {
+            callLog("📞 Call: [MEET: \(body)] outside a meeting, ignored")
+            return
+        }
+        guard let command = MeetCommand.parse(body) else { return }
+        switch command {
+        case .shareWhiteboard:
+            Task { @MainActor [weak self] in
+                // The board may still be being drawn or mended.
+                for _ in 0..<60 {
+                    if CompanionManager.current?.boardController.isOpen == true { break }
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                }
+                guard let self, self.state != .ended else { return }
+                guard CompanionManager.current?.boardController.isOpen == true else {
+                    self.sayAside("There's no whiteboard open to share yet.")
+                    return
+                }
+                if let words = await meeting.startSharing(whiteboard: true) { self.sayAside(words) }
+            }
+        case .shareScreen:
+            guard workIsAllowed("sharing the screen") else { return }
+            Task { @MainActor [weak self] in
+                if let words = await meeting.startSharing(whiteboard: false) { self?.sayAside(words) }
+            }
+        case .stopSharing:
+            meeting.stopSharing()
+        case .captionsOn:
+            break
+        case .notesMode:
+            meeting.mode = .notes
+        case .participateMode:
+            meeting.mode = .participate
+        case .leave:
+            guard workIsAllowed("leaving") else { return }
+            Task { @MainActor [weak self] in
+                // Its goodbye is said first.
+                for _ in 0..<40 {
+                    guard let self, self.replyInProgress || self.audio.isVoicePlaying else { break }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+                self?.end()
+            }
+        }
+    }
+
+    /// The meeting's notes: the brain sums up the captions' transcript (who said what, decisions, the plan), written to
+    /// ~/Vello Notes and posted in Vello's chat. Without an answer from the brain the transcript is still saved.
+    private func writeMeetingNotes(_ meeting: MeetRoomController) {
+        let transcriptLines = meeting.transcriptLines
+        let participants = meeting.participants
+        let owner = BotPrompts.ownerName
+        let name = botName
+        let model = BrainModel(setting: ClickyModels.resolve(brainSetting.isEmpty ? CallSettings.model : brainSetting))
+        let startedAt = meeting.startedAt
+        let code = meeting.code
+        let store = self.store
+        Task { @MainActor in
+            var summary: String?
+            if !transcriptLines.isEmpty {
+                let prompt = MeetNotes.summaryPrompt(transcriptLines: transcriptLines, participants: participants, owner: owner, botName: name)
+                summary = try? await BrainCLIRunner.runTurn(model: model, systemPrompt: "You write clear, short meeting notes in Markdown.",
+                                                            contentBlocks: [.text(prompt)], onTextChunk: { _ in }).text
+            }
+            let text = MeetNotes.markdown(title: "Meeting notes (\(code))", date: startedAt, participants: participants, summary: summary, transcriptLines: transcriptLines)
+            let folder = ArticleNotesFileNaming.defaultDirectory()
+            let file = folder.appendingPathComponent(MeetNotes.fileName(code: code, date: startedAt) + ".md")
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try text.write(to: file, atomically: true, encoding: .utf8)
+                callLog("📞 Meet: notes saved to \(file.path)")
+                var message = BotChatMessage(author: BotsStore.noteAuthor, text: "Notes from the meeting (\(transcriptLines.count) lines heard).")
+                message.card = BotFileOrder.card(forPath: file.path)
+                store.post(message, to: store.primary?.id ?? "theo")
+            } catch {
+                callLog("📞 Meet: couldn't save the notes: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -1653,6 +1917,8 @@ final class TheoCallSession: ObservableObject {
             "listenMode": isListenMode,
             "groupMode": isGroupMode,
             "holdingTurn": isHoldingTurn,
+            "meeting": meeting?.report() as Any? ?? NSNull(),
+            "meetingAudio": meeting == nil ? NSNull() as Any : audio.meetingAudioReport as Any,
             "lines": lines.map { ["who": $0.who == .addy ? "addy" : "theo", "text": $0.text, "live": $0.isLive, "cut": $0.wasCut, "heard": $0.wasOnlyHeard, "group": $0.isGroupTalk] as [String: Any] },
         ]
     }

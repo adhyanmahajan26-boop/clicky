@@ -90,6 +90,8 @@ final class BoardController: NSObject, ObservableObject, SpeechCoordinatorHost, 
 
     /// "Drawing the board…" while the block streams in (title once known).
     func showDrawingPlaceholder(title: String?, session: AnswerSession) {
+        // Pointer Assistant's own answer speaks its board again.
+        isQuietBoard = false
         if let title, !title.isEmpty { placeholderText = "Drawing “\(title)”…" } else { placeholderText = "Drawing the board…" }
         clearOlderBoard(for: session)
         decideSize(for: session)
@@ -98,6 +100,8 @@ final class BoardController: NSObject, ObservableObject, SpeechCoordinatorHost, 
 
     /// Helpers are researching a board: one frame per worker.
     func showShell(workerTitle: String, session: AnswerSession) {
+        // Pointer Assistant's own answer speaks its board again.
+        isQuietBoard = false
         clearOlderBoard(for: session)
         shellSession = session
         shellWorkerTitles.append(workerTitle)
@@ -140,6 +144,8 @@ final class BoardController: NSObject, ObservableObject, SpeechCoordinatorHost, 
     func presentLive(board newBoard: WBBoard, session: AnswerSession, coordinator: SpeechCoordinator, turnRecord newTurnRecord: TurnRecord?,
                      firstSegmentID: Int, segmenterOptions newSegmenterOptions: NarrationSegmenter.Options) -> Int {
         stopOwnSpeech()
+        // Pointer Assistant's own answer speaks its board again.
+        isQuietBoard = false
         // An edit of the open board ("add a box after login", same title): swapped in place, shown whole at once.
         let isEditOfOpenBoard = isOpen && board.map { $0.title.lowercased() == newBoard.title.lowercased() } == true
         let orderedBoard = WBLayoutAdapter.agendaFirstRecapLast(newBoard)
@@ -187,6 +193,31 @@ final class BoardController: NSObject, ObservableObject, SpeechCoordinatorHost, 
         openPanel()
         rebuildScene()
         publishState()
+    }
+
+    /// A board drawn by Vello on a call or in a meeting: the call's own voice says each step's words, so the board makes no
+    /// sound of its own (no narration, no bridge lines) and only moves when asked.
+    private(set) var isQuietBoard = false
+
+    /// Vello's whiteboard on a call: everything shown at once, big, with no voice of its own. The call says the steps.
+    func presentOnCall(board newBoard: WBBoard) {
+        isQuietBoard = true
+        isSideBoard = false
+        presentStatic(board: newBoard)
+    }
+
+    /// `[BOARD: next|back|replay]` on a call: the board moves, and the step's own words come back for the call to say.
+    func stepOnCall(_ command: String) -> String? {
+        guard isOpen else { return nil }
+        isQuietBoard = true
+        switch command {
+        case "next": next()
+        case "back", "previous": back()
+        case "replay", "again", "start": replay()
+        default: return nil
+        }
+        guard let index = narrator?.currentStepIndex, let steps = narrator?.board.steps, steps.indices.contains(index) else { return nil }
+        return steps[index].say
     }
 
     /// Asked for ("whiteboard…", "diagram…") → the big board; drawn on Clicky's own initiative → the side board.
@@ -238,6 +269,8 @@ final class BoardController: NSObject, ObservableObject, SpeechCoordinatorHost, 
         let panelFrame = currentPanelFrame
         if panel == nil {
             let newPanel = WhiteboardPanel(contentRect: panelFrame)
+            // The title a bot's browser in a meeting picks to share the board (`MeetRoomController`).
+            newPanel.title = MeetRoomController.whiteboardWindowTitle
             newPanel.delegate = self
             newPanel.keyHandler = { [weak self] event in self?.handleKey(event) ?? false }
             let hostingView = NSHostingView(rootView: WhiteboardPanelRootView(boardController: self))
@@ -293,6 +326,7 @@ final class BoardController: NSObject, ObservableObject, SpeechCoordinatorHost, 
 
     /// A short line of the board's own (bridge, drop) with whatever speaks the board.
     private func speakBoardLine(_ text: String) {
+        guard !isQuietBoard else { return }
         if let liveSession, speakingCoordinator !== ownCoordinator {
             liveSession.speakNow(text)
         } else if let coordinator = speakingCoordinator {
@@ -392,6 +426,7 @@ final class BoardController: NSObject, ObservableObject, SpeechCoordinatorHost, 
     }
 
     private func enqueueStep(_ stepIndex: Int) {
+        guard !isQuietBoard else { return }
         guard let scripts = narrator?.scripts, scripts.indices.contains(stepIndex), let coordinator = speakingCoordinator else { return }
         let script = scripts[stepIndex]
         for scriptTag in script.tags {
@@ -407,6 +442,10 @@ final class BoardController: NSObject, ObservableObject, SpeechCoordinatorHost, 
     /// next / back / replay speak with the board's own coordinator (whatever
     /// was speaking the board stops first).
     private func beginOwnSpeechRun() {
+        guard !isQuietBoard else {
+            setDimmed(false)
+            return
+        }
         let previousSession = liveSession
         liveSession = nil
         previousSession?.yieldVoiceToBoard()

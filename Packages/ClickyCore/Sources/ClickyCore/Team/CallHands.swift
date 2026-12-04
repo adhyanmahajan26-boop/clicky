@@ -8,9 +8,16 @@
 //  looks at the screen and writes the steps itself, in the same conversation it talks in.
 //
 //  What the brain writes, at the end of a reply, never spoken:
-//    [LOOK]                     show me the screen (badged screenshot + element list come back as the next turn)
-//    <actions>{…}</actions>     steps to run now (ActionDSL); the results and a fresh screen come back after each batch
-//  `CallScreenStream` takes both out of the streamed reply wherever a delta splits them. The words around them are spoken.
+//    [LOOK]                         show me the screen (badged screenshot + element list come back as the next turn)
+//    <actions>{…}</actions>         steps to run now (ActionDSL); the results and a fresh screen come back after each batch
+//    <whiteboard>…</whiteboard>     a whiteboard drawn on the Mac (CWB JSON lines, the same boards Pointer Assistant drew)
+//    [BOARD: next|back|close|…]     work the open whiteboard
+//    [SESSIONS]                     read the owner's Claude sessions now (what each is doing comes back as the next turn)
+//    [MEET: …]                      in a Google Meet: share the whiteboard or a screen, stop sharing, leave (ClickyCore `MeetRoom`)
+//  `CallScreenStream` takes them out of the streamed reply wherever a delta splits them. The words around them are spoken.
+//
+//  The whiteboard came back to calls in December 2026: once every voice went to Vello's call, the call's brain could only
+//  look and click, so "draw me a flowchart" stopped drawing anything (the boards lived in Pointer Assistant's turn).
 //
 
 import Foundation
@@ -21,17 +28,27 @@ public enum CallScreenPiece: Equatable, Sendable {
     case look
     /// An `<actions>` block's body (JSON for ActionDSL).
     case actions(String)
+    /// A `<whiteboard>` block's body (CWB JSON lines).
+    case whiteboard(String)
+    /// `[BOARD: next]`: a command for the open whiteboard, as written ("next", "back", "close", "export").
+    case board(String)
+    /// `[SESSIONS]`: read the owner's Claude sessions and bring what they're doing back as the next turn.
+    case claudeSessions
+    /// `[MEET: share whiteboard]`: something to do in the Google Meet Vello is in, as written.
+    case meet(String)
 }
 
-/// Takes `[LOOK]` and `<actions>…</actions>` out of a streamed reply. Everything else passes through as speech, in order.
+/// Takes the pieces above out of a streamed reply. Everything else passes through as speech, in order.
 public struct CallScreenStream: Sendable {
     private var held = ""
-    /// Text inside an `<actions>` block that's still arriving can be long (a whole prompt to type); a block never closed
+    /// Text inside a block that's still arriving can be long (a whole prompt to type, a whole board); a block never closed
     /// is dropped at the end of the reply rather than read out.
-    private static let maximumBlockCharacters = ActionDSL.maximumBodyLength + 2_000
-    private static let openTag = "<actions>"
-    private static let closeTag = "</actions>"
-    private static let lookHead = "LOOK"
+    private static let maximumBlockCharacters = max(ActionDSL.maximumBodyLength, 60_000) + 2_000
+    /// The blocks, by their tags.
+    private static let blockTags: [(open: String, close: String)] = [("<actions>", "</actions>"), ("<whiteboard>", "</whiteboard>")]
+    /// The bracket lines, by the word they start with.
+    private static let bracketHeads = ["LOOK", "SESSIONS", "BOARD", "MEET"]
+    private static let longestBracketHead = 8
 
     public init() {}
 
@@ -67,22 +84,23 @@ public struct CallScreenStream: Sendable {
                         held = ""
                     }
                     return (Self.withoutCodeFences(speech), pieces)
-                case .closed(let body, let end):
-                    pieces.append(.actions(body.trimmingCharacters(in: .whitespacesAndNewlines)))
+                case .closed(let tag, let body, let end):
+                    let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+                    pieces.append(tag == "<whiteboard>" ? .whiteboard(trimmed) : .actions(trimmed))
                     held = String(held[end...])
                 }
             } else {
-                switch Self.classifyLook(held) {
+                switch Self.classifyBracket(held) {
                 case .notATag:
                     speech.append(held.removeFirst())
                 case .incomplete:
                     if isFinal || held.count > 200 {
-                        if !Self.startsWithLookHead(held) { speech += held }
+                        if !Self.startsWithBracketHead(held) { speech += held }
                         held = ""
                     }
                     return (Self.withoutCodeFences(speech), pieces)
-                case .closed(_, let end):
-                    pieces.append(.look)
+                case .closed(let head, let body, let end):
+                    if let piece = Self.piece(head: head, body: body) { pieces.append(piece) }
                     held = String(held[end...])
                 }
             }
@@ -92,47 +110,67 @@ public struct CallScreenStream: Sendable {
         return (Self.withoutCodeFences(speech), pieces)
     }
 
-    private enum Shape { case notATag, incomplete, closed(body: String, end: String.Index) }
-
-    /// `text` starts with "<": an actions block, one still arriving, or neither.
-    private static func classifyBlock(_ text: String) -> Shape {
-        let lowered = text.lowercased()
-        if lowered.count < openTag.count {
-            return openTag.hasPrefix(lowered) ? .incomplete : .notATag
+    private static func piece(head: String, body: String) -> CallScreenPiece? {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch head {
+        case "LOOK": return .look
+        case "SESSIONS": return .claudeSessions
+        case "BOARD": return trimmed.isEmpty ? nil : .board(trimmed.lowercased())
+        case "MEET": return trimmed.isEmpty ? nil : .meet(trimmed)
+        default: return nil
         }
-        guard lowered.hasPrefix(openTag) else { return .notATag }
-        guard let closeRange = lowered.range(of: closeTag) else { return .incomplete }
-        // Lowercasing keeps every character's place for this ASCII tag, so the offsets map back onto `text`.
-        let bodyStart = text.index(text.startIndex, offsetBy: openTag.count)
-        let closeStart = text.index(text.startIndex, offsetBy: lowered.distance(from: lowered.startIndex, to: closeRange.lowerBound))
-        let end = text.index(closeStart, offsetBy: closeTag.count)
-        return .closed(body: String(text[bodyStart..<closeStart]), end: end)
     }
 
-    /// `text` starts with "[": `[LOOK]` (or `[LOOK: anything]`), one still arriving, or neither.
-    private static func classifyLook(_ text: String) -> Shape {
+    private enum Shape { case notATag, incomplete, closed(head: String, body: String, end: String.Index) }
+
+    /// `text` starts with "<": a block, one still arriving, or neither.
+    private static func classifyBlock(_ text: String) -> Shape {
+        let lowered = text.lowercased()
+        var mayBeArriving = false
+        for tag in blockTags {
+            if lowered.count < tag.open.count {
+                if tag.open.hasPrefix(lowered) { mayBeArriving = true }
+                continue
+            }
+            guard lowered.hasPrefix(tag.open) else { continue }
+            guard let closeRange = lowered.range(of: tag.close) else { return .incomplete }
+            // Lowercasing keeps every character's place for these ASCII tags, so the offsets map back onto `text`.
+            let bodyStart = text.index(text.startIndex, offsetBy: tag.open.count)
+            let closeStart = text.index(text.startIndex, offsetBy: lowered.distance(from: lowered.startIndex, to: closeRange.lowerBound))
+            let end = text.index(closeStart, offsetBy: tag.close.count)
+            return .closed(head: tag.open, body: String(text[bodyStart..<closeStart]), end: end)
+        }
+        return mayBeArriving ? .incomplete : .notATag
+    }
+
+    /// `text` starts with "[": one of the bracket lines (`[LOOK]`, `[BOARD: next]`…), one still arriving, or neither.
+    private static func classifyBracket(_ text: String) -> Shape {
         var index = text.index(after: text.startIndex)
         while index < text.endIndex, text[index] == " " { index = text.index(after: index) }
         var letters = ""
-        while index < text.endIndex, text[index].isLetter, letters.count < 5 {
+        while index < text.endIndex, text[index].isLetter, letters.count <= longestBracketHead {
             letters.append(text[index])
             index = text.index(after: index)
         }
         let upper = letters.uppercased()
-        guard index < text.endIndex else { return lookHead.hasPrefix(upper) ? .incomplete : .notATag }
-        guard upper == lookHead else { return .notATag }
+        guard index < text.endIndex else { return bracketHeads.contains(where: { $0.hasPrefix(upper) }) ? .incomplete : .notATag }
+        guard bracketHeads.contains(upper) else { return .notATag }
         while index < text.endIndex, text[index] == " " { index = text.index(after: index) }
         guard index < text.endIndex else { return .incomplete }
-        if text[index] == "]" { return .closed(body: "", end: text.index(after: index)) }
+        if text[index] == "]" { return .closed(head: upper, body: "", end: text.index(after: index)) }
         guard text[index] == ":" else { return .notATag }
         guard let close = text[index...].firstIndex(of: "]") else { return .incomplete }
-        return .closed(body: String(text[text.index(after: index)..<close]), end: text.index(after: close))
+        return .closed(head: upper, body: String(text[text.index(after: index)..<close]), end: text.index(after: close))
     }
 
-    private static func startsWithOpenTag(_ text: String) -> Bool { text.lowercased().hasPrefix(openTag) }
+    private static func startsWithOpenTag(_ text: String) -> Bool {
+        let lowered = text.lowercased()
+        return blockTags.contains { lowered.hasPrefix($0.open) }
+    }
 
-    private static func startsWithLookHead(_ text: String) -> Bool {
-        text.dropFirst().drop(while: { $0 == " " }).uppercased().hasPrefix(lookHead)
+    private static func startsWithBracketHead(_ text: String) -> Bool {
+        let rest = text.dropFirst().drop(while: { $0 == " " }).uppercased()
+        return bracketHeads.contains { rest.hasPrefix($0) }
     }
 
     /// A model that wraps its block in ``` leaves the fences behind as speech: they're never words.
@@ -167,6 +205,33 @@ public enum CallHands {
         When \(owner) says something while you're working, the steps pause and their words reach you with what was done so far and the screen. A new instruction replaces the old job; a comment or a question doesn't, so answer it and carry on with the next block.
         Safety: only steps that send, post, buy, pay, book or delete something wait for \(owner) to say yes out loud, unless their words already asked for exactly that. Say what you're about to do and wait; never claim it's done before the results say so. Password and payment fields, security prompts, typing into a shell and privacy settings are refused, and \(protectedApps).
         """
+    }
+
+    /// The whiteboard on a call: what Pointer Assistant could draw, back in Vello's own hands. The board's grammar is the
+    /// same text Pointer Assistant is taught (`WhiteboardPromptSection`), so boards drawn on a call look the same.
+    public static func whiteboardHowTo(owner: String) -> String {
+        """
+        You can also draw on your whiteboard, a window on \(owner)'s Mac: when \(owner) asks you to draw, diagram, sketch, flowchart, mind-map or visualise something, or to explain a concept on the board, say one short sentence and put one <whiteboard> … </whiteboard> block at the very end of your reply. The board opens at once with everything on it, and the "say" line of each step is spoken after your words, step by step, so keep your own words to that one sentence.
+        \(whiteboardGrammar)
+        To work the open board put [BOARD: next], [BOARD: back], [BOARD: replay], [BOARD: expand], [BOARD: export] (saves it as a PDF and a picture) or [BOARD: close]. To change the open board, put the whole updated board in a new block with the same title.
+        """
+    }
+
+    /// The board's grammar and the flowchart and editing rules, cut out of Pointer Assistant's whiteboard section.
+    static var whiteboardGrammar: String {
+        let text = WhiteboardPromptSection.text
+        guard let start = text.range(of: "inside the block:"), let end = text.range(of: "saving a board:") else { return text }
+        return String(text[start.lowerBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// [SESSIONS]: the owner's Claude sessions read off this Mac, on a call.
+    public static func sessionsHowTo(owner: String) -> String {
+        "When \(owner) asks how their Claude sessions or coding agents are doing (what's running, what's finished, what each one is working on), put [SESSIONS] at the very end of your reply with a few words like \"Let me check\". The next message brings each session's folder, how long ago it last did something, whether it's still working, what it was asked and its latest words, read from Claude Code's own session files and the Claude app's sidebar. Tell \(owner) in a few sentences: what's still working, what finished, and anything that's stuck or waiting on them. To look at one in the Claude app, open it with your hands."
+    }
+
+    /// The turn after [SESSIONS]: what was read, for the brain to tell the owner.
+    public static func sessionsMessage(report: String, owner: String) -> String {
+        "(Vello's eyes, not \(owner) speaking: here are \(owner)'s Claude sessions now. Tell them in a few sentences what's working, what's done and what needs them; don't read paths or ids aloud.)\n\n" + report
     }
 
     /// The turn that shows the brain the screen after `[LOOK]`. The screenshots and element lists follow it.
