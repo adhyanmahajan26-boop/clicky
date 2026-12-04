@@ -75,12 +75,19 @@ public enum ActionBatchGate: Equatable, Sendable {
     case run
     case skipStaleIDs
     case skipStepLimit
+    /// The same page (or search) again with nothing clicked, typed or opened since that step: it would only reload it.
+    case skipReopen(stepNumber: Int)
 }
 
 public struct ActionTaskLoop: Equatable, Sendable {
     public static let maximumStepsPerTask = 12
     /// Observe turns after the first answer (one per batch), a backstop against ping-pong.
     public static let maximumObserveTurns = 12
+    /// A job Vello hands Pointer Assistant can take many screens (ordering food on Swiggy: the site, the restaurant, its
+    /// menu search, the item, its options, the cart), so it gets the steps Vello's own call work gets (`CallHands`).
+    /// Twelve ran out on 4 Dec after three reloads of swiggy.com, and the order was reported as done.
+    public static let maximumStepsForOrderedTask = CallHands.stepLimit
+    public static let maximumObserveTurnsForOrderedTask = CallHands.observeTurnLimit
 
     public let goal: String
     public let ownerTranscript: String
@@ -101,13 +108,25 @@ public struct ActionTaskLoop: Equatable, Sendable {
     public private(set) var lastBlockHadUnreadableSteps = false
     public private(set) var unreadableStepRetries = 0
     public static let maximumUnreadableStepRetries = 1
+    /// A block that says "done" gets one more look at the screen before the task ends, to check the goal really is
+    /// reached (a job Vello gave: "done" came right after typing into Domino's menu search, with nothing in the cart).
+    public let looksAgainAfterDone: Bool
+    /// The last block said "done": the next look checks that before anything else.
+    public var lastBatchSaidDone = false
 
     public init(goal: String, ownerTranscript: String, stepLimit: Int = ActionTaskLoop.maximumStepsPerTask,
-                observeTurnLimit: Int = ActionTaskLoop.maximumObserveTurns) {
+                observeTurnLimit: Int = ActionTaskLoop.maximumObserveTurns, looksAgainAfterDone: Bool = false) {
         self.goal = goal
         self.ownerTranscript = ownerTranscript
         self.stepLimit = stepLimit
         self.observeTurnLimit = observeTurnLimit
+        self.looksAgainAfterDone = looksAgainAfterDone
+    }
+
+    /// The loop for a job Vello (or another bot) handed Pointer Assistant: more steps, and a check before "done".
+    public static func forOrderedTask(goal: String, ownerTranscript: String) -> ActionTaskLoop {
+        ActionTaskLoop(goal: goal, ownerTranscript: ownerTranscript, stepLimit: maximumStepsForOrderedTask,
+                       observeTurnLimit: maximumObserveTurnsForOrderedTask, looksAgainAfterDone: true)
     }
 
     public var remainingStepBudget: Int { max(0, stepLimit - executedStepCount) }
@@ -121,6 +140,7 @@ public struct ActionTaskLoop: Equatable, Sendable {
     /// button, and "click #65, type into #65" lost its typing as stale).
     public func gate(_ step: ActionStep, screenChangedEarlierInBatch: Bool, previousStepInBatch: ActionStep? = nil) -> ActionBatchGate {
         if isStepBudgetExhausted { return .skipStepLimit }
+        if let earlierStepNumber = reopenedStepNumber(for: step) { return .skipReopen(stepNumber: earlierStepNumber) }
         if screenChangedEarlierInBatch && !step.referencedElementIDs.isEmpty {
             if case .type(let typedID?, _, _) = step, case .click(let clickedID)? = previousStepInBatch, typedID == clickedID { return .run }
             return .skipStaleIDs
@@ -133,7 +153,48 @@ public struct ActionTaskLoop: Equatable, Sendable {
         case .run: return ""
         case .skipStaleIDs: return "the screen changed earlier in this batch; use the fresh ids"
         case .skipStepLimit: return "the \(stepLimit)-step limit for one task was reached"
+        case .skipReopen(let stepNumber):
+            return "it's already open from step \(stepNumber) and nothing was clicked or typed since, so it would only reload. carry on from the fresh screen; if the page is still loading, send {\"do\":\"wait\",\"seconds\":3}"
         }
+    }
+
+    /// The step opens the page (or runs the search) an earlier step already opened, and nothing since then moved away
+    /// from it: the number of that earlier step. Pointer Assistant reloaded swiggy.com three times in a row while the
+    /// page was still loading, and spent a quarter of its steps on it.
+    public func reopenedStepNumber(for step: ActionStep) -> Int? {
+        let pageKey: String
+        switch step {
+        case .openURL(let url): pageKey = Self.pageKey(url)
+        case .search(let query, let engine): pageKey = engine.resultsURL(for: query).map(Self.pageKey) ?? "search:\(query.lowercased())"
+        default: return nil
+        }
+        for record in records.reversed() {
+            guard case .done = record.outcome else { continue }
+            switch record.step {
+            case .openURL(let earlierURL):
+                return Self.pageKey(earlierURL) == pageKey ? record.number : nil
+            case .search(let earlierQuery, let earlierEngine):
+                let earlierKey = earlierEngine.resultsURL(for: earlierQuery).map(Self.pageKey) ?? "search:\(earlierQuery.lowercased())"
+                return earlierKey == pageKey ? record.number : nil
+            case .wait, .scroll, .highlight, .summarize, .readArticle, .notes, .point, .selectCopy:
+                // These leave the page where it is.
+                continue
+            default:
+                // A click, typing, a key, another app or window: the page may have moved on, so opening it again is real.
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// A page by its host (without www.), path and query, so "https://www.swiggy.com/" and "swiggy.com" are one page.
+    static func pageKey(_ url: URL) -> String {
+        var host = (url.host ?? "").lowercased()
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        var path = url.path
+        while path.hasSuffix("/") { path.removeLast() }
+        let query = url.query.map { "?" + $0 } ?? ""
+        return host.isEmpty ? url.absoluteString.lowercased() : host + path + query
     }
 
     public mutating func record(_ step: ActionStep, tier: ActionTier?, tierReason: String?, outcome: ActionStepOutcome) {
@@ -160,6 +221,7 @@ public struct ActionTaskLoop: Equatable, Sendable {
         // A summarize step read the page: Claude still has to write the summary.
         if (pendingPageText != nil || pendingArticleText != nil) && !isStepBudgetExhausted { return true }
         if planWasDone {
+            if looksAgainAfterDone && !isStepBudgetExhausted { return true }
             return lastBlockHadUnreadableSteps && unreadableStepRetries < Self.maximumUnreadableStepRetries && !isStepBudgetExhausted
         }
         return !isStepBudgetExhausted
@@ -197,6 +259,9 @@ public struct ActionTaskLoop: Equatable, Sendable {
         if records.contains(where: { if case .refused = $0.outcome { return true } else { return false } }) {
             lines.append("clicky already told the user out loud why a step was refused; don't repeat that at length.")
         }
+        if lastBatchSaidDone {
+            lines.append("you said those were the last steps. check the fresh screen really shows the goal reached (for shopping or food: the item is in the cart). if it does, say so in one short line with no actions block. if it doesn't, carry on with the next steps.")
+        }
         if lastBlockHadUnreadableSteps {
             lines.append("some steps couldn't be read and didn't run (see above). use the element's number from the fresh list; text you can see on screen is listed with a number too. the task isn't done until those steps ran.")
         }
@@ -211,6 +276,9 @@ public struct ActionTaskLoop: Equatable, Sendable {
     public var limitReachedLine: String {
         "i've used all \(stepLimit) steps for this task, so i'm stopping here."
     }
+
+    /// The task ended because the steps ran out, not because the goal was reached.
+    public var endedOnStepLimit: Bool { isStepBudgetExhausted }
 }
 
 /// The owner's answer to a confirm-tier step ("should i press send?").

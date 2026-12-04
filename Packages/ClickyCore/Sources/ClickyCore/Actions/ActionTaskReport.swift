@@ -16,7 +16,13 @@ public enum ActionTaskReport {
         case failed
         /// Stopped at a step that needs the owner's yes.
         case waitingForYes
+        /// Every step of the task was used before the goal was reached.
+        case outOfSteps
     }
+
+    /// Whether a task that ended this way did what it was asked. Only `.done` did: running out of steps, a stop or a
+    /// failure all leave the job unfinished, and whoever ordered it must not be told it's done.
+    public static func isFinished(_ ending: Ending) -> Bool { ending == .done }
 
     /// The steps that were tried, one by one, with what came of each. Steps that never ran because of an earlier one
     /// are left out: the earlier one says why. `stepNames`: a plainer name for a step by its number ("click Send in
@@ -63,6 +69,8 @@ public enum ActionTaskReport {
         case .cancelled:
             let reason = cancelReason.map { " (\($0))" } ?? ""
             return "Stopped\(reason)" + (stepsLine.isEmpty ? " before doing anything on screen." + nothingRanBecause : " after: \(stepsLine).")
+        case .outOfSteps:
+            return "Not finished: it used all its steps" + (stepsLine.isEmpty ? " before doing anything on screen." : " after: \(stepsLine). The goal isn't reached yet.")
         case .failed:
             return "It went wrong" + (stepsLine.isEmpty ? " before doing anything on screen." + nothingRanBecause : " after: \(stepsLine).")
         }

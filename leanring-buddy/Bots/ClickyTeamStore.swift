@@ -515,9 +515,9 @@ extension BotsStore {
            actions.answerConfirmation(withWords: order) || (ownerWords.map { actions.answerConfirmation(withWords: Self.latestLine(of: $0)) } ?? false) {
             setPhase(.working, job.id)
             Task { [weak self] in
-                let outcome = await actions.waitForOutcome(ofTask: waitingTaskID, upToSeconds: Self.longestOrderWaitSeconds)
-                let report = outcome ?? "Still working on it on screen."
-                self?.finish(job.id, result: report, succeeded: true)
+                let ending = await actions.waitForEnding(ofTask: waitingTaskID, upToSeconds: Self.longestOrderTaskSeconds)
+                let report = ending?.report ?? Self.stillGoingLine
+                self?.finish(job.id, result: report, succeeded: ending?.finished ?? false)
                 onReport?(report)
             }
             return
@@ -578,6 +578,13 @@ extension BotsStore {
             if dropIfReplaced() { return }
             // The owner moved on from a step that was waiting for their yes.
             if actions.isAwaitingConfirmation { actions.cancel(reason: "a new order came in", stopsSpeech: false, speaksLine: false) }
+            // An earlier task still going on screen after the whole wait: this newer order replaces it now. Left running,
+            // its next look at the screen started a turn that cancelled this order's own turn (4 Dec: the retry of a
+            // Swiggy order failed at once with "CancellationError"), and this order's steps were mixed into its own.
+            if actions.isActive {
+                print("🧭 Pointer Assistant: an older task was still on screen; the newer order replaces it")
+                actions.cancel(reason: ActionTaskController.replacedByNewerRequestReason, stopsSpeech: false, speaksLine: false)
+            }
             guard let self else { thisOrdersTicket.isDone = true; return }
             thisOrdersTicket.hasStarted = true
             self.setPhase(.working, job.id)
@@ -589,17 +596,20 @@ extension BotsStore {
                 let taskStartedByThisTurn = error == nil ? actions.activeTaskID : nil
                 Task { @MainActor in
                     let said = directory.flatMap { ClaudiaControlInbox.spokenAnswer(inTurn: $0) } ?? ""
-                    var report = error == nil ? (said.isEmpty ? "Done." : said) : "Pointer Assistant couldn't do that: \(error?.localizedDescription ?? "it stopped")."
+                    var report = error == nil ? (said.isEmpty ? "Done." : said) : Self.failureLine(for: error)
+                    // The job is done only when its steps got there: out of steps, stopped or still going isn't done.
+                    var reachedGoal = error == nil
                     if let taskStartedByThisTurn {
-                        let outcome = await actions.waitForOutcome(ofTask: taskStartedByThisTurn, upToSeconds: Self.longestOrderWaitSeconds)
-                        report = (said.isEmpty ? "" : said + " ") + (outcome ?? "Still working on it on screen.")
+                        let ending = await actions.waitForEnding(ofTask: taskStartedByThisTurn, upToSeconds: Self.longestOrderTaskSeconds)
+                        report = (said.isEmpty ? "" : said + " ") + (ending?.report ?? Self.stillGoingLine)
+                        reachedGoal = ending?.finished ?? false
                     } else if error == nil, let startedNothing = actions.lastBlockThatStartedNothing, startedNothing.date >= orderTurnStartedAt {
                         report = "Nothing was done on screen: \(startedNothing.why)."
                     }
                     if thisOrdersTicket.isReplaced, error != nil { report = "Stopped: a newer instruction replaced it." }
                     thisOrdersTicket.isDone = true
                     print("🧭 Pointer Assistant order reported: \(report.prefix(120))")
-                    self?.finish(job.id, result: report, succeeded: error == nil)
+                    self?.finish(job.id, result: report, succeeded: reachedGoal)
                     onReport?(report)
                     if error == nil, let handedTo { self?.acknowledgeHandoff(to: handedTo, task: order, result: report) }
                 }
@@ -613,8 +623,23 @@ extension BotsStore {
         }
     }
 
-    /// How long an order waits for Pointer Assistant to be free, and then for its own steps on screen to end.
+    /// How long an order waits for Pointer Assistant to be free.
     static let longestOrderWaitSeconds = 180.0
+
+    /// How long an order's report waits for its own steps on screen to end. A job like ordering food on Swiggy takes
+    /// many looks at the screen (40 steps); three minutes cut it off and the card said "Done" while it was still going.
+    static let longestOrderTaskSeconds = 1_200.0
+
+    /// The report when the steps are still going after all that time: not done.
+    static let stillGoingLine = "Not finished yet: it's still working on it on screen."
+
+    /// An order whose turn was stopped or failed. A CancellationError means another turn cut it off, which is said plainly
+    /// instead of Swift's "The operation couldn't be completed. (Swift.CancellationError error 1.)".
+    static func failureLine(for error: Error?) -> String {
+        guard let error else { return "Pointer Assistant couldn't do that: it stopped." }
+        if error is CancellationError { return "Pointer Assistant was interrupted before it could do that. Ask again to retry." }
+        return "Pointer Assistant couldn't do that: \(error.localizedDescription)."
+    }
 
     /// How long an order waits for a turn the owner started themselves (push-to-talk, wake word) to end.
     static let longestWaitForOwnersTurnSeconds = 30.0

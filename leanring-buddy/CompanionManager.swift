@@ -537,6 +537,12 @@ final class CompanionManager: ObservableObject {
 
     /// The answer being produced; a new question cancels it.
     private var currentResponseTask: Task<Void, Never>?
+    /// The answer turn that is running now, by its number, until it has finished (nil between turns). An action task
+    /// checks it before it looks at the screen again: a turn someone else started meanwhile (a newer job from Vello)
+    /// must not be cancelled by the old task's look, which failed that job with a CancellationError on 4 Dec.
+    private(set) var answerTurnInFlight: Int?
+    private var answerTurnCounter = 0
+    var isAnswerTurnInFlight: Bool { answerTurnInFlight != nil }
     /// When push-to-talk was last released; the turn log's keyUp time.
     private var lastPushToTalkReleaseDate: Date?
 
@@ -2020,6 +2026,9 @@ final class CompanionManager: ObservableObject {
         zoomChecker.beginQuestion()
         let brainAgentID = beginBrainAgent(transcript: transcript)
 
+        answerTurnCounter += 1
+        let thisAnswerTurn = answerTurnCounter
+        answerTurnInFlight = thisAnswerTurn
         currentResponseTask = Task {
             // Thinking: the spark spins until the first words are ready.
             voiceState = .processing
@@ -2135,6 +2144,7 @@ final class CompanionManager: ObservableObject {
                 TurnLogger.finishTurn(turnRecord)
             }
             finishBrainAgent(brainAgentID, turnError: turnError, wasCancelled: Task.isCancelled)
+            if answerTurnInFlight == thisAnswerTurn { answerTurnInFlight = nil }
             turnOptions.onTurnFinished?(turnRecord?.turnDirectoryURL, turnError)
             // P7: an action task waits for its answer to end before it looks at the screen again.
             actionTaskController.answerTurnDidFinish(turnError: turnError, wasCancelled: Task.isCancelled || turnError is CancellationError)

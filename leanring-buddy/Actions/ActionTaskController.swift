@@ -112,6 +112,19 @@ final class ActionTaskController: CompanionActivitySource {
     static let confirmationLifetime: TimeInterval = 60
     static let settleAfterStep: UInt64 = 350_000_000
     static let settleAfterScreenChange: UInt64 = 700_000_000
+    /// A page that was just opened gets longer before the next look: a heavy site (swiggy.com) still showed a blank page
+    /// after 0.7 s, so Pointer Assistant opened it again, three times.
+    static let settleAfterPageOpen: UInt64 = 2_500_000_000
+
+    static func settleNanoseconds(after step: ActionStep, outcome: ActionStepOutcome) -> UInt64 {
+        if case .done = outcome {
+            switch step {
+            case .openURL, .search: return settleAfterPageOpen
+            default: break
+            }
+        }
+        return step.changesScreen ? settleAfterScreenChange : settleAfterStep
+    }
     static let firstHighlightTagIndex = 50_000
 
     private unowned let companionManager: CompanionManager
@@ -126,8 +139,9 @@ final class ActionTaskController: CompanionActivitySource {
     /// "type it in Safari" covers that Safari window for 2 minutes of follow-ups (across tasks).
     private var safariFollowUp = ActionSafariFollowUp()
     private(set) var recentEvents: [String] = []
-    /// What each recently ended task did on screen, by its agent id (`ActionTaskReport`), for whoever ordered it.
-    private var endedTaskReports: [(agentID: String, report: String)] = []
+    /// What each recently ended task did on screen, by its agent id (`ActionTaskReport`), for whoever ordered it, and
+    /// whether it reached its goal.
+    private var endedTaskReports: [(agentID: String, report: String, finished: Bool)] = []
     /// After a click on the confirm card the owner's hand is still on the mouse: moves until this uptime don't cancel.
     private var mouseMovesExcusedUntilUptime: TimeInterval?
     static let mouseMovesExcusedAfterCardClickSeconds: TimeInterval = 2.5
@@ -218,7 +232,11 @@ final class ActionTaskController: CompanionActivitySource {
 
         let goal = plan.goal.isEmpty ? session.transcript : plan.goal
         let agentID = companionManager.agentsCenter.begin(kind: .actionTask, title: goal, model: nil, parentID: session.brainAgentID)
-        let newTask = ActiveTask(loop: ActionTaskLoop(goal: goal, ownerTranscript: session.transcript), agentID: agentID,
+        // A job Vello handed over gets more steps, and a look to check before it's called done (ActionTaskLoop.forOrderedTask).
+        let loop = session.theoOrder != nil
+            ? ActionTaskLoop.forOrderedTask(goal: goal, ownerTranscript: session.transcript)
+            : ActionTaskLoop(goal: goal, ownerTranscript: session.transcript)
+        let newTask = ActiveTask(loop: loop, agentID: agentID,
                                  isAnswerTurnOpen: true, speaks: !session.coordinator.isSilent, continuesWithModel: true)
         task = newTask
         companionManager.agentsCenter.setCancelHandler(agentID) { [weak self] in self?.cancel(reason: "cancelled from the dashboard", stopsSpeech: true) }
@@ -494,7 +512,7 @@ final class ActionTaskController: CompanionActivitySource {
             companionManager.agentsCenter.log(task.agentID, task.loop.records.last?.resultLine ?? "")
             publish()
             if case .done = result.outcome, step.changesScreen(targetRole: target.facts?.role) { screenChanged = true }
-            try? await Task.sleep(nanoseconds: step.changesScreen ? Self.settleAfterScreenChange : Self.settleAfterStep)
+            try? await Task.sleep(nanoseconds: Self.settleNanoseconds(after: step, outcome: result.outcome))
         }
 
         guard !task.isCancelled else { return }
@@ -505,6 +523,7 @@ final class ActionTaskController: CompanionActivitySource {
         // worked before it says so (Pointer Assistant called "done" on a prompt whose typing step never ran).
         let callLooksAgain = task.callHooks != nil && task.loop.observeTurnCount < task.loop.observeTurnLimit && !task.loop.isStepBudgetExhausted
         let wantsObserveTurn = (task.loop.needsObserveTurn(planWasDone: plan.isDone, wasCancelled: false) || callLooksAgain) && task.continuesWithModel
+        task.loop.lastBatchSaidDone = plan.isDone
         if wantsObserveTurn {
             task.phase = .waitingForModel
             task.needsObserveTurn = true
@@ -514,13 +533,16 @@ final class ActionTaskController: CompanionActivitySource {
         }
         // No observe turn follows: say what was refused, or that the limit was hit.
         var closingLine: String?
+        let ranOutOfSteps = task.loop.isStepBudgetExhausted && !plan.isDone
         if task.loop.records.contains(where: { if case .refused = $0.outcome { return true } else { return false } }) {
             // Already said out loud when it was refused.
             closingLine = nil
-        } else if task.loop.isStepBudgetExhausted && !plan.isDone {
+        } else if ranOutOfSteps {
             closingLine = task.loop.limitReachedLine
         }
-        finish(status: .done, line: closingLine)
+        // Out of steps isn't done: whoever ordered it hears that the goal wasn't reached (it used to say "Done on screen").
+        finish(status: ranOutOfSteps ? .failed : .done, line: closingLine,
+               errorDescription: ranOutOfSteps ? "used all \(task.loop.stepLimit) steps" : nil, ending: ranOutOfSteps ? .outOfSteps : nil)
     }
 
     /// A refused step is never silent: one short spoken line, right away.
@@ -574,15 +596,21 @@ final class ActionTaskController: CompanionActivitySource {
     /// Waits until the task with this id has ended, or has stopped for the owner's yes, for at most `seconds`, and says
     /// what it did on screen. Nil when it's still going after that long.
     func waitForOutcome(ofTask agentID: String, upToSeconds seconds: Double) async -> String? {
+        await waitForEnding(ofTask: agentID, upToSeconds: seconds)?.report
+    }
+
+    /// The same, with whether the task got where it was going: false when it ran out of steps, was stopped or went
+    /// wrong. A step waiting for the owner's yes counts as on track.
+    func waitForEnding(ofTask agentID: String, upToSeconds seconds: Double) async -> (report: String, finished: Bool)? {
         let giveUpDate = Date().addingTimeInterval(seconds)
         while Date() < giveUpDate {
             if let task, task.agentID == agentID {
                 if task.phase == .awaitingConfirmation {
-                    return ActionTaskReport.summary(records: task.loop.records, ending: .waitingForYes,
-                                                    pendingQuestion: task.pendingConfirmation?.question, stepNames: task.stepNames)
+                    return (ActionTaskReport.summary(records: task.loop.records, ending: .waitingForYes,
+                                                     pendingQuestion: task.pendingConfirmation?.question, stepNames: task.stepNames), true)
                 }
             } else {
-                return endedTaskReports.last(where: { $0.agentID == agentID })?.report
+                return endedTaskReports.last(where: { $0.agentID == agentID }).map { ($0.report, $0.finished) }
             }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
@@ -793,6 +821,16 @@ final class ActionTaskController: CompanionActivitySource {
         // Next run loop turn: the answer that just ended may still be unwinding its task.
         Task { @MainActor [weak self] in
             guard let self, self.task === task, !task.isCancelled else { return }
+            // Another turn started since this task's last answer ended (a newer job from Vello, a question from the
+            // other Mac): starting the look now would cancel that turn, and its job failed with "CancellationError".
+            // The newer request wins: this task stops instead.
+            if self.companionManager.isAnswerTurnInFlight {
+                self.note("a newer turn is running: this task stops instead of looking again")
+                // Its own look never started, so the cancel mustn't stop "its" answer: that answer is the newer turn.
+                task.isAnswerTurnOpen = false
+                self.cancel(reason: Self.replacedByNewerRequestReason, stopsSpeech: false, speaksLine: false)
+                return
+            }
             self.companionManager.sendTranscriptToClaudeWithScreenshot(transcript: ownerTranscript, turnOptions: turnOptions)
         }
     }
@@ -850,7 +888,7 @@ final class ActionTaskController: CompanionActivitySource {
         if task.callHooks == nil, stopsSpeech || ownObserveTurnIsInFlight { companionManager.stopBuddySpeechAndCancelResponse() }
     }
 
-    private func finish(status: AgentStatus, line: String?, errorDescription: String? = nil) {
+    private func finish(status: AgentStatus, line: String?, errorDescription: String? = nil, ending explicitEnding: ActionTaskReport.Ending? = nil) {
         guard let task else { return }
         self.task = nil
         task.isCancelled = task.isCancelled || status != .done
@@ -865,10 +903,10 @@ final class ActionTaskController: CompanionActivitySource {
         companionManager.agentsCenter.finish(task.agentID, status: status, errorDescription: errorDescription)
         lastFinishedSummary = summary(of: task, status: status.rawValue)
         note("task \(status.rawValue) after \(task.loop.executedStepCount) steps")
-        let ending: ActionTaskReport.Ending = status == .done ? .done : (status == .failed ? .failed : .cancelled)
+        let ending: ActionTaskReport.Ending = explicitEnding ?? (status == .done ? .done : (status == .failed ? .failed : .cancelled))
         let report = ActionTaskReport.summary(records: task.loop.records, ending: ending, cancelReason: task.cancelReason ?? line,
                                               stepNames: task.stepNames)
-        endedTaskReports.append((task.agentID, report))
+        endedTaskReports.append((task.agentID, report, ActionTaskReport.isFinished(ending)))
         if endedTaskReports.count > 10 { endedTaskReports.removeFirst(endedTaskReports.count - 10) }
         // The next question knows what was already clicked and opened, instead of starting from nothing.
         companionManager.rememberActionTaskOutcome(goal: task.loop.goal, report: report)
