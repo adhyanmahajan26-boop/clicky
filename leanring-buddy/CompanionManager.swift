@@ -543,6 +543,12 @@ final class CompanionManager: ObservableObject {
     private(set) var answerTurnInFlight: Int?
     private var answerTurnCounter = 0
     var isAnswerTurnInFlight: Bool { answerTurnInFlight != nil }
+    /// How many answer turns have started (an order compares it before and after it sends, to know its turn's number).
+    var answerTurnsStarted: Int { answerTurnCounter }
+    /// Turns cut off by a newer turn that wasn't the owner speaking: an action task's next look, a job from Vello, an
+    /// agent's question, a request from the other Mac. A job cut off like that is tried once more instead of failing.
+    private var turnsCutOffByAnotherJob: Set<Int> = []
+    func wasCutOffByAnotherJob(_ turnNumber: Int) -> Bool { turnsCutOffByAnotherJob.contains(turnNumber) }
     /// When push-to-talk was last released; the turn log's keyUp time.
     private var lastPushToTalkReleaseDate: Date?
 
@@ -2026,6 +2032,12 @@ final class CompanionManager: ObservableObject {
         zoomChecker.beginQuestion()
         let brainAgentID = beginBrainAgent(transcript: transcript)
 
+        // The turn this one cuts off, when this one isn't the owner speaking.
+        if let cutOffTurn = answerTurnInFlight,
+           turnOptions.theoOrder != nil || turnOptions.keepsLiveScreenMarks || turnOptions.cameFromOtherMac || !turnOptions.isOwnersWords {
+            turnsCutOffByAnotherJob.insert(cutOffTurn)
+            if turnsCutOffByAnotherJob.count > 50 { turnsCutOffByAnotherJob.remove(turnsCutOffByAnotherJob.min() ?? cutOffTurn) }
+        }
         answerTurnCounter += 1
         let thisAnswerTurn = answerTurnCounter
         answerTurnInFlight = thisAnswerTurn

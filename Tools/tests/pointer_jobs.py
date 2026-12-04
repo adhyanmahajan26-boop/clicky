@@ -9,11 +9,11 @@ search and was reported as done with nothing in the cart; the retry then failed 
 do that: … (Swift.CancellationError error 1.)". Checks, against the real app (orders go in with `clickyTeam` order):
   1. CHECK: a job whose block says "done" gets one more look before it ends (the look asks to check the cart), and it
      carries on when the stand-in says it isn't there yet; the card ends Done.
-  2. LIMIT: a job that never reaches its goal gets 40 steps (not 12), and when they run out the card says it didn't
-     finish ("Not finished"), never "Done on screen".
-  3. INTERRUPT: a newer turn that starts while a job's steps are still running (here an `ask` that takes 12 s to answer)
-     is never cancelled by that job's next look at the screen: the ask gets its answer, and the old job ends as replaced,
-     not as Done. Before the fix the look cancelled the newer turn (CancellationError).
+  2. LIMIT: a job that never reaches its goal gets 40 steps (not 12; waits are free), and when they run out the card
+     says it didn't finish ("Not finished"), never "Done on screen". (Its steps are summaries in Vello's own panel.)
+  3. INTERRUPT: Vello's next job while an older one is still going on screen waits its turn (3 minutes at most) and is
+     then never cut off by the older job's next look: it ends Done, and the older job ends as replaced. Before the fix
+     the next job failed with "(Swift.CancellationError error 1.)", the error in the 4 Dec screenshot.
 """
 import argparse, http.server, json, os, pathlib, re, shutil, subprocess, sys, threading, time, uuid
 
@@ -38,6 +38,11 @@ def waits(count, seconds):
     return [{"do": "wait", "seconds": seconds} for _ in range(count)]
 
 
+def notes(count):
+    """Steps that use the budget and touch nothing outside Vello: a summary in Vello's own panel."""
+    return [{"do": "summarize", "title": "Stand-in", "text": "- step %d" % (n + 1)} for n in range(count)]
+
+
 def answer_for(text):
     """What Pointer Assistant says to this request, and how long it thinks first."""
     if "ACTION TASK IN PROGRESS" in text:
@@ -52,17 +57,22 @@ def answer_for(text):
                 return "Not in the cart yet, adding it. " + block("JOB-CHECK", waits(1, 0.3), done=True), 0
             return "It's in the cart now.", 0
         if goal == "JOB-LIMIT":
-            return "Still going. " + block("JOB-LIMIT", waits(10, 0.1)), 0
+            return "Still going. " + block("JOB-LIMIT", notes(10)), 0
         if goal == "JOB-SLOW":
-            return "That's done.", 0
+            # A long job that keeps going (Swiggy, page after page).
+            return "Still on it. " + block("JOB-SLOW", waits(12, 5)), 0
+        if goal == "JOB-NEXT":
+            return "It's done.", 0
         return "Done.", 0
     newest = text.rsplit('USER SAID: "', 1)[-1]
     if "JOB-CHECK" in newest:
         return "On it. " + block("JOB-CHECK", waits(1, 0.3), done=True), 0
     if "JOB-LIMIT" in newest:
-        return "On it. " + block("JOB-LIMIT", waits(10, 0.1)), 0
+        return "On it. " + block("JOB-LIMIT", waits(3, 0.1) + notes(9)), 0
     if "JOB-SLOW" in newest:
-        return "On it. " + block("JOB-SLOW", waits(2, 4)), 0
+        return "On it. " + block("JOB-SLOW", waits(12, 5)), 0
+    if "JOB-NEXT" in newest:
+        return "On it. " + block("JOB-NEXT", waits(1, 0.2), done=True), 0
     if "ASK-SLOW" in newest:
         return "Here's the answer to the newer question.", 12
     return "Okay.", 0
@@ -162,6 +172,21 @@ def actions_status(profile):
     return debug_send(profile, {"cmd": "actionsStatus"}).get("result") or {}
 
 
+def start(profile, binary):
+    """Like Profile.start, with the debug inbox on (actionsStatus)."""
+    profile.root.mkdir(parents=True, exist_ok=True)
+    log = open(profile.root / "test-instance.log", "ab")
+    profile.process = subprocess.Popen([binary, "--profile", profile.argument, "--debug-inbox"], stdout=log, stderr=log,
+                                       stdin=subprocess.DEVNULL, cwd=str(pathlib.Path.home()), start_new_session=True)
+    for _ in range(300):
+        time.sleep(0.2)
+        if profile.send({"cmd": "uiState"}, timeout=1).get("ok"):
+            return
+        if profile.process.poll() is not None:
+            raise SystemExit("%s exited at launch. See %s" % (profile.argument, profile.root / "test-instance.log"))
+    raise SystemExit("%s didn't answer in 60 s." % profile.argument)
+
+
 def output_muted():
     out = subprocess.run(["osascript", "-e", "output muted of (get volume settings)"], capture_output=True, text=True).stdout.strip()
     return out == "true"
@@ -196,11 +221,11 @@ def main():
     profile.write_default("v2.voice.silent", "-bool", "true")
     results = []
     try:
-        profile.start(binary)
+        start(profile, binary)
         profile.result({"cmd": "uiTestKey", "provider": PROVIDER_ID, "value": "sk-not-a-real-key"})
         # The key list is read at launch: start again so the stand-in counts as a brain.
         profile.stop()
-        profile.start(binary)
+        start(profile, binary)
 
         # 1. CHECK: "done" is checked against the screen first.
         profile.send({"cmd": "clickyTeam", "action": "order", "text": "JOB-CHECK put the pizza in the cart"})
@@ -221,24 +246,24 @@ def main():
         check(results, "running out of steps shows Didn't finish, not Done", limited and limited.get("phase") == "failed", limited)
         check(results, "the report says it isn't finished", limited and "Not finished" in limited.get("result", "") and "Done on screen" not in limited.get("result", ""), limited)
 
-        # 3. INTERRUPT: a newer turn while a job's steps run is never cancelled by the job's next look.
+        # 3. INTERRUPT: Vello's next job, while an older job is still going on screen. It waits its turn (3 minutes at
+        # most); before the fix it then started anyway, and the older job's next look cut its turn off: "Pointer
+        # Assistant couldn't do that: … (Swift.CancellationError error 1.)", Didn't finish.
         profile.send({"cmd": "clickyTeam", "action": "order", "text": "JOB-SLOW find the pepperoni pizza"})
         deadline = time.time() + 60
         while time.time() < deadline and not ((actions_status(profile).get("active") or {}).get("goal") == "JOB-SLOW"):
             time.sleep(0.2)
         started = (actions_status(profile).get("active") or {}).get("goal") == "JOB-SLOW"
-        check(results, "the slow job's steps started", started, actions_status(profile))
-        time.sleep(1.5)
-        asked = profile.send({"cmd": "ask", "text": "ASK-SLOW what's the newest thing", "speak": False}, timeout=90)
-        (out / "ask-during-job.json").write_text(json.dumps(asked, indent=2, default=str))
-        error = asked.get("error") or ""
-        check(results, "the newer turn got its answer (no CancellationError)",
-              asked.get("ok") and "newer question" in ((asked.get("result") or {}).get("answer") or "") and "Cancellation" not in error, asked)
-        slow = wait_for_job_end(profile, "JOB-SLOW", 60)
-        (out / "job-slow.json").write_text(json.dumps({"job": slow, "actions": actions_status(profile)}, indent=2, default=str))
-        check(results, "the older job ended as replaced, not as Done",
-              slow and slow.get("phase") == "failed" and "Done on screen" not in slow.get("result", "") and "newer request" in slow.get("result", ""), slow)
-        check(results, "the older job never looked at the screen again", LOOKS.get("JOB-SLOW", 0) == 0, LOOKS)
+        check(results, "the long job's steps started", started, actions_status(profile))
+        time.sleep(2)
+        profile.send({"cmd": "clickyTeam", "action": "order", "text": "JOB-NEXT carry on from the Domino's page"})
+        following = wait_for_job_end(profile, "JOB-NEXT", 300)
+        slow = job(profile, "JOB-SLOW")
+        (out / "job-next.json").write_text(json.dumps({"next": following, "slow": slow, "actions": actions_status(profile), "looks": LOOKS}, indent=2, default=str))
+        check(results, "the next job isn't cut off (no CancellationError) and ends Done",
+              following and following.get("phase") == "done" and "Cancellation" not in following.get("result", ""), following)
+        check(results, "the older job ended as replaced by the newer one, not as Done",
+              slow and slow.get("phase") == "failed" and "newer request" in slow.get("result", ""), slow)
     finally:
         profile.stop()
         server.shutdown()

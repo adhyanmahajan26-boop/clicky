@@ -20,7 +20,8 @@ struct OrderedTaskLoopTests {
         #expect(ActionTaskLoop.skipReason(for: .skipReopen(stepNumber: 1)).contains("wait"))
         // A skipped reopen costs no step.
         loop.record(.openURL(swiggy), tier: nil, tierReason: nil, outcome: .skipped(reason: "reopen"))
-        #expect(loop.executedStepCount == 3)
+        // The wait was free too: open and scroll are the two steps used.
+        #expect(loop.executedStepCount == 2)
     }
 
     @Test func openingItAgainAfterMovingOnStillRuns() {

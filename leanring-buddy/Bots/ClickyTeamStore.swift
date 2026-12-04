@@ -590,40 +590,61 @@ extension BotsStore {
             self.setPhase(.working, job.id)
             print("🧭 Pointer Assistant order starts (\(ordersAhead.count) were ahead): \(order.prefix(80))")
             let orderTurnStartedAt = Date()
-            var options = CompanionManager.TurnOptions(speaksResponse: false, keyUpDate: Date(), onTurnFinished: { [weak self] directory, error in
-                // The answer is written, but its steps on screen only start now: the report waits for them, so Vello
-                // hears what was really done instead of "Done." before anything was clicked.
-                let taskStartedByThisTurn = error == nil ? actions.activeTaskID : nil
-                Task { @MainActor in
-                    let said = directory.flatMap { ClaudiaControlInbox.spokenAnswer(inTurn: $0) } ?? ""
-                    var report = error == nil ? (said.isEmpty ? "Done." : said) : Self.failureLine(for: error)
-                    // The job is done only when its steps got there: out of steps, stopped or still going isn't done.
-                    var reachedGoal = error == nil
-                    if let taskStartedByThisTurn {
-                        let ending = await actions.waitForEnding(ofTask: taskStartedByThisTurn, upToSeconds: Self.longestOrderTaskSeconds)
-                        report = (said.isEmpty ? "" : said + " ") + (ending?.report ?? Self.stillGoingLine)
-                        reachedGoal = ending?.finished ?? false
-                    } else if error == nil, let startedNothing = actions.lastBlockThatStartedNothing, startedNothing.date >= orderTurnStartedAt {
-                        report = "Nothing was done on screen: \(startedNothing.why)."
+            // The order's turn, and once more if another turn that wasn't the owner's own cut it off (an older task's
+            // look, a request from the other Mac): that used to end the job at once with "Swift.CancellationError".
+            @MainActor func launchOrderTurn(isRetry: Bool) {
+                let thisTurn = OrderTurnNumber()
+                var options = CompanionManager.TurnOptions(speaksResponse: false, keyUpDate: Date(), onTurnFinished: { [weak self] directory, error in
+                    // The answer is written, but its steps on screen only start now: the report waits for them, so Vello
+                    // hears what was really done instead of "Done." before anything was clicked.
+                    let taskStartedByThisTurn = error == nil ? actions.activeTaskID : nil
+                    Task { @MainActor in
+                        if error is CancellationError, !isRetry, !thisOrdersTicket.isReplaced,
+                           let number = thisTurn.value, manager.wasCutOffByAnotherJob(number) {
+                            print("🧭 Pointer Assistant order was cut off by another job's turn; trying it once more")
+                            let giveUpDate = Date().addingTimeInterval(Self.longestOrderWaitSeconds)
+                            while Date() < giveUpDate, manager.isAnswerTurnInFlight || (actions.isActive && !actions.isAwaitingConfirmation) {
+                                try? await Task.sleep(nanoseconds: 200_000_000)
+                            }
+                            if !thisOrdersTicket.isReplaced {
+                                if actions.isActive { actions.cancel(reason: ActionTaskController.replacedByNewerRequestReason, stopsSpeech: false, speaksLine: false) }
+                                launchOrderTurn(isRetry: true)
+                                return
+                            }
+                        }
+                        let said = directory.flatMap { ClaudiaControlInbox.spokenAnswer(inTurn: $0) } ?? ""
+                        var report = error == nil ? (said.isEmpty ? "Done." : said) : Self.failureLine(for: error)
+                        // The job is done only when its steps got there: out of steps, stopped or still going isn't done.
+                        var reachedGoal = error == nil
+                        if let taskStartedByThisTurn {
+                            let ending = await actions.waitForEnding(ofTask: taskStartedByThisTurn, upToSeconds: Self.longestOrderTaskSeconds)
+                            report = (said.isEmpty ? "" : said + " ") + (ending?.report ?? Self.stillGoingLine)
+                            reachedGoal = ending?.finished ?? false
+                        } else if error == nil, let startedNothing = actions.lastBlockThatStartedNothing, startedNothing.date >= orderTurnStartedAt {
+                            report = "Nothing was done on screen: \(startedNothing.why)."
+                        }
+                        if thisOrdersTicket.isReplaced, error != nil { report = "Stopped: a newer instruction replaced it." }
+                        thisOrdersTicket.isDone = true
+                        print("🧭 Pointer Assistant order reported: \(report.prefix(120))")
+                        self?.finish(job.id, result: report, succeeded: reachedGoal)
+                        onReport?(report)
+                        if error == nil, let handedTo { self?.acknowledgeHandoff(to: handedTo, task: order, result: report) }
                     }
-                    if thisOrdersTicket.isReplaced, error != nil { report = "Stopped: a newer instruction replaced it." }
-                    thisOrdersTicket.isDone = true
-                    print("🧭 Pointer Assistant order reported: \(report.prefix(120))")
-                    self?.finish(job.id, result: report, succeeded: reachedGoal)
-                    onReport?(report)
-                    if error == nil, let handedTo { self?.acknowledgeHandoff(to: handedTo, task: order, result: report) }
-                }
-            })
-            options.isOwnersWords = false
-            // Extra text keeps it away from everything that only the owner's own words may do (a yes on a confirm card, sends).
-            options.extraUserText = note ?? ClickyTeamPrompts.orderNote(ceoName: ceo.name)
-            options.theoOrder = ClickyTheoOrder(ownerWords: ownerWords)
-            options.cameFromOtherMac = cameFromOtherMac
-            manager.sendTranscriptToClaudeWithScreenshot(transcript: ClickyTeamPrompts.orderPrefix + order, turnOptions: options)
+                })
+                options.isOwnersWords = false
+                // Extra text keeps it away from everything that only the owner's own words may do (a yes on a confirm card, sends).
+                options.extraUserText = note ?? ClickyTeamPrompts.orderNote(ceoName: ceo.name)
+                options.theoOrder = ClickyTheoOrder(ownerWords: ownerWords)
+                options.cameFromOtherMac = cameFromOtherMac
+                let turnsBefore = manager.answerTurnsStarted
+                manager.sendTranscriptToClaudeWithScreenshot(transcript: ClickyTeamPrompts.orderPrefix + order, turnOptions: options)
+                if manager.answerTurnsStarted > turnsBefore { thisTurn.value = manager.answerTurnInFlight }
+            }
+            launchOrderTurn(isRetry: false)
         }
     }
 
-    /// How long an order waits for Pointer Assistant to be free.
+    /// How long an order waits for Pointer Assistant to be free (and, cut off by another job's turn, for that turn to end).
     static let longestOrderWaitSeconds = 180.0
 
     /// How long an order's report waits for its own steps on screen to end. A job like ordering food on Swiggy takes
@@ -1069,4 +1090,9 @@ final class ClickyOrderTicket {
         self.normalizedOrder = normalizedOrder
         self.newestOwnerLine = newestOwnerLine
     }
+}
+
+/// The number of the answer turn an order started (`CompanionManager.answerTurnInFlight`), known once it has started.
+final class OrderTurnNumber {
+    var value: Int?
 }

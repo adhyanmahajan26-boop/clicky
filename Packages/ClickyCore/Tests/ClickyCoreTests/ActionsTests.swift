@@ -464,9 +464,12 @@ struct ActionTierTests {
 struct ActionTaskLoopTests {
     @Test func stepLimitIsTwelvePerTask() {
         var loop = ActionTaskLoop(goal: "g", ownerTranscript: "do it")
+        // Waits are free.
+        loop.record(.wait(seconds: 1), tier: .free, tierReason: nil, outcome: .done(detail: nil))
+        #expect(loop.executedStepCount == 0)
         for _ in 0..<12 {
             #expect(loop.gate(.wait(seconds: 1), screenChangedEarlierInBatch: false) == .run)
-            loop.record(.wait(seconds: 1), tier: .free, tierReason: nil, outcome: .done(detail: nil))
+            loop.record(.scroll(elementID: nil, direction: .down, amount: 1), tier: .free, tierReason: nil, outcome: .done(detail: nil))
         }
         #expect(loop.isStepBudgetExhausted)
         #expect(loop.gate(.wait(seconds: 1), screenChangedEarlierInBatch: false) == .skipStepLimit)

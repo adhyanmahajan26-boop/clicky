@@ -96,7 +96,7 @@ public struct ActionTaskLoop: Equatable, Sendable {
     /// Observe turns one task may take.
     public let observeTurnLimit: Int
     public private(set) var records: [ActionStepRecord] = []
-    /// Steps that actually ran (done or failed), counted against the 12.
+    /// Steps that actually ran (done or failed), counted against the 12. Waits aren't counted.
     public private(set) var executedStepCount = 0
     public private(set) var observeTurnCount = 0
     /// Page text read by a summarize step without text, for the next observe turn.
@@ -199,6 +199,9 @@ public struct ActionTaskLoop: Equatable, Sendable {
 
     public mutating func record(_ step: ActionStep, tier: ActionTier?, tierReason: String?, outcome: ActionStepOutcome) {
         records.append(ActionStepRecord(number: nextStepNumber, step: step, tier: tier, tierReason: tierReason, outcome: outcome))
+        // A wait doesn't use the budget: it acts on nothing, and the Swiggy order of 4 Dec spent 5 of its 12 steps
+        // waiting for pages to load. (The look-again limit still ends a task that only waits.)
+        if case .wait = step { return }
         switch outcome {
         case .done, .failed: executedStepCount += 1
         default: break
