@@ -16,6 +16,7 @@
 import AppKit
 import ApplicationServices
 import ClickyCore
+import Combine
 import Foundation
 
 @MainActor
@@ -369,7 +370,7 @@ nonisolated enum MeetPageReader {
     private static func findWebArea(in element: AXUIElement, depth: Int = 0) -> AXUIElement? {
         guard depth < 14 else { return nil }
         if string(kAXRoleAttribute, of: element) == "AXWebArea" { return element }
-        for child in elements(kAXChildrenAttribute, of: element) {
+        for child in Self.elements(kAXChildrenAttribute, of: element) {
             if let found = findWebArea(in: child, depth: depth + 1) { return found }
         }
         return nil
@@ -433,7 +434,7 @@ nonisolated enum MeetPageReader {
         let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
             .compactMap { string($0, of: element) }.first { !$0.isEmpty } ?? ""
         elements.append((element, role, label))
-        for child in elements(kAXChildrenAttribute, of: element) {
+        for child in Self.elements(kAXChildrenAttribute, of: element) {
             collect(child, depth: depth + 1, into: &elements)
         }
     }
