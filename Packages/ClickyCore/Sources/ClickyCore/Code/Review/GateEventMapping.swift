@@ -40,8 +40,15 @@ public enum GateEventMapping {
 /// stamped with SyntheticEventTag, so the click gate always refuses it.
 /// (No feature posts events yet; anything that does must come through here.)
 public enum SyntheticEvents {
+    /// Tags the event as Clicky's and notes it in `SyntheticInputLedger` (pointer events by where they go).
     public static func stamp(_ event: CGEvent) {
         event.setIntegerValueField(.eventSourceUserData, value: SyntheticEventTag.value)
+        SyntheticInputLedger.shared.note(event)
+    }
+
+    /// A scroll whose location was set after it was stamped: the ledger hears where it is.
+    public static func noteLocation(of event: CGEvent) {
+        SyntheticInputLedger.shared.note(event)
     }
 
     public static func mouseEvent(_ type: CGEventType, at locationCG: CGPoint, button: CGMouseButton = .left) -> CGEvent? {

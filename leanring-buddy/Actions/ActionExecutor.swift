@@ -114,6 +114,12 @@ final class ActionExecutor {
         case .click(let elementID), .point(let elementID):
             return resolveElement(elementID, in: groundedTurn)
 
+        case .clickText(let text):
+            return resolveClickText(text, in: groundedTurn)
+
+        case .clickAt(let screen, let x, let y):
+            return resolveClickAt(screen: screen, x: x, y: y, in: groundedTurn)
+
         case .type(let elementID, _, _):
             if let elementID { return resolveElement(elementID, in: groundedTurn) }
             return resolveFrontmost(includingFocusedElement: true)
@@ -165,6 +171,91 @@ final class ActionExecutor {
         let facts = Self.facts(processIdentifier: groundingElement.processIdentifier, element: axElement, groundingElement: groundingElement)
         return ResolvedActionTarget(facts: facts, axElement: axElement, groundingElement: groundingElement,
                                     processIdentifier: groundingElement.processIdentifier, frameCG: liveFrame)
+    }
+
+    /// The turn's elements, for matching a click by words or position (ClickyCore ActionClickTarget).
+    private static func clickCandidates(in groundedTurn: GroundedTurn) -> [ActionClickTarget.Candidate] {
+        groundedTurn.registry.orderedIDs.compactMap { elementID in
+            guard let element = groundedTurn.registry[elementID] else { return nil }
+            return ActionClickTarget.Candidate(elementID: elementID, label: element.label, value: element.value, frameCG: element.visibleFrameCG,
+                                               isInteractive: element.isInteractive, isInFrontWindow: element.isInFrontWindow, isBehind: element.isBehind)
+        }
+    }
+
+    /// click {text}: the element on this screen with those words, else a pressable element with that title in the front
+    /// window (Accessibility), so a visible button is clicked instead of being reached with keys.
+    private func resolveClickText(_ text: String, in groundedTurn: GroundedTurn) -> ResolvedActionTarget {
+        if let elementID = ActionClickTarget.bestMatch(forText: text, in: Self.clickCandidates(in: groundedTurn)) {
+            return resolveElement(elementID, in: groundedTurn)
+        }
+        if let frontmost = NSWorkspace.shared.frontmostApplication, frontmost.processIdentifier != getpid(),
+           let window = Self.focusedWindow(processIdentifier: frontmost.processIdentifier),
+           let element = Self.findLabelledDescendant(of: window, text: text, deadline: ProcessInfo.processInfo.systemUptime + 0.6) {
+            let facts = Self.facts(processIdentifier: frontmost.processIdentifier, element: element, groundingElement: nil)
+            return ResolvedActionTarget(facts: facts, axElement: element, processIdentifier: frontmost.processIdentifier,
+                                        frameCG: TypeForMeAccessibility.frameCG(of: element))
+        }
+        return ResolvedActionTarget(failure: "nothing on screen says \u{201C}\(text.prefix(60))\u{201D}; click it by its number or its position")
+    }
+
+    /// click {x, y, screen}: the pixel of that screen's screenshot, in global points. The click lands on that exact point;
+    /// what's there (the element under it, else Accessibility's hit test) gives the words the safety tiers judge.
+    private func resolveClickAt(screen: Int, x: Double, y: Double, in groundedTurn: GroundedTurn) -> ResolvedActionTarget {
+        guard let frame = groundedTurn.framesByScreenNumber[screen] else { return ResolvedActionTarget(failure: "there's no screen \(screen) in this look") }
+        let modelSize = frame.modelSize
+        guard x <= Double(modelSize.width), y <= Double(modelSize.height) else {
+            return ResolvedActionTarget(failure: "(\(Int(x)), \(Int(y))) is outside screen \(screen)'s \(modelSize.width)x\(modelSize.height) screenshot")
+        }
+        let pointCG = frame.cg(fromModelPx: CGPoint(x: x, y: y))
+        let pointRect = CGRect(x: pointCG.x - 1, y: pointCG.y - 1, width: 2, height: 2)
+        let groundingElement = ActionClickTarget.element(at: pointCG, in: Self.clickCandidates(in: groundedTurn)).flatMap { groundedTurn.registry[$0] }
+        let hitElement = BackgroundInput.element(atCG: pointCG)
+        guard let processIdentifier = groundingElement?.processIdentifier ?? hitElement.flatMap(BackgroundInput.processIdentifier(of:)) else {
+            return ResolvedActionTarget(failure: "nothing is at (\(Int(x)), \(Int(y))) on screen \(screen)")
+        }
+        // A press on the hit element itself (a button's text presses the button); its labelled ancestor names it.
+        let axElement = processIdentifier == getpid() ? nil : hitElement
+        var facts = Self.facts(processIdentifier: processIdentifier, element: axElement.flatMap(Self.labelledAncestor(of:)) ?? axElement,
+                               groundingElement: groundingElement)
+        if facts.label == nil, let groundingElement { facts.label = groundingElement.label ?? groundingElement.value }
+        return ResolvedActionTarget(facts: facts, axElement: axElement, groundingElement: groundingElement, processIdentifier: processIdentifier, frameCG: pointRect)
+    }
+
+    /// The element, or the nearest of its parents (up to 4), that has a title or description: a button around its text.
+    static func labelledAncestor(of element: AXUIElement) -> AXUIElement? {
+        var current: AXUIElement? = element
+        for _ in 0..<5 {
+            guard let candidate = current else { return nil }
+            let label = [kAXTitleAttribute, kAXDescriptionAttribute].lazy
+                .compactMap { TypeForMeAccessibility.stringAttribute($0, of: candidate)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            if label != nil { return candidate }
+            current = BackgroundInput.parent(of: candidate)
+        }
+        return nil
+    }
+
+    /// A pressable element under `root` whose title, description or value has these words (best match first), within a
+    /// time limit so a huge page can't hang the step.
+    nonisolated static func findLabelledDescendant(of root: AXUIElement, text: String, deadline: TimeInterval) -> AXUIElement? {
+        var queue: [AXUIElement] = [root]
+        var best: (element: AXUIElement, score: Int)?
+        var visited = 0
+        while !queue.isEmpty, visited < 4_000, ProcessInfo.processInfo.systemUptime < deadline {
+            let element = queue.removeFirst()
+            visited += 1
+            let words = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { stringValue($0, of: element) }
+            let score = words.map { ActionClickTarget.textScore(of: $0, wanted: text) }.max() ?? 0
+            if score > 0, best.map({ score > $0.score }) ?? true {
+                best = (element, score)
+                if score == 3 { break }
+            }
+            var children: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children) == .success, let array = children as? [AXUIElement] {
+                queue.append(contentsOf: array)
+            }
+        }
+        return best?.element
     }
 
     /// A key step's app: the frontmost one, unless that's a notification alert or one of Theo's panels while the task
@@ -550,7 +641,7 @@ final class ActionExecutor {
                 return (.failed(reason: "the browser didn't open the link"), nil)
             }
 
-        case .click:
+        case .click, .clickText, .clickAt:
             return (await click(target), nil)
 
         case .type(let elementID, let text, let pressesReturn):

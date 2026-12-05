@@ -15,7 +15,9 @@
 //  Steps (field names exactly as the prompt teaches them):
 //    open_app {name | bundle}            open_url {url}  (http/https only)
 //    search {query, engine: google|youtube}
-//    click {id}                          type {id?, text, enter?}
+//    click {id} | {text} | {x, y, screen?} type {id?, text, enter?}
+//      (5 Dec: a button may be clicked by its visible words or by its pixel position on SCREEN n's screenshot, so
+//       Pointer Assistant never has to reach a button it can see by tabbing or arrowing to it)
 //    key {combo}  ("cmd+t", "shift+tab", "return")
 //    scroll {id?, direction: up|down|left|right, amount 1…10}
 //    select_copy {id | text}             wait {seconds ≤ 5}
@@ -189,6 +191,10 @@ public enum ActionStep: Equatable, Sendable {
     case openURL(URL)
     case search(query: String, engine: ActionSearchEngine)
     case click(elementID: Int)
+    /// A click on the visible thing whose words (its label or accessibility title) are these.
+    case clickText(String)
+    /// A click at a pixel of SCREEN `screen`'s screenshot (the image the model was shown, top-left origin).
+    case clickAt(screen: Int, x: Double, y: Double)
     /// `pressesReturn` = the model asked for Return after typing ("enter": true).
     case type(elementID: Int?, text: String, pressesReturn: Bool)
     case key(ActionKeyCombo)
@@ -212,7 +218,7 @@ public enum ActionStep: Equatable, Sendable {
         case .openApp: return "open_app"
         case .openURL: return "open_url"
         case .search: return "search"
-        case .click: return "click"
+        case .click, .clickText, .clickAt: return "click"
         case .type: return "type"
         case .key: return "key"
         case .scroll: return "scroll"
@@ -245,7 +251,7 @@ public enum ActionStep: Equatable, Sendable {
     /// After this step the screen (and so every element id) is likely different.
     public var changesScreen: Bool {
         switch self {
-        case .openApp, .openURL, .search, .click, .key, .switchWindow, .codeTask: return true
+        case .openApp, .openURL, .search, .click, .clickText, .clickAt, .key, .switchWindow, .codeTask: return true
         case .type(_, _, let pressesReturn): return pressesReturn
         case .scroll: return true
         case .selectCopy, .wait, .highlight, .summarize, .readArticle, .notes, .point: return false
@@ -258,8 +264,16 @@ public enum ActionStep: Equatable, Sendable {
 
     /// `changesScreen`, except a click that only focuses a text field.
     public func changesScreen(targetRole: String?) -> Bool {
-        if case .click = self, let targetRole, Self.focusOnlyClickRoles.contains(targetRole) { return false }
+        if isClick, let targetRole, Self.focusOnlyClickRoles.contains(targetRole) { return false }
         return changesScreen
+    }
+
+    /// Any click: by element number, by its words or by its position on the screenshot.
+    public var isClick: Bool {
+        switch self {
+        case .click, .clickText, .clickAt: return true
+        default: return false
+        }
     }
 
     /// The same step without its Return (a type step's "enter" dropped; other steps unchanged).
@@ -296,6 +310,8 @@ public enum ActionStep: Equatable, Sendable {
         case .openURL(let url): return "open \(url.host ?? url.absoluteString)"
         case .search(let query, let engine): return "search \(engine.rawValue) for \(quoted(query))"
         case .click(let elementID): return "click #\(elementID)"
+        case .clickText(let text): return "click \(quoted(text, limit: 40))"
+        case .clickAt(let screen, let x, let y): return "click at (\(Int(x.rounded())), \(Int(y.rounded())))" + (screen == 1 ? "" : " on screen \(screen)")
         case .type(let elementID, let text, let pressesReturn):
             return "type \(quoted(text))" + (elementID.map { " into #\($0)" } ?? "") + (pressesReturn ? " + return" : "")
         case .key(let combo): return "press \(combo.displayText)"
@@ -455,14 +471,22 @@ public enum ActionDSL {
             guard let engine = ActionSearchEngine(rawValue: engineName) else { return reject("engine must be google or youtube") }
             return .success(.search(query: query, engine: engine))
 
-        case "click":
-            guard let elementID = elementIdentifier(object["id"]) else {
-                if let label = object["id"] as? String ?? object["text"] as? String, !label.isEmpty {
-                    return reject("click needs the element's number from the list, not its words (\"\(label.prefix(40))\")")
-                }
-                return reject("click needs an element id")
+        case "click", "press_button", "click_text", "click_at", "tap":
+            if let elementID = elementIdentifier(object["id"]) { return .success(.click(elementID: elementID)) }
+            // A pixel on the screenshot: {"x": 812, "y": 440, "screen": 1}.
+            if let x = number(object["x"]), let y = number(object["y"]) {
+                guard x >= 0, y >= 0, x < 20_000, y < 20_000 else { return reject("click x and y must be pixels on the screenshot") }
+                let screen = integer(object["screen"]) ?? 1
+                guard screen >= 1, screen <= 16 else { return reject("bad screen number") }
+                return .success(.clickAt(screen: screen, x: x, y: y))
             }
-            return .success(.click(elementID: elementID))
+            // The words on the button: {"text": "Add to cart"} (or a non-number id, as the model sometimes writes it).
+            if let label = string("text", limit: 200) ?? string("label", limit: 200) ?? string("name", limit: 200) ?? string("id", limit: 200) {
+                let unquoted = label.trimmingCharacters(in: CharacterSet(charactersIn: "\"\u{201C}\u{201D}"))
+                guard !unquoted.isEmpty else { return reject("click needs an id, the button's words or x and y") }
+                return .success(.clickText(unquoted))
+            }
+            return reject("click needs an id, the button's words (\"text\") or its position (\"x\", \"y\")")
 
         case "point", "point_at":
             guard let elementID = elementIdentifier(object["id"]) else { return reject("point needs the element's number from the list") }

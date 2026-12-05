@@ -54,7 +54,7 @@ struct OrderedTaskLoopTests {
         // The owner's own tasks end on "done" as before.
         let ownersTask = ActionTaskLoop(goal: "open safari", ownerTranscript: "open safari")
         #expect(!ownersTask.needsObserveTurn(planWasDone: true, wasCancelled: false))
-        #expect(ownersTask.stepLimit == 12)
+        #expect(ownersTask.stepLimit == 40)
     }
 
     @Test func runningOutOfStepsIsNotReportedAsDone() {

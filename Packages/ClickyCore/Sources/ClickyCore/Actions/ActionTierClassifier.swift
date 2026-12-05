@@ -387,7 +387,7 @@ public enum ActionTierClassifier {
         // panels and overlays stay refused), so a hands-free task never stops for a click on a confirm card.
         if let target, target.isOwnApplication, decision.tier <= .countdown {
             switch step {
-            case .click, .type, .key:
+            case .click, .clickText, .clickAt, .type, .key:
                 return ActionTierDecision(.countdown, "\(step.shortDescription) in Vello's own window")
             default: break
             }
@@ -425,7 +425,7 @@ public enum ActionTierClassifier {
         case .codeTask:
             return ActionTierDecision(.free, "code mode keeps its own gates")
 
-        case .click:
+        case .click, .clickText, .clickAt:
             let label = target?.label ?? ""
             if let word = ActionWordMatch.firstWord(in: label, of: confirmLabelPhrases) {
                 // "send it" said by the owner is his yes for the Send / Submit button.
@@ -511,7 +511,7 @@ public enum ActionTierClassifier {
         }
         let actsOnField: Bool
         switch step {
-        case .type, .click, .key, .selectCopy: actsOnField = true
+        case .type, .click, .clickText, .clickAt, .key, .selectCopy: actsOnField = true
         default: actsOnField = false
         }
         if actsOnField {

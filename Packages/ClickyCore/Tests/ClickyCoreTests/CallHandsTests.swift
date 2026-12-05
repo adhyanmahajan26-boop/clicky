@@ -83,7 +83,8 @@ struct CallHandsTests {
         var callLogic = ActionCancelLogic()
         callLogic.arm(mouseTolerance: ActionCancelLogic.handsFreeMouseTolerance)
         #expect(callLogic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 20, deltaY: 10), timestamp: 1)) == .ignore)
-        guard case .cancel = callLogic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 90, deltaY: 0), timestamp: 2)) else {
+        #expect(callLogic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 30, deltaY: 0), timestamp: 2)) == .ignore)
+        guard case .cancel = callLogic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 60, deltaY: 0), timestamp: 3)) else {
             Issue.record("a real move should still stop the work"); return
         }
         var clickLogic = ActionCancelLogic()

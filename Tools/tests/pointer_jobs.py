@@ -207,7 +207,7 @@ def main():
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    # Nothing may sound: mute the output for the run (and put it back as it was), and the profile is silent too.
+    # Nothing may sound: mute the output for the run (left muted afterwards), and the profile is silent too.
     was_muted = output_muted()
     if not was_muted:
         subprocess.run(["osascript", "-e", "set volume with output muted"], check=False)
@@ -267,8 +267,9 @@ def main():
     finally:
         profile.stop()
         server.shutdown()
+        # Never unmute the Mac afterwards (the owner's rule: another run may have muted it on purpose). Say so instead.
         if not was_muted:
-            subprocess.run(["osascript", "-e", "set volume without output muted"], check=False)
+            print("note: the Mac's output was muted for this run and is left muted.", flush=True)
     (out / "requests.json").write_text(json.dumps(SEEN, indent=2))
     (out / "results.json").write_text(json.dumps(results, indent=2, default=str))
     passed = sum(1 for r in results if r["ok"])

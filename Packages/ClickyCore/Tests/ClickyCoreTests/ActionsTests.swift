@@ -462,12 +462,12 @@ struct ActionTierTests {
 // MARK: - Loop
 
 struct ActionTaskLoopTests {
-    @Test func stepLimitIsTwelvePerTask() {
+    @Test func stepLimitIsFortyPerTask() {
         var loop = ActionTaskLoop(goal: "g", ownerTranscript: "do it")
         // Waits are free.
         loop.record(.wait(seconds: 1), tier: .free, tierReason: nil, outcome: .done(detail: nil))
         #expect(loop.executedStepCount == 0)
-        for _ in 0..<12 {
+        for _ in 0..<40 {
             #expect(loop.gate(.wait(seconds: 1), screenChangedEarlierInBatch: false) == .run)
             loop.record(.scroll(elementID: nil, direction: .down, amount: 1), tier: .free, tierReason: nil, outcome: .done(detail: nil))
         }
@@ -482,7 +482,7 @@ struct ActionTaskLoopTests {
         loop.record(.click(elementID: 2), tier: nil, tierReason: nil, outcome: .skipped(reason: "stale"))
         loop.record(.click(elementID: 3), tier: .countdown, tierReason: nil, outcome: .failed(reason: "covered"))
         #expect(loop.executedStepCount == 1)
-        #expect(loop.remainingStepBudget == 11)
+        #expect(loop.remainingStepBudget == 39)
         #expect(loop.records.map(\.number) == [1, 2, 3])
     }
 
@@ -515,7 +515,7 @@ struct ActionTaskLoopTests {
         #expect(message.contains("goal: find ramen"))
         #expect(message.contains("1. open_app — open Google Chrome — done"))
         #expect(message.contains("2. click — click #5 — refused: password field — don't retry it"))
-        #expect(message.contains("steps used: 1 of 12"))
+        #expect(message.contains("steps used: 1 of 40"))
         #expect(message.contains("PAGE TEXT"))
         #expect(message.contains("Ramen is great."))
         #expect(message.contains("ids are new"))
@@ -565,7 +565,7 @@ struct ActionCancelLogicTests {
     }
 
     @Test func anyRealInputCancelsWhileArmed() {
-        let kinds: [PhysicalInputEvent.Kind] = [.mouseDown, .keyDown(keyCode: 53), .scrollWheel, .flagsChanged, .mouseDragged, .mouseMoved(deltaX: 10, deltaY: 0)]
+        let kinds: [PhysicalInputEvent.Kind] = [.mouseDown, .keyDown(keyCode: 53), .scrollWheel, .flagsChanged, .mouseDragged]
         for kind in kinds {
             var logic = ActionCancelLogic()
             logic.arm()
@@ -592,11 +592,12 @@ struct ActionCancelLogicTests {
     }
 
     @Test func jitterIsTolerated() {
+        // 5 Dec: the threshold is 40 pt over at least three real moves (it was 3 pt, and runs stopped by themselves).
         var logic = ActionCancelLogic()
         logic.arm()
-        #expect(logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 1, deltaY: 1), timestamp: 1)) == .ignore)
-        #expect(logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 1, deltaY: 0), timestamp: 1.1)) == .ignore)
-        guard case .cancel = logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 2, deltaY: 0), timestamp: 1.2)) else { Issue.record("expected cancel"); return }
+        #expect(logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 10, deltaY: 10), timestamp: 1)) == .ignore)
+        #expect(logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 10, deltaY: 0), timestamp: 1.1)) == .ignore)
+        guard case .cancel = logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 20, deltaY: 0), timestamp: 1.2)) else { Issue.record("expected cancel"); return }
     }
 
     @Test func cursorWarpRightAfterOurClickIsExcused() {
@@ -604,8 +605,10 @@ struct ActionCancelLogicTests {
         logic.arm()
         logic.noteSyntheticPointerEvent(at: 10)
         #expect(logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 300, deltaY: 200), timestamp: 10.1)) == .ignore)
-        // But not a click, and not a move later on.
-        guard case .cancel = logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 30, deltaY: 0), timestamp: 10.5)) else { Issue.record("expected cancel"); return }
+        // But not a click, and not a real move later on.
+        #expect(logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 30, deltaY: 0), timestamp: 10.7)) == .ignore)
+        #expect(logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 30, deltaY: 0), timestamp: 10.8)) == .ignore)
+        guard case .cancel = logic.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 30, deltaY: 0), timestamp: 10.9)) else { Issue.record("expected cancel"); return }
         var clickLogic = ActionCancelLogic()
         clickLogic.arm()
         clickLogic.noteSyntheticPointerEvent(at: 10)

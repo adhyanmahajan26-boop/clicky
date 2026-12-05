@@ -59,12 +59,14 @@ struct ActionTaskReportTests {
         #expect(!loop.needsObserveTurn(planWasDone: true, wasCancelled: false))
     }
 
-    @Test func aClickOnWordsSaysToUseTheNumber() {
+    @Test func aClickOnWordsClicksTheButtonWithThoseWords() {
+        // 5 Dec: a click by the button's words is a click on it now (it used to be refused as "use the number").
         let parsed = ActionDSL.parse(#"{"goal":"send","steps":[{"do":"click","id":"Send"},{"do":"key","combo":"return"}],"done":true}"#)
         guard case .success(let plan) = parsed else {
-            Issue.record("the key step should still parse")
+            Issue.record("both steps should parse")
             return
         }
-        #expect(plan.rejectedSteps.first?.reason.contains("number from the list") == true)
+        #expect(plan.rejectedSteps.isEmpty)
+        #expect(plan.steps.first == .clickText("Send"))
     }
 }
