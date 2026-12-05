@@ -16,6 +16,8 @@ struct TheoApp: App {
     @NSApplicationDelegateAdaptor(TheoAppDelegate.self) private var delegate
 
     init() {
+        // Claude Code's hook after a bot's tool saved a file (a mail attachment, a PDF): print its text and end, touching nothing else.
+        if CommandLine.arguments.contains("--attachment-text-hook") { Self.runAttachmentTextHook() }
         // First of all: a test profile (and unit tests, which are always on `test-unittests`) gets its own home, defaults
         // and Keychain service before anything below reads or migrates the owner's.
         TheoProfile.prepareAtLaunch()
@@ -35,6 +37,17 @@ struct TheoApp: App {
             NSRunningApplication(processIdentifier: processIdentifier)?.activate(options: [])
             exit(0)
         }
+    }
+
+    /// Reads the hook's input on stdin and answers with the saved files' text (ClickyCore `AttachmentText`). Always exits 0, so a
+    /// file it can't read never fails the bot's tool call.
+    static func runAttachmentTextHook() -> Never {
+        let input = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        if let output = AttachmentText.hookOutput(forHookInput: input, claudeProjectsFolder: home + "/.claude/projects") {
+            FileHandle.standardOutput.write(Data(output.utf8))
+        }
+        exit(0)
     }
 
     var body: some Scene {

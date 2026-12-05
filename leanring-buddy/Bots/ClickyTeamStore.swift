@@ -832,6 +832,28 @@ extension BotsStore {
     /// A bot's job for a hidden screen: Clicky does it on a tile the owner can watch, and the bot hears how it went and can carry
     /// on. If it couldn't be done, the chat says so straight away. `onReport`: for a job from the other Mac.
     func workOnScreen(_ task: String, bot: NativeBot, room: String, onReport: ((String) -> Void)? = nil) {
+        // A web job runs in Vello's own sandboxed browser, on no screen at all: it never fights the owner's mouse, needs no hidden
+        // screens, and has none of the owner's sign-ins (ClickyCore `SandboxBrowsing`).
+        if SandboxBrowsing.isWebJob(task) {
+            let turns = (screenTurns[bot.id] ?? 0) + 1
+            guard turns <= Self.maximumScreenTurns else {
+                post(BotChatMessage(author: bot.id, text: "I've done \(Self.maximumScreenTurns) jobs on the hidden screens, so I'll stop here. Tell me to keep going if you want more."), to: room)
+                return
+            }
+            screenTurns[bot.id] = turns
+            Task { [weak self] in
+                let result = await SandboxBrowser.runJob(task)
+                guard let self else { return }
+                if let onReport {
+                    onReport(result.report)
+                } else if result.finished {
+                    self.continueAfterScreen(bot: bot, room: room, report: result.report)
+                } else {
+                    self.post(BotChatMessage(author: bot.id, text: result.report), to: room)
+                }
+            }
+            return
+        }
         guard StudioController.isAvailable else {
             if !TheoLink.shared.request("screen", ["task": task, "bot": bot.id, "room": room]) {
                 let link = TheoLink.shared

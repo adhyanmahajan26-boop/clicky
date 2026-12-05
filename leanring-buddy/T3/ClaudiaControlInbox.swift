@@ -651,6 +651,24 @@ final class ClaudiaControlInbox {
                                                                       transcript: "T3 Code: \(instructions)", launchOptions: CodeTaskLaunchOptions(attachmentFileURLs: attachments))
             reply(identifier, ok: true, result: ["project": displayName, "attachments": attachments.map(\.lastPathComponent)], error: nil)
 
+        case "readPage":
+            // Vello's own sandboxed browser reads one public page the way a browser shows it (ClickyCore `SandboxBrowsing`).
+            guard let raw = command["url"] as? String, let url = SandboxBrowsing.firstURL(in: raw) ?? URL(string: raw) else {
+                return reply(identifier, ok: false, result: nil, error: "readPage needs a \"url\"")
+            }
+            Task {
+                let read = await SandboxBrowser.readPage(url)
+                reply(identifier, ok: read.problem == nil, result: ["title": read.page?.title ?? "", "text": read.page?.text ?? "", "url": read.page?.url ?? url.absoluteString],
+                      error: read.problem)
+            }
+
+        case "webJob":
+            guard let job = command["job"] as? String, !job.isEmpty else { return reply(identifier, ok: false, result: nil, error: "webJob needs a \"job\"") }
+            Task {
+                let result = await SandboxBrowser.runJob(job)
+                reply(identifier, ok: result.finished, result: ["report": result.report], error: result.finished ? nil : result.report)
+            }
+
         case "attachments":
             // For a T3 Code agent: the ticked notes as text and the ticked screenshots as image files.
             let items = ClaudiaLibrary.selectedItems

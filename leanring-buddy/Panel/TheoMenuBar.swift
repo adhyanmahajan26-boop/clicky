@@ -633,7 +633,7 @@ struct MenuBarUrgentRows: View {
     }
 
     private func line(_ bot: NativeBot) -> String {
-        if let connector = health.blockingConnector(of: bot.id) { return "Sign in to \(connector.name)" }
+        if let connector = health.blockingConnector(of: bot.id) { return health.ask(of: bot.id, connector) }
         return store.liveStatus(of: bot).replacingOccurrences(of: "Needs you · ", with: "")
     }
 

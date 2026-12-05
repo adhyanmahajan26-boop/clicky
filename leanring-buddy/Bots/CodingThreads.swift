@@ -83,7 +83,9 @@ final class CodingThreads: ObservableObject {
 
     /// What goes on top of Vello's turn: the block and how to use it.
     func turnNote() -> String {
-        index.projects.isEmpty ? "" : "(\(promptBlock())\n\(BotProtocol.codingThreadsHowTo(owner: BotPrompts.ownerName)))\n\n"
+        index.projects.isEmpty ? "" : "(\(promptBlock())\n\(BotProtocol.codingThreadsHowTo(owner: BotPrompts.ownerName))\n" +
+            "To see what a Claude Code or Codex thread on this Mac is about and how far it got, call the claudia_thread_summary tool with its agent and id; " +
+            "never guess from the title.)\n\n"
     }
 
     /// For the snapshot the other Mac reads: the same caps as the prompt block.

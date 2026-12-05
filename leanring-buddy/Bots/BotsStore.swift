@@ -942,6 +942,44 @@ final class BotsStore: ObservableObject {
         return last.text
     }
 
+    /// Names in the owner's recent words that are spelt or heard differently from a bot, group, project folder or Vello's own names
+    /// ("Valyonics" for "Vellionix"), as a note for the turn (ClickyCore `FuzzyNames`). Nil when there are none.
+    func nameNote(in room: String) -> String? {
+        guard let words = recentOwnerWords(in: room) else { return nil }
+        let folders = CodingThreads.shared.index.projects.map { URL(fileURLWithPath: $0.folder).lastPathComponent }
+        let known = bots.map(\.name) + groups.map(\.name) + folders + ["Vellionix", "Vello", "Pointer Assistant"]
+        var parts: [String] = []
+        if let note = FuzzyNames.note(for: FuzzyNames.likelyMeant(in: words, knownNames: known)) { parts.append(note) }
+        // A word that is one name but close to a project folder's (the brand "Vellionix" and a "Valyonics" folder): both are named, so
+        // a search under one spelling doesn't end in "it isn't there".
+        let said = Set(words.split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 5 })
+        var close: [String] = []
+        for word in said.sorted() {
+            for folder in folders where FuzzyNames.plain(folder) != FuzzyNames.plain(word) && FuzzyNames.sameName(word, folder) {
+                close.append("\"\(word)\" is close to the project folder \"\(folder)\"")
+            }
+        }
+        if !close.isEmpty { parts.append("(Vello: " + close.prefix(4).joined(separator: "; ") + ". Check both spellings before saying something isn't there.)") }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+
+    /// The files the owner attached in a chat over the last `days` days (their "Attached (read these):" lines), newest first.
+    func ownerAttachments(in room: String, days: Double = 3) -> [String] {
+        let since = Date().addingTimeInterval(-days * 86_400)
+        var found: [String] = []
+        for message in conversation(room).messages.reversed() where message.author == "user" && message.at >= since {
+            guard let range = message.text.range(of: "Attached (read these):") else { continue }
+            for line in message.text[range.upperBound...].split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.hasPrefix("- /") else { if !trimmed.isEmpty { break } else { continue } }
+                let path = String(trimmed.dropFirst(2))
+                if !found.contains(path), FileManager.default.fileExists(atPath: path) { found.append(path) }
+            }
+            if found.count >= 30 { break }
+        }
+        return found
+    }
+
     func recentOwnerWords(in room: String) -> String? {
         let since = Date().addingTimeInterval(-20 * 60)
         let said = conversation(room).messages.filter { $0.author == "user" && $0.at >= since }.suffix(3).reversed().map(\.text)
@@ -1302,7 +1340,10 @@ final class BotsStore: ObservableObject {
         // Files and folders the owner's own words named (typed or attached) are readable on this turn, and nothing else beyond the bot's
         // own folder and the project folders. A bot asked on the owner's behalf gets the same; one set off by another bot alone gets none.
         let ownerText = fromOwner ? recentOwnerWords(in: conversationID) : privately?.context.ownerWords
-        let readable = ownerText.map { BotReadScope.paths(in: $0, home: TheoProfile.realHome) } ?? []
+        var readable = ownerText.map { BotReadScope.paths(in: $0, home: TheoProfile.realHome) } ?? []
+        // Vello's own bot keeps the files the owner attached in its chat over the last few days (a screenshot from this morning), not
+        // only those of the last twenty minutes: read only, and only files the owner attached.
+        if bot.primary, fromOwner { readable += ownerAttachments(in: conversationID).filter { !readable.contains($0) } }
         // Its own saved chats, which its prompt tells it to search (recall): its chat with the owner, the group chats it's in and its
         // private threads. Every other saved chat stays unreadable.
         let recall = bot.owner == nil ? [chatFilePath(bot.id)] + recallFiles(for: bot).map(\.path) : []
@@ -1319,7 +1360,7 @@ final class BotsStore: ObservableObject {
                 let onText: @MainActor (String) -> Void = { text in
                     let shown = bot.owner == nil ? CodingThreadTag.withoutTags(streaming: ClickyOrder.withoutTags(streaming: text)) : text
                     // Only the live bubble and status line redraw for each chunk, not everything watching the store.
-                    BotLiveText.shared.set(BotTagWords.withoutTags(streaming: BotScreenOrder.withoutTags(streaming: shown)), for: bot.id)
+                    BotLiveText.shared.set(TeamLedger.withoutTags(streaming: BotTagWords.withoutTags(streaming: BotScreenOrder.withoutTags(streaming: shown))), for: bot.id)
                 }
                 let result: (text: String, session: String?)
                 do {
@@ -1383,6 +1424,15 @@ final class BotsStore: ObservableObject {
                 answer = taken.text
                 attachedFiles = taken.attached
                 fileSaves = taken.saves
+            }
+            // [LEDGER: key = value | source]: a fact for the whole team's shared record (ClickyCore `TeamLedger`). Never shown; a
+            // value that overrules another bot's gets a note in the chat, so a contradiction is seen.
+            if bot.owner == nil, let said = answer {
+                let taken = TeamLedger.extract(from: said)
+                answer = taken.text
+                if let note = TeamLedgerStore.shared.apply(taken.changes, by: bot.name) {
+                    self.post(BotChatMessage(author: BotsStore.noteAuthor, text: note), to: conversationID)
+                }
             }
             // [SUGGEST: question | line]: a change to how it works, for the owner to decide on a card (BotSuggestionCard.swift).
             var suggestion: BotSuggestion?
@@ -1896,10 +1946,36 @@ final class BotsStore: ObservableObject {
                                           "\(state.lastMessage ?? "(open T3 Code to see the question)")\n\nAnswer on its card.", room: run.room)
                     }
                 } else if !state.busy && (BotsT3.endedStatuses.contains(state.status) || state.status == "idle") {
+                    // A run in Vello's terminal that died of something passing (the network, an overloaded API, a crash) starts again on
+                    // its own chat, saying so, up to twice; one that needs the owner, or was stopped, ends with the reason
+                    // (ClickyCore `CodingRunTrouble`). Two runs ended with no word on 23 Nov and 3 Dec.
+                    var trouble: CodingRunTrouble.Reading?
+                    if ["failed", "interrupted"].contains(state.status), run.stoppedByOwner != true, resumed == nil {
+                        let exitCode = TerminalSessions.shared.session(for: runID)?.exitCode
+                        let reading = CodingRunTrouble.read(screen: Self.paneTail(runID) ?? run.paneTail ?? "", exitCode: exitCode)
+                        trouble = reading
+                        let tries = run.retries ?? 0
+                        if run.id.hasPrefix("term:"), CodingRunTrouble.shouldRetry(reading, retriesSoFar: tries, stoppedByOwner: false) {
+                            run.retries = tries + 1
+                            self.upsert(run)
+                            self.postFromTheo(CodingRunTrouble.retryNote(title: run.title, errorLine: reading.errorLine, attempt: tries + 1), runID: run.id)
+                            try? await Task.sleep(nanoseconds: UInt64(CodingRunTrouble.retryWait(after: tries) * 1_000_000_000))
+                            if let latest = self.t3Runs.first(where: { $0.id == runID }), latest.stoppedByOwner != true,
+                               (try? await HarnessCoding.sendFollowup(CodingRunTrouble.retryPrompt(errorLine: reading.errorLine), to: latest)) != nil {
+                                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                                continue
+                            }
+                            run = self.t3Runs.first(where: { $0.id == runID }) ?? run
+                        }
+                    }
                     // Tests and the push can take minutes: the card says so and Stop goes away meanwhile.
                     run.phase = "reporting"
                     self.upsert(run)
-                    let report = await BotsT3.report(for: &run, state: state) { [weak self] in self?.setStage($0, runID: runID) }
+                    var report = await BotsT3.report(for: &run, state: state) { [weak self] in self?.setStage($0, runID: runID) }
+                    // Never a bare "failed": the line that says why, and what to do next.
+                    if let trouble, trouble.errorLine.map({ !report.contains($0) }) ?? true {
+                        report += "\n\n" + CodingRunTrouble.failureNote(title: run.title, reading: trouble, retries: run.retries ?? 0)
+                    }
                     run.phase = ["failed", "interrupted", "cancelled", "rolled_back"].contains(state.status) ? "failed" : "done"
                     run.finishedAt = Date()
                     self.upsert(run)
@@ -2173,7 +2249,8 @@ enum BotPrompts {
     @MainActor
     static func awarenessNote(for bot: NativeBot, room: String) -> String {
         let store = BotsStore.shared
-        return "(\(BotAwareness.whereYouAre(store.placeFacts(room: room, bot: bot))))\n\n(\(BotAwareness.whoYouAre(store.identityFacts(of: bot))))\n\n"
+        return "(\(BotAwareness.whereYouAre(store.placeFacts(room: room, bot: bot))))\n\n(\(BotAwareness.whoYouAre(store.identityFacts(of: bot))))\n\n" +
+            TeamLedgerStore.shared.turnNote() + (store.nameNote(in: room).map { "\($0)\n\n" } ?? "")
     }
 
     /// Who a bot reports to, in its instructions. The CEO also gets the whole picture of its teams.

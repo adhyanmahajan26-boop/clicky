@@ -103,6 +103,9 @@ final class ConnectorHealth: ObservableObject {
         var room: String?
         /// True when the app wasn't answering (the bot failed because of it) rather than wanting a sign-in.
         var failed: Bool?
+        /// True when the app dropped out of the bot's turn (Claude Code's own start line said it wasn't connected) while the
+        /// listing may still call it connected: only a later turn or Vello's own recheck that sees it connected clears it.
+        var dropped: Bool?
     }
 
     /// What a connector's row says, from both engines' listings.
@@ -180,7 +183,7 @@ final class ConnectorHealth: ObservableObject {
         }
         save()
         // An app that works again lets go of the bots that were waiting on it: the card folds and the bot picks the job back up.
-        for (botID, block) in blocks {
+        for (botID, block) in blocks where block.dropped != true {
             guard let connector = BotConnectors.known.first(where: { $0.id == block.connectorID }) else { continue }
             guard [.connected, .claudeOnly, .othersOnly].contains(state(of: connector)) else { continue }
             let card = Self.cardID(botID: botID, block: block)
@@ -298,6 +301,8 @@ final class ConnectorHealth: ObservableObject {
     /// The app this bot is waiting on, while that app still needs a sign-in.
     func blockingConnector(of botID: String) -> BotConnector? {
         guard let block = blocks[botID], block.failed != true, let connector = BotConnectors.known.first(where: { $0.id == block.connectorID }) else { return nil }
+        // An app that dropped out of a turn waits until a turn or a recheck sees it again: the listing called it connected all along.
+        if block.dropped == true { return connector }
         switch state(of: connector) {
         case .connected, .claudeOnly, .othersOnly: return nil
         default: return connector
@@ -376,6 +381,88 @@ final class ConnectorHealth: ObservableObject {
                 continue
             }
             return
+        }
+    }
+
+
+    // MARK: Apps that drop out of a turn (ClickyCore `ConnectorTurnHealth`)
+
+    /// Whether this bot's block is an app that dropped out of its turn (the card says "Reconnect", not "Sign in").
+    func isDropped(_ botID: String) -> Bool { blocks[botID]?.dropped == true }
+
+    /// "Reconnect Gmail" for an app that dropped out, "Sign in to Gmail" for one that wants a sign-in.
+    func ask(of botID: String, _ connector: BotConnector) -> String {
+        isDropped(botID) ? "Reconnect \(connector.name)" : "Sign in to \(connector.name)"
+    }
+
+    /// The bots each recheck is running for, so one bot never has two.
+    private var rechecks: [String: Task<Void, Never>] = [:]
+
+    /// The known app behind a Claude Code server name ("claude.ai Gmail"), or nil for the hub and Vello's own server.
+    static func connector(forServer server: String) -> BotConnector? {
+        BotConnectors.known.first { $0.claudeServer == server || $0.hub?.server == server }
+    }
+
+    /// A turn went ahead without some of its apps (they were still not connected after the relaunches, or their sign-in expired):
+    /// the bot waits on the first of them, the owner gets "Reconnect Gmail", and Vello looks again on its own until it's back.
+    func noteDrop(bot: NativeBot, servers: [String], needsSignIn: [String], room: String?) {
+        let apps = servers.map(ConnectorTurnHealth.appName)
+        guard let first = servers.compactMap(Self.connector(forServer:)).first else {
+            BotAlerts.shared.needs(bot: bot, title: ConnectorTurnHealth.alertTitle(apps: apps),
+                                   line: ConnectorTurnHealth.alertLine(botName: bot.name, apps: apps, signIn: needsSignIn.count == servers.count))
+            return
+        }
+        if let existing = blocks[bot.id], existing.connectorID == first.id, existing.dropped == true {
+            // Already waiting on it: the alert stands, and the recheck is already running.
+        } else {
+            blocks[bot.id] = Block(connectorID: first.id, at: Date(), room: room, dropped: true)
+            save()
+            BotsStore.shared.objectWillChange.send()
+            BotAlerts.shared.needs(bot: bot, title: ConnectorTurnHealth.alertTitle(apps: apps),
+                                   line: ConnectorTurnHealth.alertLine(botName: bot.name, apps: apps, signIn: needsSignIn.count == servers.count))
+        }
+        startRecheck(botID: bot.id, server: servers.first { Self.connector(forServer: $0)?.id == first.id } ?? servers[0])
+    }
+
+    /// A turn's start line showed the servers' states: a dropped app that is connected again lets its bot go.
+    func noteServers(botID: String, servers: [String: ConnectorTurnHealth.ServerState]) {
+        guard let block = blocks[botID], block.dropped == true, let connector = BotConnectors.known.first(where: { $0.id == block.connectorID }) else { return }
+        let names = [connector.claudeServer, connector.hub?.server].compactMap { $0 }
+        guard names.contains(where: { servers[$0] == .connected }) else { return }
+        back(botID: botID, connector: connector, carryOn: false)
+    }
+
+    /// The app is back: the card folds, the owner hears it, and the bot (when a recheck found it, not its own turn) carries on.
+    private func back(botID: String, connector: BotConnector, carryOn: Bool) {
+        guard let block = blocks[botID], block.dropped == true else { return }
+        rechecks[botID]?.cancel()
+        rechecks[botID] = nil
+        let card = Self.cardID(botID: botID, block: block)
+        let bot = BotsStore.shared.bot(botID)
+        PixelCardFolds.shared.fold(card, did: "\(connector.name) is back", about: bot.map { "\($0.name) can use it again" })
+        resolve(botID, card: card)
+        if let bot { BotAlerts.shared.done(bot: bot, title: "\(connector.name) is back", line: "\(bot.name) can use it again.") }
+        guard carryOn, bot != nil else { return }
+        let request = BotsStore.shared.conversation(botID).messages.last(where: { $0.author == "user" }).map { BotsStore.firstLine($0.text) }
+        BotsStore.shared.send("\(connector.name) is connected again. Carry on with what waited on it" + (request.map { ": \($0)" } ?? "."), to: botID)
+    }
+
+    /// Looks again on its own (ClickyCore `ConnectorTurnHealth.recheckWaits`: soon, then less often, for about an hour) by starting
+    /// Claude Code and reading only its start line, which costs nothing: the start is stopped before any model is asked.
+    private func startRecheck(botID: String, server: String) {
+        guard rechecks[botID] == nil else { return }
+        rechecks[botID] = Task { [weak self] in
+            for wait in ConnectorTurnHealth.recheckWaits {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard !Task.isCancelled, let self, self.blocks[botID]?.dropped == true else { return }
+                guard let states = await BotRunner.probeClaudeServers() else { continue }
+                if states[server] == .connected, let block = self.blocks[botID],
+                   let connector = BotConnectors.known.first(where: { $0.id == block.connectorID }) {
+                    self.back(botID: botID, connector: connector, carryOn: true)
+                    return
+                }
+            }
+            self?.rechecks[botID] = nil
         }
     }
 

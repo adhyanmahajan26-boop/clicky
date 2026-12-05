@@ -606,7 +606,7 @@ final class NotchPanelController: NSObject {
         switch lane {
         case .needsYou:
             if let connector = ConnectorHealth.shared.blockingConnector(of: bot.id) {
-                return NotchBotLine(botID: bot.id, name: bot.name, state: state.rawValue, lane: lane, line: "Sign in to \(connector.name)", button: "Sign in")
+                return NotchBotLine(botID: bot.id, name: bot.name, state: state.rawValue, lane: lane, line: ConnectorHealth.shared.ask(of: bot.id, connector), button: "Sign in")
             }
             let isQuestion = store.openCall(of: bot.id) != nil || store.liveRun(of: bot.id)?.phase == "waiting"
             return NotchBotLine(botID: bot.id, name: bot.name, state: state.rawValue, lane: lane,

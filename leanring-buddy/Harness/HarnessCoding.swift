@@ -682,6 +682,17 @@ enum HarnessCoding {
 
         /// A late trust screen is only answered before the agent has started on its first prompt, and twice at most:
         /// later on those words could be in anything it's reading, and Return might answer a different question.
+        /// A harness's one-time notice over the agent's screen (ClickyCore `CodingRunTrouble.isDismissibleNotice`) is closed with Esc,
+        /// three times at most per run, so a notice that keeps coming back can't be pressed forever.
+        private static var noticeDismissals: [String: Int] = [:]
+        static func mayDismissNotice(_ session: String) -> Bool {
+            lock.withLock {
+                guard (noticeDismissals[session] ?? 0) < 3 else { return false }
+                noticeDismissals[session, default: 0] += 1
+                return true
+            }
+        }
+
         static func mayAnswerTrustScreen(_ session: String) -> Bool {
             lock.withLock {
                 guard !busy.contains(session), !followedUp.contains(session), (trustAnswers[session] ?? 0) < 2 else { return false }
@@ -744,6 +755,10 @@ enum HarnessCoding {
                                       worktree: run.worktree, pullRequest: nil)
         }
         guard let pane = await capture(session, tmux: tmux) else { return nil }
+        // A one-time notice ("Autocompact now defaults to 400k tokens") sat over a run until the owner stopped it: Esc closes it.
+        if CodingRunTrouble.isDismissibleNotice(pane), PaneWatch.mayDismissNotice(run.id) {
+            _ = try? await BotsT3.shell(tmux, ["send-keys", "-t", session, "Escape"])
+        }
         return evaluate(run, pane: pane, unchanged: PaneWatch.unchangedSeconds(session, hash: pane.hashValue))
     }
 
@@ -757,6 +772,10 @@ enum HarnessCoding {
                PaneWatch.mayAnswerTrustScreen(run.id) {
                 answerTrustScreen(pane, terminal: terminal)
             }
+            // A one-time notice ("Autocompact now defaults to 400k tokens") sat over a run until the owner stopped it: Esc closes it.
+            if terminal.isRunning, CodingRunTrouble.isDismissibleNotice(pane), PaneWatch.mayDismissNotice(run.id) {
+                terminal.sendRaw("\u{1B}")
+            }
             return (pane, terminal.isRunning, terminal.exitCode)
         }
         guard let terminal else {
@@ -768,8 +787,12 @@ enum HarnessCoding {
         }
         guard terminal.isRunning else {
             let summary = transcriptSummary(for: run) ?? paneSummary(terminal.pane, prompt: run.prompt, followups: run.followups ?? [])
-            return BotsT3.ThreadState(status: terminal.exitCode == 0 ? "completed" : "failed", busy: false, waitingForAnswer: false,
-                                      lastMessage: summary.isEmpty ? "The \(HarnessCatalog.label(run.harness ?? "")) session ended without a report." : summary,
+            let failed = terminal.exitCode != 0
+            // A failure always carries the line that says why, when the screen has one (ClickyCore `CodingRunTrouble`).
+            let why = failed ? CodingRunTrouble.read(screen: terminal.pane, exitCode: terminal.exitCode).errorLine : nil
+            let words = summary.isEmpty ? "The \(HarnessCatalog.label(run.harness ?? "")) session ended without a report." : summary
+            return BotsT3.ThreadState(status: failed ? "failed" : "completed", busy: false, waitingForAnswer: false,
+                                      lastMessage: why.map { words.contains($0) ? words : words + "\n\nIt stopped with: " + $0 } ?? words,
                                       worktree: run.worktree, pullRequest: nil)
         }
         return evaluate(run, pane: terminal.pane, unchanged: PaneWatch.unchangedSeconds(run.id, hash: terminal.pane.hashValue))

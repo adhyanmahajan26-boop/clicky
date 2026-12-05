@@ -228,7 +228,43 @@ enum BotRunner {
             }
         }
         if hubPlan.usesHub { tools.append(ConnectorHubWiring.claudeAllowRule) }
+        if bot.primary { tools += ownBotReadRules() }
         return tools
+    }
+
+    /// Vello's own bot reads (never writes) its own records, so "what did the accountant say yesterday" or "how far did that coding
+    /// thread get" doesn't end in "I'm not allowed to read there": every saved chat (bots, groups, private threads), the bots'
+    /// logs, Claude Code's thread transcripts, the screenshots folders, and it can look at the screen. Nothing else opens up:
+    /// keys, Theo's settings files and the other records stay denied (`secretReadRules`).
+    static func ownBotReadRules() -> [String] {
+        let home = claudeHome
+        let theo = BotMemory.root.deletingLastPathComponent().path
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Clicky").path
+        let folders = ["/\(theo)/chats", "/\(home)/.claude/projects", "/\(logs)/turns",
+                       "/\(home)/Desktop/Vello Screenshots", "/\(home)/Desktop/Clicky Screenshots"]
+        var rules = folders.flatMap { ["Read(\($0)/**)", "Grep(\($0)/**)", "Glob(\($0)/**)"] }
+        rules += ["Read(/\(logs)/bots-*.log)", "Grep(/\(logs)/bots-*.log)",
+                  // macOS's own screenshots ("Screenshot 2026-12-05 at 10.02.11.png"), wherever they're saved.
+                  "Read(/\(screenshotFolder)/Screenshot*)", "Read(/\(screenshotFolder)/Screen Shot*)",
+                  "mcp__plugin_theo_theo__claudia_see_screen", "mcp__plugin_theo_theo__claudia_thread_summary", "mcp__plugin_theo_theo__claudia_read_page"]
+        return rules
+    }
+
+    /// The home Claude Code keeps its folders in (a test profile runs engines with the owner's real home).
+    static var claudeHome: String { ProcessInfo.processInfo.environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path }
+
+    /// Where macOS saves screenshots: the owner's choice, else the Desktop.
+    static var screenshotFolder: String {
+        let chosen = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location").map { ($0 as NSString).expandingTildeInPath }
+        return chosen.flatMap { $0.isEmpty ? nil : $0 } ?? claudeHome + "/Desktop"
+    }
+
+    /// The folder Claude Code saves a session's big tool results in: a mail attachment or a PDF a bot fetched lands there as a file
+    /// the bot couldn't open before (ClickyCore `AttachmentText`). Only this session's own folder.
+    static func toolResultsRule(session: String) -> [String] {
+        let slug = workspace.path.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+        let folder = "/\(claudeHome)/.claude/projects/\(slug)/\(session)/tool-results"
+        return ["Read(\(folder)/**)", "Grep(\(folder)/**)"]
     }
 
     /// Files no bot reads, whatever a page or another bot talks it into: sign-ins and keys, shell history, the browser's and Mail's
@@ -246,7 +282,7 @@ enum BotRunner {
 
     /// `recall`: the saved chats this bot may search. Every other file in the chats folder is denied one by one, since a deny rule
     /// wins over any allow and can't make an exception for them.
-    static func secretReadRules(recall: [String] = []) -> [String] {
+    static func secretReadRules(recall: [String] = [], ownBot: Bool = false) -> [String] {
         let home = ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.config/gh/**", "~/.config/gcloud/**", "~/.azure/**", "~/.kube/**",
                     "~/.docker/config.json", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/.zsh_history", "~/.bash_history",
                     "~/.claude.json", "~/.claude/.credentials.json", "~/.clicky/**", "~/.codex/auth.json", "~/.grok/**", "~/.gemini/**", "~/.cursor/**",
@@ -258,7 +294,8 @@ enum BotRunner {
         let mine = Set(recall.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
         let others = ((try? FileManager.default.contentsOfDirectory(at: chats, includingPropertiesForKeys: nil)) ?? [])
             .map(\.standardizedFileURL.path).filter { !mine.contains($0) }
-        let records = (mine.isEmpty ? ["/\(theo)/chats/**"] : others.flatMap { ["/\($0)", "/\($0)/**"] }) +
+        let chatRules = ownBot ? [] : (mine.isEmpty ? ["/\(theo)/chats/**"] : others.flatMap { ["/\($0)", "/\($0)/**"] })
+        let records = chatRules +
             ["/\(theo)/*.json", "/\(theo)/*.json.*", "/\(theo)/*.lastgood",
              // The other Mac's copies of every bot's memory, kept for the three-way merge.
              "/\(theo)/link-memory/**",
@@ -400,6 +437,55 @@ enum BotRunner {
         sessionFingerprintDefaults.set(Array(remembered.suffix(maximumRememberedSessions)), forKey: sessionFingerprintsKey)
     }
 
+    /// The MCP servers a Claude bot's turn needs connected before it starts: its claude.ai apps routed straight to Claude Code, the
+    /// known claude.ai apps the hub doesn't carry, and the hub's own server when the turn uses it. Vello's own plugin starts locally.
+    static func claudeNeededServers(for bot: NativeBot, hubPlan: ConnectorHubTurnPlan) -> [String] {
+        let hubAppIDs = Set(ConnectorHub.isAvailable ? ConnectorHub.cachedApps.map(\.id) : [])
+        var servers: [String] = []
+        for connector in BotConnectors.known where bot.apps.contains(connector.id) && !connector.isSkill && connector.id != "theo" {
+            if let direct = hubPlan.directClaudeApps.first(where: { $0.app.id == connector.id }), let server = direct.app.server {
+                servers.append(server)
+            } else if hubAppIDs.contains(connector.id) {
+                continue
+            } else if let server = connector.claudeServer, server.hasPrefix("claude.ai") {
+                servers.append(server)
+            }
+        }
+        if hubPlan.usesHub { servers.append(ConnectorHubWiring.serverName) }
+        var seen = Set<String>()
+        return servers.filter { seen.insert($0).inserted }
+    }
+
+    /// Which of Claude Code's servers are connected right now, read from the start line of a run that is stopped right there,
+    /// before any model is asked. Nil when Claude Code isn't here or said nothing within the wait.
+    static func probeClaudeServers() async -> [String: ConnectorTurnHealth.ServerState]? {
+        guard let executable = executable(for: .claude) else { return nil }
+        var environment = ProcessInfo.processInfo.environment
+        scrubClaudeEnvironment(&environment)
+        environment.merge(ConnectorTurnHealth.environment) { _, new in new }
+        environment["NO_COLOR"] = "1"
+        let (lines, sink) = AsyncStream<String>.makeStream()
+        guard let child = try? ChildProcess.launch(executable: executable.path,
+                                                   arguments: ["-p", "--output-format", "stream-json", "--verbose", "--model", fallbackModel,
+                                                               "--permission-mode", "dontAsk", "--no-session-persistence", "--tools", "", "--", "."],
+                                                   environment: environment, workingDirectory: workspace.path, timeouts: .total(45),
+                                                   captureLimit: 64 * 1024, onStdoutLine: { line in sink.yield(String(decoding: line, as: UTF8.self)) }) else {
+            sink.finish()
+            return nil
+        }
+        let waiter = Task.detached { _ = await child.waitForExit(); sink.finish() }
+        defer { waiter.cancel() }
+        var found: [String: ConnectorTurnHealth.ServerState]?
+        for await line in lines {
+            if let event = BotStreamParser.object(line), let servers = ConnectorTurnHealth.servers(fromInitEvent: event) {
+                found = servers
+                break
+            }
+        }
+        child.cancel()
+        return found
+    }
+
     /// Claude Code ignores a new --append-system-prompt on --resume, so a session that began with other instructions (or before Theo
     /// kept a record) gets the current ones at the top of this turn's message, once. A new session is told them as its system prompt.
     static func promptForClaude(bot: NativeBot, team: [NativeBot], prompt: String, session: String?, newSession: String?) -> String {
@@ -443,6 +529,9 @@ enum BotRunner {
         var arguments: [String]
         var newSessionID: String?
         if isClaude {
+            // A new session's id is chosen here, so its own tool-results folder can be named in the rules below.
+            if session == nil { newSessionID = UUID().uuidString.lowercased() }
+            let turnSession = session ?? newSessionID ?? ""
             arguments = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                          "--model", bot.model]
             // The hub's server for this turn only, beside the owner's own servers (never instead of them).
@@ -452,23 +541,25 @@ enum BotRunner {
                          "--permission-mode", "dontAsk",
                          "--append-system-prompt", BotPrompts.persona(bot: bot, team: team),
                          "--allowedTools"] + claudeAllowedTools(for: bot, readable: readable, recall: recall, hubPlan: hubPlan) +
-                         ["--disallowedTools"] + claudeDeniedConnectorTools(hubPlan: hubPlan) + secretReadRules(recall: recall) +
+                         toolResultsRule(session: turnSession) +
+                         ["--disallowedTools"] + claudeDeniedConnectorTools(hubPlan: hubPlan) + secretReadRules(recall: recall, ownBot: bot.primary) +
                          // Bash outright: Claude Code lets read-only commands (ls, cat, grep) run in the working folder without a rule.
                          ["Bash"] + otherBotsFolders(than: bot.id)
             if let effort = bot.effort, !effort.isEmpty { arguments += ["--effort", effort] }
-            var settings: [String: Bool] = [:]
+            var settings: [String: Any] = [:]
             if let thinking = bot.thinking { settings["alwaysThinkingEnabled"] = thinking }
             // Fast mode only runs on Opus and Fable (ClickyCore `ClaudeFastMode`). Asked for on another model, Claude Code would
             // either ignore it or move the turn to Opus, so it's left off there.
             if let fast = bot.fast { settings["fastMode"] = fast && ClaudeFastMode.supports(model: bot.model) }
+            // A PDF or spreadsheet a tool saved (a mail attachment, a Drive file, a fetched PDF) comes back as text beside the
+            // tool's answer: the app itself pulls it out (`--attachment-text-hook`, ClickyCore `AttachmentText`).
+            if let app = Bundle.main.executablePath { settings["hooks"] = AttachmentText.hookSettings(executablePath: app) }
             if !settings.isEmpty, let data = try? JSONSerialization.data(withJSONObject: settings, options: .sortedKeys),
                let json = String(data: data, encoding: .utf8) {
                 arguments += ["--settings", json]
             }
-            if let session { arguments += ["--resume", session] } else {
-                let id = UUID().uuidString.lowercased()
-                newSessionID = id
-                arguments += ["--session-id", id]
+            if let session { arguments += ["--resume", session] } else if let newSessionID {
+                arguments += ["--session-id", newSessionID]
             }
             arguments += ["--", promptForClaude(bot: bot, team: team, prompt: prompt, session: session, newSession: newSessionID)]
         } else {
@@ -488,6 +579,15 @@ enum BotRunner {
         let errorLog = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Clicky/bots-\(provider.rawValue).log")
         try? FileManager.default.createDirectory(at: errorLog.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Claude Code waits for the bot's apps before it starts the turn (ClickyCore `ConnectorTurnHealth`): a claude.ai connector
+        // that took longer than five seconds used to drop out of the turn without a word, and the bot answered "Gmail isn't available".
+        let neededServers = isClaude ? claudeNeededServers(for: bot, hubPlan: hubPlan) : []
+        if !neededServers.isEmpty { environment.merge(ConnectorTurnHealth.environment) { _, new in new } }
+        var connectorAttempt = 0
+        var parser = BotStreamParser(isClaude: isClaude)
+        var ended: ChildProcessResult
+        var limitCheck: Task<Bool, Never>
+        startTurn: while true {
         // Its own process group, so a stop or the time limit takes down everything the engine started (tools, MCP servers),
         // escalating to SIGKILL when something ignores SIGTERM, and nothing left over can hold the turn open.
         let (lineStream, lineSink) = AsyncStream<String>.makeStream()
@@ -512,7 +612,7 @@ enum BotRunner {
             return result
         }
         let started = Date()
-        let limitCheck = Task.detached {
+        limitCheck = Task.detached {
             guard !isClaude else { return false }
             for _ in 0..<12 {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
@@ -525,7 +625,7 @@ enum BotRunner {
             return false
         }
 
-        var parser = BotStreamParser(isClaude: isClaude)
+        parser = BotStreamParser(isClaude: isClaude)
         // The live bubble redraws at most 20 times a second: an engine that floods text can't swamp the main thread,
         // whose work per redraw grows with the length of the reply.
         // The bubble shows at most the first 20,000 characters while it streams, so the cost of a redraw stays bounded too.
@@ -533,7 +633,28 @@ enum BotRunner {
         var lastShown = Date.distantPast
         var gap: TimeInterval = 0.05
         var unshown = false
-        for await line in lineStream where parser.consume(line) {
+        var startChecked = neededServers.isEmpty
+        var startAgainAfter: Double?
+        for await line in lineStream {
+            if !startChecked, let event = BotStreamParser.object(line), let servers = ConnectorTurnHealth.servers(fromInitEvent: event) {
+                startChecked = true
+                let botID = bot.id
+                await MainActor.run { ConnectorHealth.shared.noteServers(botID: botID, servers: servers) }
+                let missing = ConnectorTurnHealth.missing(needed: neededServers, servers: servers)
+                switch ConnectorTurnHealth.decision(missing: missing, attempt: connectorAttempt) {
+                case .goAhead:
+                    break
+                case .relaunch(let wait):
+                    // Stopped at its start line, before the model is asked: nothing is spent, and the turn starts again.
+                    startAgainAfter = wait
+                    child.cancel()
+                case .goAheadWithout(let servers, let needsSignIn):
+                    // The turn goes on without them, and the owner is asked to reconnect them.
+                    await MainActor.run { ConnectorHealth.shared.noteDrop(bot: bot, servers: servers, needsSignIn: needsSignIn, room: nil) }
+                }
+                if startAgainAfter != nil { break }
+            }
+            guard parser.consume(line) else { continue }
             guard Date().timeIntervalSince(lastShown) >= gap else { unshown = true; continue }
             let began = Date()
             unshown = false
@@ -542,8 +663,32 @@ enum BotRunner {
             // Never more than a fifth of the time on redraws, however slow they get.
             gap = max(0.05, lastShown.timeIntervalSince(began) * 4)
         }
+        if let wait = startAgainAfter {
+            _ = await finished.value
+            limitCheck.cancel()
+            connectorAttempt += 1
+            // Waiting counts as running, so the owner's stop ends the wait too.
+            let pause = Task<(text: String, session: String?), Error> {
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                return ("", nil)
+            }
+            BotProcesses.shared.setTask(bot.id, pause)
+            let waited = (try? await pause.value) != nil
+            BotProcesses.shared.setTask(bot.id, nil)
+            guard waited, !Task.isCancelled else { throw BotRunnerError.failed("Stopped.") }
+            // A new session's id is taken the moment it starts, so the next start gets its own.
+            if let old = newSessionID {
+                let id = UUID().uuidString.lowercased()
+                newSessionID = id
+                arguments = arguments.map { $0.replacingOccurrences(of: old, with: id) }
+                remember(fingerprint: personaFingerprint(bot), for: id)
+            }
+            continue startTurn
+        }
         if unshown { await onText(live(parser.text)) }
-        let ended = await finished.value
+        ended = await finished.value
+        break startTurn
+        }
         // Every turn the engine reported on counts, a failed one too: it was paid for.
         let used = parser.usage
         await MainActor.run { BotUsage.shared.record(botID: bot.id, usage: used) }
@@ -805,6 +950,12 @@ struct BotStreamParser {
     private var messageHasText = false
 
     init(isClaude: Bool) { self.isClaude = isClaude }
+
+    /// One JSON line as an object, or nil.
+    static func object(_ line: String) -> [String: Any]? {
+        guard let data = line.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
 
     /// Returns true when the reply text changed.
     mutating func consume(_ line: String) -> Bool {

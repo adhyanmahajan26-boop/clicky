@@ -30,20 +30,24 @@ struct AppSignInCard: View {
             folded
         } else {
             PixelCard(tone: .needs, lead: .bot(bot, .needs), name: bot.name, context: waitingFor,
-                      question: "Sign in to \(connector.name) so \(bot.name) can carry on",
+                      question: dropped ? "Reconnect \(connector.name) so \(bot.name) can carry on" : "Sign in to \(connector.name) so \(bot.name) can carry on",
                       buttons: [
-                        PixelCardButton(title: checking ? "Checking…" : "Sign in to \(connector.name)", primary: true) { signIn() },
+                        PixelCardButton(title: checking ? "Checking…" : (dropped ? "Reconnect \(connector.name)" : "Sign in to \(connector.name)"), primary: true) { signIn() },
                         PixelCardButton(title: "Not now") {
                             let card = cardID
                             folds.fold(card, did: "You said not now", about: "\(bot.name) won't use \(connector.name) for this", tone: .quiet)
                             health.resolve(bot.id, card: card)
                         },
                       ],
-                      foot: note ?? "Opens \(connector.name)'s own sign-in page. Vello never sees your password.") {
-                PixelObjectRow(symbol: connector.symbol, name: connector.name, line: Self.scope(connector), pill: (.needs, "Needs sign-in"), badge: .needs)
+                      foot: note ?? (dropped
+                        ? "\(connector.name) dropped out of \(bot.name)'s turn. Vello keeps checking and \(bot.name) carries on when it's back; reconnecting it on claude.ai fixes it at once."
+                        : "Opens \(connector.name)'s own sign-in page. Vello never sees your password.")) {
+                PixelObjectRow(symbol: connector.symbol, name: connector.name, line: Self.scope(connector), pill: (.needs, dropped ? "Dropped out" : "Needs sign-in"), badge: .needs)
             }
         }
     }
+
+    private var dropped: Bool { health.isDropped(bot.id) }
 
     private var waitingFor: String {
         guard let at = health.block(of: bot.id)?.at else { return "needs a sign-in" }

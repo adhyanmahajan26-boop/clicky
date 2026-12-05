@@ -119,7 +119,10 @@ extension BotsStore {
         let chats = groups.filter { $0.headID != nil }
         if let exact = chats.first(where: { Self.searchName($0.name) == wanted }) { return exact }
         if bots.contains(where: { Self.searchName($0.name) == wanted }) { return nil }
-        return chats.first { Self.searchName($0.name).contains(wanted) }
+        if let part = chats.first(where: { Self.searchName($0.name).contains(wanted) }) { return part }
+        // Spelt or heard differently: a clear fuzzy winner, and only when no bot is as close (ClickyCore `FuzzyNames`).
+        guard FuzzyNames.best(name, among: bots, name: \.name) == nil else { return nil }
+        return FuzzyNames.best(name, among: chats, name: \.name)
     }
 
     /// Asks a group chat and waits for its last word.
@@ -145,6 +148,8 @@ extension BotsStore {
         // The CEO can also reach Clicky's helpers by name.
         let candidates = sender.primary ? bots.filter { $0.id != sender.id && $0.isOn } : reachable(from: sender)
         return candidates.first { Self.searchName($0.name) == wanted } ?? candidates.first { Self.searchName($0.name).contains(wanted) && !wanted.isEmpty }
+            // Spelt or heard differently ("Acountant", "mail manger"): a clear fuzzy winner only (ClickyCore `FuzzyNames`).
+            ?? FuzzyNames.best(name, among: candidates, name: \.name)
     }
 
     /// How many bots answer one bot's [TELL:] lines at the same time (`v3.bots.parallelMessages`, 1 to 8, default 4), like Hermes's

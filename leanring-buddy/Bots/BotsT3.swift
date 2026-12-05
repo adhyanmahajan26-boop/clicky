@@ -95,6 +95,8 @@ struct T3Run: Codable, Identifiable, Equatable {
     var chatUnknown: Bool?
     /// Its repo has no remote: the run still has its own branch and worktree, but nothing is pushed and there's no pull request.
     var noRemote: Bool?
+    /// Times Vello started it again on its own chat after it died of something passing (ClickyCore `CodingRunTrouble`).
+    var retries: Int?
 }
 
 /// One file a run changed.

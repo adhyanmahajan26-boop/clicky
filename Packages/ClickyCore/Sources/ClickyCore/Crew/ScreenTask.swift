@@ -47,7 +47,7 @@ public enum ScreenTaskPolicy {
     private static let refusedApps: [(words: [String], why: String)] = [
         (["terminal", "iterm", "warp", "ghostty", "kitty", "alacritty", "xcode", "visual studio code", "cursor", "zed", "t3 code"],
          "terminals and code stay on the owner's own machine"),
-        (["chrome", "safari", "firefox", "arc", "edge", "brave", "opera", "vivaldi"], "the browser is only for Pointer Assistant's research"),
+        (["chrome", "safari", "firefox", "arc", "edge", "brave", "opera", "vivaldi"], "a web job runs in Vello's own sandboxed browser, not in an app on the hidden screen: hand it over as a web job with the site or link"),
         (["mail", "messages", "slack", "whatsapp", "telegram", "discord", "teams", "facetime", "zoom", "signal", "outlook"],
          "that app can send things as the owner"),
         (["system settings", "system preferences", "keychain access", "passwords", "wallet", "finder", "app store", "activity monitor", "disk utility"],

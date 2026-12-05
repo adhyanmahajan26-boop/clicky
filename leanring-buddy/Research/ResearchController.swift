@@ -311,6 +311,10 @@ final class ResearchController: CompanionActivitySource {
                 }
             }
             if read == nil { read = await Self.fetchReadableText(page.url, allowsLocalHostForTests: allowsLocalHostForTests) }
+            if !allowsLocalHostForTests, let fallback = await Self.readFallback(page.url, after: read) {
+                read = fallback
+                agentsCenter.log(agentID, "read \(page.url.host ?? "a page") in Vello's own sandboxed browser")
+            }
             guard let read, !read.text.isEmpty, !ReadableText.looksWalled(read.text), !BrowserResearchPolicy.isHumanCheck(title: read.title, text: read.text) else {
                 reports.append(Report(role: role, index: page.index, url: page.url, title: read?.title, text: "unreadable (empty, blocked or a sign-in wall)", succeeded: false))
                 continue
@@ -359,6 +363,10 @@ final class ResearchController: CompanionActivitySource {
                         case .skipped(let reason):
                             await MainActor.run { agentsCenter.log(agentID, reason) }
                         }
+                    }
+                    if !allowsLocalHostForTests, let fallback = await Self.readFallback(job.url, after: page) {
+                        page = fallback
+                        await MainActor.run { agentsCenter.log(agentID, "read in Vello's own sandboxed browser") }
                     }
                     guard let page, !page.text.isEmpty, !ReadableText.looksWalled(page.text), !BrowserResearchPolicy.isHumanCheck(title: page.title, text: page.text) else {
                         await MainActor.run { agentsCenter.finish(agentID, status: .failed, errorDescription: "couldn't read the page") }
@@ -620,6 +628,30 @@ final class ResearchController: CompanionActivitySource {
         guard let searchURL = ResearchSearchResults.searchURL(for: topic),
               let html = await fetchHTML(searchURL, allowsLocalHostForTests: false) else { return [] }
         return ResearchSearchResults.resultURLs(fromHTML: html, maximum: maximum)
+    }
+
+    /// When a plain fetch (and the owner's browser, when it was tried) got nothing worth reading: a PDF is read as a PDF, and any other
+    /// page in Vello's own sandboxed browser, which runs the page's scripts the way a browser does (ClickyCore `SandboxBrowsing`).
+    /// HeyGen, Blue Tokai and several JWST sources came back empty to Researcher before. Nil when that didn't do better.
+    static func readFallback(_ url: URL, after page: (title: String?, text: String)?) async -> (title: String?, text: String)? {
+        if let page, !page.text.isEmpty, !BrowserResearchPolicy.needsBrowser(text: page.text), !ReadableText.looksWalled(page.text) { return nil }
+        guard ResearchURLPolicy.isAllowed(url, allowsLocalHostForTests: false) else { return nil }
+        if let pdf = await fetchPDFText(url) { return pdf }
+        let read = await SandboxBrowser.readPage(url)
+        guard read.problem == nil, let found = read.page, found.text.count > (page?.text.count ?? 0) else { return nil }
+        return (found.title, found.text)
+    }
+
+    /// A PDF's words, when the address is one (by its name or what the server says it is).
+    static func fetchPDFText(_ url: URL) async -> (title: String?, text: String)? {
+        var request = URLRequest(url: url, timeoutInterval: ResearchURLPolicy.timeoutSeconds * 2)
+        request.setValue("application/pdf,*/*", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              data.count <= 40 * 1024 * 1024, http.mimeType == "application/pdf" || data.starts(with: Data("%PDF".utf8)) else { return nil }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("vello-research-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (try? data.write(to: file)) != nil, let extracted = AttachmentText.extract(fileAt: file), !extracted.text.isEmpty else { return nil }
+        return (url.lastPathComponent, String(extracted.text.prefix(SandboxBrowsing.pageTextCharacterCap)))
     }
 
     static func fetchReadableText(_ url: URL, allowsLocalHostForTests: Bool) async -> (title: String?, text: String)? {

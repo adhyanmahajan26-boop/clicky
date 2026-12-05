@@ -159,6 +159,8 @@ public struct CodingThreadIndex: Equatable, Sendable {
         return projects.first { $0.name.lowercased() == wanted }
             ?? projects.first { Self.lastComponent($0.folder).lowercased() == wanted }
             ?? projects.first { $0.folder.lowercased() == Self.standardized((wanted as NSString).expandingTildeInPath).lowercased() }
+            // A name said or spelt differently ("Valyonics" for "vellionix"): a clear fuzzy winner only (ClickyCore `FuzzyNames`).
+            ?? FuzzyNames.best(wanted, among: projects, name: { Self.lastComponent($0.folder) })
     }
 
     /// A thread in that project by its id or the short id the block shows.
@@ -259,6 +261,8 @@ public struct CodingThreadIndex: Equatable, Sendable {
         if spaced != name, lowered.contains(" " + spaced + " ") { score += 10 }
         let nameTokens = Self.tokens(spaced)
         if score == 0, !nameTokens.isEmpty { score += 3 * nameTokens.intersection(wordTokens).count }
+        // Said or spelt differently ("Valyonics" for "vellionix"): a near match on one of the words counts almost as much as the name.
+        if score == 0, name.count >= FuzzyNames.shortestFuzzyName, FuzzyNames.bestWordScore(spaced, words) >= FuzzyNames.sameNameThreshold { score += 8 }
         return score
     }
 

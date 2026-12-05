@@ -155,7 +155,7 @@ extension BotsStore {
         }
         if let call = openCall(of: bot.id) { return "Needs you · \(call.question)" }
         if bot.id == teamBot(.researcher)?.id, let check = BrowserResearcher.shared.checks.values.first { return "Needs you · \(check.host)" }
-        if let connector = ConnectorHealth.shared.blockingConnector(of: bot.id) { return "Needs you · Sign in to \(connector.name)" }
+        if let connector = ConnectorHealth.shared.blockingConnector(of: bot.id) { return "Needs you · " + ConnectorHealth.shared.ask(of: bot.id, connector) }
         if let harness = signedOutEngine(of: bot) { return "Needs you · Sign in to \(harness.label)" }
         if let failure = bot.lastFailure { return "Failed · \(failure.firstSentence)" }
         if replying[bot.id] != nil {

@@ -1187,7 +1187,7 @@ struct BotChatScreen: View {
         let age = since.map { " · " + Self.minutes(since: $0, now: now) } ?? ""
         switch state {
         case .needs:
-            if let connector = ConnectorHealth.shared.blockingConnector(of: bot.id) { return "Waiting for you to sign in to \(connector.name)" + age }
+            if let connector = ConnectorHealth.shared.blockingConnector(of: bot.id) { return (ConnectorHealth.shared.isDropped(bot.id) ? "Waiting for you to reconnect \(connector.name)" : "Waiting for you to sign in to \(connector.name)") + age }
             return "Paused, waiting for you" + age
         case .failed:
             return (bot.lastFailure?.firstSentence ?? "It stopped") + age
