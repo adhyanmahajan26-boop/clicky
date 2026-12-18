@@ -7,7 +7,9 @@
 //  Each Claude answer may carry one <actions> block; Clicky runs its steps,
 //  then (unless the block said "done") re-captures the screen and asks
 //  Claude again with ActionTaskLoop.continuationMessage — the step results
-//  plus "new screen, ids are fresh". A task runs at most 12 steps in all.
+//  plus "new screen, ids are fresh". A task runs at most 40 steps and 5 minutes in all (5 Dec: twelve ran out after a
+//  few reloads and scrolls, and the job stopped half done), and the same action at most twice (a reload, a scroll or an
+//  opt+tab loop used to eat the budget).
 //
 //  Within one block, a step that changes the screen (open, search, click,
 //  key, scroll, Return) makes every later step that names an element id
@@ -77,12 +79,23 @@ public enum ActionBatchGate: Equatable, Sendable {
     case skipStepLimit
     /// The same page (or search) again with nothing clicked, typed or opened since that step: it would only reload it.
     case skipReopen(stepNumber: Int)
+    /// The very same action already ran `ActionTaskLoop.maximumRepeatsOfOneAction` times in this task.
+    case skipRepeat(times: Int)
+    /// The task has used its whole time budget.
+    case skipTimeLimit
 }
 
 public struct ActionTaskLoop: Equatable, Sendable {
-    public static let maximumStepsPerTask = 12
+    /// 5 Dec: Pointer Assistant stopped after a few steps of a real job (twelve went on reloads, scrolls and opt+tab), so
+    /// every task gets what Vello's own call work gets, with a time budget as the backstop.
+    public static let maximumStepsPerTask = 40
     /// Observe turns after the first answer (one per batch), a backstop against ping-pong.
-    public static let maximumObserveTurns = 12
+    public static let maximumObserveTurns = 30
+    /// Seconds one task may work (time spent waiting for the owner's yes isn't counted).
+    public static let maximumSecondsPerTask: TimeInterval = 5 * 60
+    /// The same action (the same keys, the same page, the same button, the same scroll) runs at most this many times
+    /// in one task; a third try is skipped and the model is told to do something else.
+    public static let maximumRepeatsOfOneAction = 2
     /// A job Vello hands Pointer Assistant can take many screens (ordering food on Swiggy: the site, the restaurant, its
     /// menu search, the item, its options, the cart), so it gets the steps Vello's own call work gets (`CallHands`).
     /// Twelve ran out on 4 Dec after three reloads of swiggy.com, and the order was reported as done.
@@ -95,8 +108,14 @@ public struct ActionTaskLoop: Equatable, Sendable {
     public let stepLimit: Int
     /// Observe turns one task may take.
     public let observeTurnLimit: Int
+    /// Seconds the task may work (`maximumSecondsPerTask`).
+    public let timeLimit: TimeInterval
+    /// When the task started (the clock `now` arguments use; Date by default).
+    public let startedAt: Date
+    /// Time that doesn't count against `timeLimit` (waiting for the owner's yes).
+    public private(set) var pausedSeconds: TimeInterval = 0
     public private(set) var records: [ActionStepRecord] = []
-    /// Steps that actually ran (done or failed), counted against the 12. Waits aren't counted.
+    /// Steps that actually ran (done or failed), counted against the limit. Waits aren't counted.
     public private(set) var executedStepCount = 0
     public private(set) var observeTurnCount = 0
     /// Page text read by a summarize step without text, for the next observe turn.
@@ -115,12 +134,96 @@ public struct ActionTaskLoop: Equatable, Sendable {
     public var lastBatchSaidDone = false
 
     public init(goal: String, ownerTranscript: String, stepLimit: Int = ActionTaskLoop.maximumStepsPerTask,
-                observeTurnLimit: Int = ActionTaskLoop.maximumObserveTurns, looksAgainAfterDone: Bool = false) {
+                observeTurnLimit: Int = ActionTaskLoop.maximumObserveTurns, looksAgainAfterDone: Bool = false,
+                timeLimit: TimeInterval = ActionTaskLoop.maximumSecondsPerTask, startedAt: Date = Date()) {
         self.goal = goal
         self.ownerTranscript = ownerTranscript
         self.stepLimit = stepLimit
         self.observeTurnLimit = observeTurnLimit
         self.looksAgainAfterDone = looksAgainAfterDone
+        self.timeLimit = timeLimit
+        self.startedAt = startedAt
+    }
+
+    // MARK: Time
+
+    /// Seconds the task has worked by `now`, not counting time paused for the owner's yes.
+    public func workedSeconds(now: Date = Date()) -> TimeInterval {
+        max(0, now.timeIntervalSince(startedAt) - pausedSeconds)
+    }
+
+    public func isOverTime(now: Date = Date()) -> Bool { workedSeconds(now: now) >= timeLimit }
+
+    public func remainingSeconds(now: Date = Date()) -> TimeInterval { max(0, timeLimit - workedSeconds(now: now)) }
+
+    /// Time spent waiting for the owner (a confirm card) doesn't count against the time budget.
+    public mutating func addPausedSeconds(_ seconds: TimeInterval) {
+        guard seconds > 0 else { return }
+        pausedSeconds += seconds
+    }
+
+    /// "5 minutes" / "90 seconds", for lines said and sent to the model.
+    public var timeLimitWords: String {
+        let minutes = Int((timeLimit / 60).rounded())
+        if timeLimit >= 60, Double(minutes) * 60 == timeLimit.rounded() { return minutes == 1 ? "1 minute" : "\(minutes) minutes" }
+        return "\(Int(timeLimit.rounded())) seconds"
+    }
+
+    // MARK: Repeats
+
+    /// What makes two steps "the same action": the same keys, the same page or search, the same app or window, the
+    /// same button (by its words, since ids are new on every screen), the same text into the same field, the same scroll.
+    /// Nil for steps that may repeat freely (waits, reading, marks). `targetLabel`: the words of what the step acts on.
+    public static func repeatKey(for step: ActionStep, targetLabel: String? = nil) -> String? {
+        let label = targetLabel.map { ActionWordMatch.normalized($0).trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        switch step {
+        case .key(let combo): return "key:" + combo.displayText
+        case .openURL(let url): return "page:" + pageKey(url)
+        case .search(let query, let engine): return "page:" + (engine.resultsURL(for: query).map(pageKey) ?? "search:\(query.lowercased())")
+        case .openApp(let name, let bundleIdentifier): return "app:" + (bundleIdentifier ?? name ?? "").lowercased()
+        case .switchWindow(let app, let title): return "window:" + (app ?? "").lowercased() + "|" + (title ?? "").lowercased()
+        case .click(let elementID): return label.map { "click:" + $0 } ?? "click:#\(elementID)"
+        case .clickText(let text): return "click:" + (label ?? ActionWordMatch.normalized(text))
+        case .clickAt(let screen, let x, let y):
+            // The same spot (within ~10 px) on the same screen, unless we know the button's words.
+            return label.map { "click:" + $0 } ?? "clickat:\(screen):\(Int((x / 10).rounded())):\(Int((y / 10).rounded()))"
+        case .type(let elementID, let text, let pressesReturn):
+            return "type:" + (label ?? elementID.map { "#\($0)" } ?? "focused") + "|" + text + (pressesReturn ? "|return" : "")
+        case .scroll(_, let direction, _): return "scroll:" + direction.rawValue + (label.map { "|" + $0 } ?? "")
+        case .wait, .highlight, .summarize, .readArticle, .notes, .point, .selectCopy, .codeTask: return nil
+        }
+    }
+
+    /// How many times this very action already ran (done or failed) in this task. A scroll counts only the scrolls in a
+    /// row just before it (anything else in between, waits aside, starts the count again), since reading down a long page
+    /// is real progress; every other action counts across the whole task.
+    public func timesAlreadyRun(_ step: ActionStep, targetLabel: String? = nil) -> Int {
+        guard let key = Self.repeatKey(for: step, targetLabel: targetLabel) else { return 0 }
+        let ran = records.filter { record in
+            switch record.outcome {
+            case .done, .failed: return true
+            default: return false
+            }
+        }
+        if case .scroll = step {
+            var count = 0
+            for record in ran.reversed() {
+                if case .wait = record.step { continue }
+                guard Self.repeatKey(for: record.step, targetLabel: repeatLabels[record.number]) == key else { break }
+                count += 1
+            }
+            return count
+        }
+        return ran.filter { Self.repeatKey(for: $0.step, targetLabel: repeatLabels[$0.number]) == key }.count
+    }
+
+    /// The words of what each step acted on, by step number (for `timesAlreadyRun`).
+    public private(set) var repeatLabels: [Int: String] = [:]
+
+    /// Gate for a step once its target is known: skipped when it already ran twice.
+    public func repeatGate(_ step: ActionStep, targetLabel: String?) -> ActionBatchGate {
+        let times = timesAlreadyRun(step, targetLabel: targetLabel)
+        return times >= Self.maximumRepeatsOfOneAction ? .skipRepeat(times: times) : .run
     }
 
     /// The loop for a job Vello (or another bot) handed Pointer Assistant: more steps, and a check before "done".
@@ -138,8 +241,9 @@ public struct ActionTaskLoop: Equatable, Sendable {
     /// `previousStepInBatch`: the step just before it in the same block. Typing into the field the step before clicked
     /// still runs: the click only put the caret there (a field known only from the screenshot can't be told apart from a
     /// button, and "click #65, type into #65" lost its typing as stale).
-    public func gate(_ step: ActionStep, screenChangedEarlierInBatch: Bool, previousStepInBatch: ActionStep? = nil) -> ActionBatchGate {
+    public func gate(_ step: ActionStep, screenChangedEarlierInBatch: Bool, previousStepInBatch: ActionStep? = nil, now: Date = Date()) -> ActionBatchGate {
         if isStepBudgetExhausted { return .skipStepLimit }
+        if case .wait = step {} else if isOverTime(now: now) { return .skipTimeLimit }
         if let earlierStepNumber = reopenedStepNumber(for: step) { return .skipReopen(stepNumber: earlierStepNumber) }
         if screenChangedEarlierInBatch && !step.referencedElementIDs.isEmpty {
             if case .type(let typedID?, _, _) = step, case .click(let clickedID)? = previousStepInBatch, typedID == clickedID { return .run }
@@ -148,11 +252,14 @@ public struct ActionTaskLoop: Equatable, Sendable {
         return .run
     }
 
-    public static func skipReason(for gate: ActionBatchGate, stepLimit: Int = maximumStepsPerTask) -> String {
+    public static func skipReason(for gate: ActionBatchGate, stepLimit: Int = maximumStepsPerTask, timeLimitWords: String = "5 minutes") -> String {
         switch gate {
         case .run: return ""
         case .skipStaleIDs: return "the screen changed earlier in this batch; use the fresh ids"
         case .skipStepLimit: return "the \(stepLimit)-step limit for one task was reached"
+        case .skipTimeLimit: return "the task has used its \(timeLimitWords)"
+        case .skipRepeat(let times):
+            return "this exact action already ran \(times == 2 ? "twice" : "\(times) times") and didn't get there, so it wasn't run again. do something different: click the button you can see by its number, its words ({\"do\":\"click\",\"text\":\"…\"}) or its position ({\"do\":\"click\",\"x\":…,\"y\":…}) instead of keys, reloads or scrolling"
         case .skipReopen(let stepNumber):
             return "it's already open from step \(stepNumber) and nothing was clicked or typed since, so it would only reload. carry on from the fresh screen; if the page is still loading, send {\"do\":\"wait\",\"seconds\":3}"
         }
@@ -197,7 +304,8 @@ public struct ActionTaskLoop: Equatable, Sendable {
         return host.isEmpty ? url.absoluteString.lowercased() : host + path + query
     }
 
-    public mutating func record(_ step: ActionStep, tier: ActionTier?, tierReason: String?, outcome: ActionStepOutcome) {
+    public mutating func record(_ step: ActionStep, tier: ActionTier?, tierReason: String?, outcome: ActionStepOutcome, targetLabel: String? = nil) {
+        if let targetLabel, !targetLabel.isEmpty { repeatLabels[nextStepNumber] = targetLabel }
         records.append(ActionStepRecord(number: nextStepNumber, step: step, tier: tier, tierReason: tierReason, outcome: outcome))
         // A wait doesn't use the budget: it acts on nothing, and the Swiggy order of 4 Dec spent 5 of its 12 steps
         // waiting for pages to load. (The look-again limit still ends a task that only waits.)
@@ -218,9 +326,10 @@ public struct ActionTaskLoop: Equatable, Sendable {
     }
 
     /// After a batch: is there another observe turn?
-    public func needsObserveTurn(planWasDone: Bool, wasCancelled: Bool) -> Bool {
+    public func needsObserveTurn(planWasDone: Bool, wasCancelled: Bool, now: Date = Date()) -> Bool {
         if wasCancelled { return false }
         if observeTurnCount >= observeTurnLimit { return false }
+        if isOverTime(now: now) { return false }
         // A summarize step read the page: Claude still has to write the summary.
         if (pendingPageText != nil || pendingArticleText != nil) && !isStepBudgetExhausted { return true }
         if planWasDone {
@@ -236,11 +345,11 @@ public struct ActionTaskLoop: Equatable, Sendable {
     }
 
     /// The follow-up user text for the observe turn (the new screen follows it).
-    public func continuationMessage(newRecordsFrom firstNewRecordIndex: Int = 0) -> String {
+    public func continuationMessage(newRecordsFrom firstNewRecordIndex: Int = 0, now: Date = Date()) -> String {
         var lines: [String] = []
         lines.append("ACTION TASK IN PROGRESS — continue it.")
         lines.append("goal: \(goal.isEmpty ? ownerTranscript : goal)")
-        lines.append("steps used: \(executedStepCount) of \(stepLimit) (\(remainingStepBudget) left)")
+        lines.append("steps used: \(executedStepCount) of \(stepLimit) (\(remainingStepBudget) left), about \(Int((remainingSeconds(now: now) / 60).rounded(.down))) min \(Int(remainingSeconds(now: now).truncatingRemainder(dividingBy: 60))) s left")
         lines.append("results so far:")
         if records.isEmpty { lines.append("(none)") }
         lines += records.map(\.resultLine)
@@ -268,6 +377,10 @@ public struct ActionTaskLoop: Equatable, Sendable {
         if lastBlockHadUnreadableSteps {
             lines.append("some steps couldn't be read and didn't run (see above). use the element's number from the fresh list; text you can see on screen is listed with a number too. the task isn't done until those steps ran.")
         }
+        if records.contains(where: { if case .skipped(let reason) = $0.outcome { return reason.contains("already ran") } else { return false } }) {
+            lines.append("a step was skipped because it repeated an action that already ran twice. don't send it again; pick a different way (a visible button by its number, words or position).")
+        }
+        lines.append("to press something you can see, click it (by its number, {\"do\":\"click\",\"text\":\"its words\"} or {\"do\":\"click\",\"x\":…,\"y\":…,\"screen\":1} in the screenshot's pixels); don't reach it with tab, arrow keys or opt+tab.")
         lines.append("the screen lists and screenshots below are fresh: the element ids are new. reply with the next <actions> block, or, when the goal is reached, say so in one short line with no actions block. don't repeat steps that are done, and don't retry refused ones.")
         return lines.joined(separator: "\n")
     }
@@ -278,6 +391,11 @@ public struct ActionTaskLoop: Equatable, Sendable {
     /// The final spoken line when the loop stops on its own.
     public var limitReachedLine: String {
         "i've used all \(stepLimit) steps for this task, so i'm stopping here."
+    }
+
+    /// The final spoken line when the time budget runs out.
+    public var timeLimitReachedLine: String {
+        "i've worked on this for \(timeLimitWords), so i'm stopping here."
     }
 
     /// The task ended because the steps ran out, not because the goal was reached.

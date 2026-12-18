@@ -18,6 +18,8 @@ public enum ActionTaskReport {
         case waitingForYes
         /// Every step of the task was used before the goal was reached.
         case outOfSteps
+        /// The task's time budget ran out before the goal was reached.
+        case outOfTime
     }
 
     /// Whether a task that ended this way did what it was asked. Only `.done` did: running out of steps, a stop or a
@@ -67,12 +69,16 @@ public enum ActionTaskReport {
             let question = pendingQuestion.map { " It asked: \($0)" } ?? ""
             return (stepsLine.isEmpty ? "" : "Done so far: \(stepsLine). ") + "Waiting for the owner to say yes out loud before the next step (nothing to click).\(question)"
         case .cancelled:
-            let reason = cancelReason.map { " (\($0))" } ?? ""
+            let reason = " (\(cancelReason ?? "no reason was given"))"
             return "Stopped\(reason)" + (stepsLine.isEmpty ? " before doing anything on screen." + nothingRanBecause : " after: \(stepsLine).")
         case .outOfSteps:
             return "Not finished: it used all its steps" + (stepsLine.isEmpty ? " before doing anything on screen." : " after: \(stepsLine). The goal isn't reached yet.")
+        case .outOfTime:
+            return "Not finished: it ran out of time" + (stepsLine.isEmpty ? " before doing anything on screen." : " after: \(stepsLine). The goal isn't reached yet.")
         case .failed:
-            return "It went wrong" + (stepsLine.isEmpty ? " before doing anything on screen." + nothingRanBecause : " after: \(stepsLine).")
+            // Always say why: "It went wrong" alone left the owner guessing (5 Dec).
+            let reason = " (\(cancelReason ?? "no reason was given"))"
+            return "It went wrong\(reason)" + (stepsLine.isEmpty ? " before doing anything on screen." + nothingRanBecause : " after: \(stepsLine).")
         }
     }
 }

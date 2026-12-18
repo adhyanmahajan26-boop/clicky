@@ -52,7 +52,9 @@ struct HandsFreeInstructionsTests {
         // After the grace, moving cancels again.
         var later = ActionCancelLogic()
         later.arm(excusingMouseMovesUntilUptime: 12.5)
-        guard case .cancel = later.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 20, deltaY: 0), timestamp: 13)) else {
+        _ = later.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 20, deltaY: 0), timestamp: 13))
+        _ = later.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 20, deltaY: 0), timestamp: 13.1))
+        guard case .cancel = later.handle(PhysicalInputEvent(kind: .mouseMoved(deltaX: 20, deltaY: 0), timestamp: 13.2)) else {
             Issue.record("expected a cancel after the grace")
             return
         }

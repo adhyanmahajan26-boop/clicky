@@ -23,7 +23,13 @@
 //     has finished speaking, Clicky asks Claude again: the same request with
 //     the step results (ActionTaskLoop.continuationMessage) and a freshly
 //     captured screen (sendTranscriptToClaudeWithScreenshot → prepareTurn).
-//     A reply without an <actions> block ends the task. At most 12 steps.
+//     A reply without an <actions> block ends the task. At most 40 steps and
+//     5 minutes (waiting for a yes doesn't count), and the same action at
+//     most twice (ActionTaskLoop). A look that fails (a capture error, a
+//     CancellationError nobody asked for) is tried again twice before the
+//     task gives up, and every ending says why: out loud, in the report and
+//     in the log. Each step is logged with its timing to theo.log and
+//     ~/Library/Logs/Clicky/pointer-steps.jsonl (ActionStepLog).
 //  Cancel: "stop" (local), Esc, the dashboard / notch Cancel, any other
 //  owner utterance, and — while steps run — ANY physical input
 //  (ActionInputMonitor; Clicky's own events are tagged and ignored).
@@ -99,6 +105,13 @@ final class ActionTaskController: CompanionActivitySource {
         let continuesWithModel: Bool
         /// Set when Vello's call drives the task.
         var callHooks: CallTaskHooks?
+        /// When the task started waiting for the owner's yes (that time doesn't count against its time budget).
+        var confirmationPausedAt: Date?
+        /// Looks at the screen tried again after a capture failure or a stray CancellationError.
+        var lookRetries = 0
+        /// The text of the last look, sent again when that look is retried.
+        var lastContinuationText: String?
+        var retryContinuationText: String?
 
         init(loop: ActionTaskLoop, agentID: String, isAnswerTurnOpen: Bool, speaks: Bool, continuesWithModel: Bool) {
             self.loop = loop
@@ -110,6 +123,9 @@ final class ActionTaskController: CompanionActivitySource {
     }
 
     static let confirmationLifetime: TimeInterval = 60
+    /// A look that failed (a capture error, a CancellationError nobody asked for) is tried this many more times.
+    static let maximumLookRetries = 2
+    static let lookRetryDelay: UInt64 = 1_000_000_000
     static let settleAfterStep: UInt64 = 350_000_000
     static let settleAfterScreenChange: UInt64 = 700_000_000
     /// A page that was just opened gets longer before the next look: a heavy site (swiggy.com) still showed a blank page
@@ -388,7 +404,7 @@ final class ActionTaskController: CompanionActivitySource {
     /// A click in a task the owner started with "do it for me" (the steps Claudia had marked).
     static func isClickForMeClick(_ step: ActionStep, transcript: String) -> Bool {
         guard ClickForMeCommand.matches(transcript) else { return false }
-        if case .click = step { return true }
+        if step.isClick { return true }
         return false
     }
 
@@ -410,7 +426,7 @@ final class ActionTaskController: CompanionActivitySource {
         guard let task else { return }
         // On a call the owner's hand rests on the trackpad: only a real move takes over (ClickyCore `ActionCancelLogic`).
         inputMonitor.arm(excusingMouseMovesUntilUptime: mouseMovesExcusedUntilUptime,
-                         mouseTolerance: task.callHooks != nil ? ActionCancelLogic.handsFreeMouseTolerance : ActionCancelLogic.mouseJitterTolerance)
+                         mouseTolerance: task.callHooks != nil ? ActionCancelLogic.handsFreeMouseTolerance : ActionCancelLogic.ownerMouseTolerance)
         mouseMovesExcusedUntilUptime = nil
         defer { if self.task === task { inputMonitor.disarm() } }
         var screenChanged = screenChangedEarlier
@@ -426,7 +442,9 @@ final class ActionTaskController: CompanionActivitySource {
             }
             let gate = task.loop.gate(step, screenChangedEarlierInBatch: screenChanged, previousStepInBatch: offset > 0 ? steps[offset - 1] : nil)
             guard gate == .run else {
-                task.loop.record(step, tier: nil, tierReason: nil, outcome: .skipped(reason: ActionTaskLoop.skipReason(for: gate, stepLimit: task.loop.stepLimit)))
+                task.loop.record(step, tier: nil, tierReason: nil, outcome: .skipped(reason: ActionTaskLoop.skipReason(for: gate, stepLimit: task.loop.stepLimit,
+                                                                                                                       timeLimitWords: task.loop.timeLimitWords)))
+                logStep(task, milliseconds: 0, target: nil)
                 publish()
                 continue
             }
@@ -436,6 +454,17 @@ final class ActionTaskController: CompanionActivitySource {
                                           previousStepBroughtAppForward: task.lastStepBroughtAppForward)
             if let failure = target.failure {
                 task.loop.record(step, tier: nil, tierReason: nil, outcome: .skipped(reason: failure))
+                logStep(task, milliseconds: 0, target: nil)
+                publish()
+                continue
+            }
+            // The same action a third time (a reload, an opt+tab, the same button, the same scroll): not run, and the model
+            // hears to try another way.
+            let targetLabel = target.facts?.label
+            let repeatGate = task.loop.repeatGate(step, targetLabel: targetLabel)
+            guard repeatGate == .run else {
+                task.loop.record(step, tier: nil, tierReason: nil, outcome: .skipped(reason: ActionTaskLoop.skipReason(for: repeatGate)), targetLabel: targetLabel)
+                logStep(task, milliseconds: 0, target: targetLabel)
                 publish()
                 continue
             }
@@ -481,6 +510,7 @@ final class ActionTaskController: CompanionActivitySource {
             publish()
             // P9 Enter policy: a message to other people (he didn't say send) or a plain field is typed without its Return.
             let stepToRun = decision.dropsReturn ? step.withoutReturn : step
+            let stepStartedAt = Date()
             let result: ActionPerformResult
             if decision.dropsReturn, case .key = step {
                 result = ActionPerformResult(.done(detail: "left unsent"))
@@ -504,7 +534,8 @@ final class ActionTaskController: CompanionActivitySource {
                 default: task.lastStepBroughtAppForward = false
                 }
             }
-            task.loop.record(step, tier: decision.tier, tierReason: decision.reason, outcome: result.outcome)
+            task.loop.record(step, tier: decision.tier, tierReason: decision.reason, outcome: result.outcome, targetLabel: targetLabel)
+            logStep(task, milliseconds: Int(Date().timeIntervalSince(stepStartedAt) * 1000), target: targetLabel ?? target.facts?.applicationName)
             if case .refused(let reason) = result.outcome { speakRefusal("i didn't \(step.shortDescription): \(reason).") }
             if let pageText = result.pageText { task.loop.pendingPageText = pageText }
             if let articleText = result.articleText { task.loop.pendingArticleText = articleText }
@@ -534,13 +565,20 @@ final class ActionTaskController: CompanionActivitySource {
         // No observe turn follows: say what was refused, or that the limit was hit.
         var closingLine: String?
         let ranOutOfSteps = task.loop.isStepBudgetExhausted && !plan.isDone
+        let ranOutOfTime = !ranOutOfSteps && task.loop.isOverTime() && !plan.isDone && task.continuesWithModel
         if task.loop.records.contains(where: { if case .refused = $0.outcome { return true } else { return false } }) {
             // Already said out loud when it was refused.
             closingLine = nil
         } else if ranOutOfSteps {
             closingLine = task.loop.limitReachedLine
+        } else if ranOutOfTime {
+            closingLine = task.loop.timeLimitReachedLine
         }
-        // Out of steps isn't done: whoever ordered it hears that the goal wasn't reached (it used to say "Done on screen").
+        // Out of steps (or time) isn't done: whoever ordered it hears that the goal wasn't reached (it used to say "Done on screen").
+        if ranOutOfTime {
+            finish(status: .failed, line: closingLine, errorDescription: "ran for \(task.loop.timeLimitWords)", ending: .outOfTime)
+            return
+        }
         finish(status: ranOutOfSteps ? .failed : .done, line: closingLine,
                errorDescription: ranOutOfSteps ? "used all \(task.loop.stepLimit) steps" : nil, ending: ranOutOfSteps ? .outOfSteps : nil)
     }
@@ -656,6 +694,7 @@ final class ActionTaskController: CompanionActivitySource {
                                                        isReturnStep: isReturnStep,
                                                        expiryLine: isReturnStep ? "okay, i didn't press enter." : "stopped — no answer to the confirmation.")
         task.phase = .awaitingConfirmation
+        task.confirmationPausedAt = Date()
         task.isBatchRunning = false
         task.currentStepText = "waiting for your yes: \(step.shortDescription)"
         publish()
@@ -684,6 +723,8 @@ final class ActionTaskController: CompanionActivitySource {
         confirmationExpiryTask?.cancel()
         confirmCard.hide()
         task.pendingConfirmation = nil
+        if let pausedAt = task.confirmationPausedAt { task.loop.addPausedSeconds(Date().timeIntervalSince(pausedAt)) }
+        task.confirmationPausedAt = nil
         note("confirmed by \(how)")
         companionManager.agentsCenter.log(task.agentID, "confirmed by \(how)")
         if how == "click" {
@@ -773,14 +814,42 @@ final class ActionTaskController: CompanionActivitySource {
     // MARK: - Turns
 
     /// Every answer turn's end (CompanionManager).
-    func answerTurnDidFinish(turnError: Error?, wasCancelled: Bool) {
+    /// `turnTaskWasCancelled`: the turn's own task was cancelled (another turn started); a CancellationError without it was
+    /// thrown by something inside the turn (a capture, the brain's process) and is worth another look.
+    func answerTurnDidFinish(turnError: Error?, wasCancelled: Bool, turnTaskWasCancelled: Bool = false) {
         // Vello's call reports its own turns (`callTurnDidFinish`).
         guard let task, task.callHooks == nil else { return }
         task.isAnswerTurnOpen = false
         if task.phase == .waitingForModel && !task.isBatchRunning {
             if wasCancelled || turnError != nil {
-                // The observe turn itself failed or was cut off.
-                finish(status: wasCancelled ? .cancelled : .failed, line: nil, errorDescription: turnError.map { String(describing: $0) })
+                // The look itself failed or was cut off: try it again when that can help, and always say why it ended.
+                let isOwnLook = task.loop.observeTurnCount > 0 && !task.didReceiveBlockThisTurn
+                if turnTaskWasCancelled {
+                    task.cancelReason = task.cancelReason ?? Self.replacedByNewerRequestReason
+                    finish(status: .cancelled, line: nil, errorDescription: "another turn started while it was looking at the screen")
+                    return
+                }
+                if let turnError, turnError is CapturePermissionError {
+                    finish(status: .failed, line: CaptureRecovery.permissionMissingMessage, errorDescription: CaptureRecovery.permissionMissingMessage)
+                    return
+                }
+                let why = turnError.map(CaptureRecovery.describe) ?? "the look was cut off"
+                let isRetryable = turnError == nil || turnError is CancellationError || turnError is ScreenCaptureError
+                if isOwnLook, isRetryable, task.lookRetries < Self.maximumLookRetries, !task.loop.isOverTime() {
+                    task.lookRetries += 1
+                    note("look \(task.loop.observeTurnCount) failed (\(why)); trying again (\(task.lookRetries) of \(Self.maximumLookRetries))")
+                    companionManager.agentsCenter.log(task.agentID, "look failed (\(why)); trying again")
+                    task.retryContinuationText = task.lastContinuationText
+                    task.needsObserveTurn = true
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: Self.lookRetryDelay)
+                        guard let self, self.task === task, !task.isCancelled else { return }
+                        self.continueIfReady()
+                    }
+                    return
+                }
+                let isScreen = turnError is ScreenCaptureError || turnError is CancellationError
+                finish(status: .failed, line: isScreen ? "i stopped: i couldn't see the screen (\(why))." : "i stopped: \(why).", errorDescription: why)
                 return
             }
             if !task.didReceiveBlockThisTurn {
@@ -796,8 +865,14 @@ final class ActionTaskController: CompanionActivitySource {
     private func continueIfReady() {
         guard let task, task.needsObserveTurn, !task.isBatchRunning, !task.isAnswerTurnOpen, task.phase == .waitingForModel else { return }
         task.needsObserveTurn = false
+        if task.loop.isOverTime() {
+            finish(status: .failed, line: task.loop.timeLimitReachedLine, errorDescription: "ran for \(task.loop.timeLimitWords)", ending: .outOfTime)
+            return
+        }
         task.loop.beginObserveTurn()
-        let continuationText = task.loop.continuationMessage()
+        let continuationText = task.retryContinuationText ?? task.loop.continuationMessage()
+        task.retryContinuationText = nil
+        task.lastContinuationText = continuationText
         task.loop.pendingPageText = nil
         task.loop.pendingArticleText = nil
         task.didReceiveBlockThisTurn = false
@@ -817,6 +892,7 @@ final class ActionTaskController: CompanionActivitySource {
         turnOptions.speaksResponse = task.speaks
         turnOptions.extraUserText = continuationText
         turnOptions.keepsLiveScreenMarks = true
+        turnOptions.isActionTaskLook = true
         let ownerTranscript = task.loop.ownerTranscript
         // Next run loop turn: the answer that just ended may still be unwinding its task.
         Task { @MainActor [weak self] in
@@ -853,7 +929,7 @@ final class ActionTaskController: CompanionActivitySource {
     /// The frame the spark flies to for a step, or nil for steps that use nothing on screen.
     static func sparkFlightFrame(for step: ActionStep, target: ResolvedActionTarget) -> CGRect? {
         switch step {
-        case .click, .type, .key: break
+        case .click, .clickText, .clickAt, .type, .key: break
         default: return nil
         }
         // An element, not a whole window (a key's target can be the front window): beside a window says nothing.
@@ -880,7 +956,8 @@ final class ActionTaskController: CompanionActivitySource {
         task.isCancelled = true
         task.cancelReason = reason
         batchTask?.cancel()
-        note("cancelled: \(reason)")
+        let detail = inputMonitor.lastCancelDetail.flatMap { $0 == reason ? nil : $0 }
+        note("cancelled: \(reason)" + (detail.map { " [\($0)]" } ?? ""))
         if let pending = task.pendingConfirmation, let step = pending.steps.first {
             task.loop.record(step, tier: .confirm, tierReason: nil, outcome: .cancelled)
         }
@@ -902,9 +979,12 @@ final class ActionTaskController: CompanionActivitySource {
         companionManager.agentsCenter.log(task.agentID, "finished: \(status.rawValue)\(line.map { " — \($0)" } ?? "")")
         companionManager.agentsCenter.finish(task.agentID, status: status, errorDescription: errorDescription)
         lastFinishedSummary = summary(of: task, status: status.rawValue)
-        note("task \(status.rawValue) after \(task.loop.executedStepCount) steps")
         let ending: ActionTaskReport.Ending = explicitEnding ?? (status == .done ? .done : (status == .failed ? .failed : .cancelled))
-        let report = ActionTaskReport.summary(records: task.loop.records, ending: ending, cancelReason: task.cancelReason ?? line,
+        // Why it ended, always: the stop's reason, the error, the line said, or (only when it really is done) the goal.
+        let why = task.cancelReason ?? errorDescription ?? line ?? (status == .done ? "the goal was reached" : "no reason was given")
+        note("task \(status.rawValue) after \(task.loop.executedStepCount) steps — \(why)")
+        writeEnd(task, ended: ending.rawValue, why: why)
+        let report = ActionTaskReport.summary(records: task.loop.records, ending: ending, cancelReason: task.cancelReason ?? errorDescription ?? line,
                                               stepNames: task.stepNames)
         endedTaskReports.append((task.agentID, report, ActionTaskReport.isFinished(ending)))
         if endedTaskReports.count > 10 { endedTaskReports.removeFirst(endedTaskReports.count - 10) }
@@ -916,6 +996,47 @@ final class ActionTaskController: CompanionActivitySource {
             return
         }
         if let line, task.speaks { companionManager.speakCodeModeLine(line) }
+    }
+
+    // MARK: - Per-step log
+
+    /// The task's last record, logged with its timing (theo.log and pointer-steps.jsonl).
+    private func logStep(_ task: ActiveTask, milliseconds: Int, target: String?) {
+        guard let record = task.loop.records.last else { return }
+        let entry = ActionStepLog.stepEntry(taskID: task.agentID, record: record, loop: task.loop, milliseconds: milliseconds,
+                                            target: target.map { String($0.prefix(60)) }, now: Date())
+        print("🖱️ Actions: " + ActionStepLog.line(entry))
+        if let json = ActionStepLog.jsonLine(entry) { Self.appendToStepLog(json) }
+    }
+
+    private func writeEnd(_ task: ActiveTask, ended: String, why: String) {
+        let entry = ActionStepLog.endEntry(taskID: task.agentID, ended: ended, why: why, loop: task.loop, now: Date())
+        print("🖱️ Actions: " + ActionStepLog.line(entry))
+        companionManager.agentsCenter.log(task.agentID, "ended \(ended): \(why)")
+        if let json = ActionStepLog.jsonLine(entry) { Self.appendToStepLog(json) }
+    }
+
+    private static let stepLogQueue = DispatchQueue(label: "vello.pointer-steps-log")
+    nonisolated static let stepLogURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Clicky/pointer-steps.jsonl")
+
+    /// One JSON line per step and per ending; started fresh past 5 MB.
+    private static func appendToStepLog(_ line: String) {
+        stepLogQueue.async {
+            let url = stepLogURL
+            let fileManager = FileManager.default
+            try? fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let size = (try? fileManager.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 5_000_000 {
+                try? fileManager.removeItem(at: url)
+            }
+            let data = Data((line + "\n").utf8)
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                try? handle.close()
+            } else {
+                try? data.write(to: url)
+            }
+        }
     }
 
     // MARK: - Notch / dashboard
@@ -953,6 +1074,9 @@ final class ActionTaskController: CompanionActivitySource {
             "phase": task.phase.rawValue,
             "stepsUsed": task.loop.executedStepCount,
             "stepLimit": task.loop.stepLimit,
+            "workedSeconds": Int(task.loop.workedSeconds().rounded()),
+            "timeLimitSeconds": Int(task.loop.timeLimit),
+            "cancelReason": task.cancelReason ?? NSNull(),
             "observeTurns": task.loop.observeTurnCount,
             "steps": task.loop.records.map(\.resultLine),
             "tierDecisions": task.tierDecisions,

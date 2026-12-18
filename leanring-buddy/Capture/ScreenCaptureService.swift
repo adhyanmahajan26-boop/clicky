@@ -10,6 +10,14 @@
 //
 //  The cursor screen is SCREEN 1; the rest follow left to right.
 //
+//  A capture recovers instead of failing the turn (ClickyCore CaptureRecovery):
+//  Screen Recording permission is checked first and said plainly; each
+//  attempt re-resolves the display and fetches a fresh ScreenCaptureKit list;
+//  up to three attempts; then the old CGDisplayCreateImage path. A secondary
+//  screen that still can't be captured is left out instead of failing the
+//  whole look (5 Dec: "Display 1 isn't available to ScreenCaptureKit" and
+//  "Swift.CancellationError error 1" ended Pointer Assistant's jobs).
+//
 
 import AppKit
 import ClickyCore
@@ -103,8 +111,9 @@ enum ScreenCaptureService {
             .filter { $0.displayID != cursorDisplay.displayID }
             .sorted { $0.boundsCG.minX < $1.boundsCG.minX }
 
-        let shareableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        await ShareableContentCache.shared.store(shareableContent)
+        // A list that fails to come (ScreenCaptureKit hiccups) is fetched again per display below.
+        let shareableContent = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        if let shareableContent { await ShareableContentCache.shared.store(shareableContent) }
 
         // Start every display's capture before awaiting any of them; the
         // captures (and the resize + JPEG work) then overlap.
@@ -124,30 +133,91 @@ enum ScreenCaptureService {
         }
 
         var screenCaptures: [ScreenCapture] = []
-        for captureTask in captureTasks {
-            screenCaptures.append(try await captureTask.value)
+        for (offset, captureTask) in captureTasks.enumerated() {
+            do {
+                screenCaptures.append(try await captureTask.value)
+            } catch {
+                // The cursor screen is the one the turn is about: its failure fails the look. Another screen that still
+                // can't be captured after every retry is left out of this look.
+                if offset == 0 || Task.isCancelled || error is CapturePermissionError { throw error }
+                print("⚠️ ScreenCaptureService: left screen \(offset + 1) (display \(orderedDisplays[offset].displayID)) out of this look: \(CaptureRecovery.describe(error))")
+            }
         }
         return screenCaptures
     }
 
-    /// Native-resolution capture of a display (or a CG region of it).
+    /// Native-resolution capture of a display (or a CG region of it), with CaptureRecovery's retries and fallback.
     static func captureNativeImage(of display: DisplayInfo, regionCG requestedRegionCG: CGRect? = nil, includesOwnWindows: Bool, shareableContent: SCShareableContent? = nil,
                                    excludesOwnWindowsByWindow: Bool = false) async throws -> (image: CGImage, regionCG: CGRect) {
-        let content: SCShareableContent
-        if let shareableContent {
-            content = shareableContent
-        } else if let cachedContent = await ShareableContentCache.shared.recentContent(maximumAge: 3) {
-            content = cachedContent
-        } else {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Without Screen Recording one attempt is still made (the check can lag behind a grant just given), then the
+        // missing permission is what's reported.
+        let hasAccess = ScreenRecordingAccess.isGranted
+        var currentDisplay = display
+        var lastError: Error?
+        for attempt in 0..<(hasAccess ? CaptureRecovery.maximumAttempts : 1) {
+            if attempt > 0 {
+                try await Task.sleep(nanoseconds: CaptureRecovery.delayBeforeAttempt(attempt))
+                // The display may have a new id (sleep, reconnect, a resolution change): find it again.
+                if let resolved = CaptureRecovery.resolve(wanted: display, in: ScreenTopology.current()) { currentDisplay = resolved }
+                await ShareableContentCache.shared.invalidate()
+            }
+            do {
+                let content: SCShareableContent
+                if attempt == 0, let shareableContent {
+                    content = shareableContent
+                } else if attempt == 0, let cachedContent = await ShareableContentCache.shared.recentContent(maximumAge: 3) {
+                    content = cachedContent
+                } else {
+                    content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    await ShareableContentCache.shared.store(content)
+                }
+                let regionCG = Self.region(requestedRegionCG, wantedDisplay: display, currentDisplay: currentDisplay)
+                let image = try await captureWithScreenCaptureKit(display: currentDisplay, regionCG: regionCG, content: content, includesOwnWindows: includesOwnWindows,
+                                                                  excludesOwnWindowsByWindow: excludesOwnWindowsByWindow)
+                if attempt > 0 { print("📸 ScreenCaptureService: display \(currentDisplay.displayID) captured on attempt \(attempt + 1)") }
+                return (image, regionCG)
+            } catch {
+                lastError = error
+                let turnWasCancelled = Task.isCancelled
+                print("⚠️ ScreenCaptureService: attempt \(attempt + 1) for display \(currentDisplay.displayID) failed: \(CaptureRecovery.describe(error))")
+                if turnWasCancelled { throw CancellationError() }
+                guard CaptureRecovery.shouldRetry(after: error, attempt: attempt, turnWasCancelled: turnWasCancelled) else { break }
+            }
         }
-        guard let screenCaptureKitDisplay = content.displays.first(where: { $0.displayID == display.displayID }) else {
-            throw ScreenCaptureError(message: "Display \(display.displayID) isn't available to ScreenCaptureKit")
+        guard hasAccess else {
+            print("⚠️ ScreenCaptureService: Screen Recording permission is off")
+            throw CapturePermissionError()
+        }
+        // Last resort: the pre-ScreenCaptureKit API (it can't leave Vello's own overlays out, but a look with them beats no look).
+        let regionCG = Self.region(requestedRegionCG, wantedDisplay: display, currentDisplay: currentDisplay)
+        if let image = LegacyDisplayCapture.image(of: currentDisplay, regionCG: regionCG) {
+            print("📸 ScreenCaptureService: display \(currentDisplay.displayID) captured with CGDisplayCreateImage after ScreenCaptureKit failed")
+            return (image, regionCG)
+        }
+        let message = CaptureRecovery.failureMessage(displayID: currentDisplay.displayID, attempts: CaptureRecovery.maximumAttempts, lastError: lastError, fallbackTried: true)
+        print("⚠️ ScreenCaptureService: \(message)")
+        throw ScreenCaptureError(message: message)
+    }
+
+    /// The requested region moved along with the display, when its bounds changed between attempts.
+    private static func region(_ requestedRegionCG: CGRect?, wantedDisplay: DisplayInfo, currentDisplay: DisplayInfo) -> CGRect {
+        guard let requestedRegionCG else { return currentDisplay.boundsCG }
+        guard wantedDisplay.boundsCG != currentDisplay.boundsCG else { return requestedRegionCG }
+        let offset = CGPoint(x: currentDisplay.boundsCG.minX - wantedDisplay.boundsCG.minX, y: currentDisplay.boundsCG.minY - wantedDisplay.boundsCG.minY)
+        return requestedRegionCG.offsetBy(dx: offset.x, dy: offset.y).intersection(currentDisplay.boundsCG)
+    }
+
+    /// One ScreenCaptureKit screenshot of a region of a display.
+    private static func captureWithScreenCaptureKit(display: DisplayInfo, regionCG: CGRect, content: SCShareableContent, includesOwnWindows: Bool,
+                                                    excludesOwnWindowsByWindow: Bool) async throws -> CGImage {
+        let listed = content.displays.map { (displayID: $0.displayID, boundsCG: CGDisplayBounds($0.displayID)) }
+        guard let listedID = CaptureRecovery.screenCaptureKitDisplayID(for: display, listed: listed),
+              let screenCaptureKitDisplay = content.displays.first(where: { $0.displayID == listedID }) else {
+            throw ScreenCaptureError(message: "Display \(display.displayID) isn't available to ScreenCaptureKit (it lists \(content.displays.count) display\(content.displays.count == 1 ? "" : "s"))")
         }
 
         let contentFilter = makeContentFilter(display: screenCaptureKitDisplay, shareableContent: content, includesOwnWindows: includesOwnWindows,
                                               excludesOwnWindowsByWindow: excludesOwnWindowsByWindow)
-        let regionCG = requestedRegionCG ?? display.boundsCG
         let pointPixelScale = CGFloat(SCShareableContent.info(for: contentFilter).pointPixelScale)
         let outputSize = RecheckMath.pixelSize(region: regionCG, pointPixelScale: pointPixelScale)
 
@@ -162,7 +232,7 @@ enum ScreenCaptureService {
         configuration.colorSpaceName = CGColorSpace.sRGB
 
         let capturedImage = try await SCScreenshotManager.captureImage(contentFilter: contentFilter, configuration: configuration)
-        return (cropLetterboxing(from: capturedImage, regionAspectRatio: regionCG.width / regionCG.height), regionCG)
+        return cropLetterboxing(from: capturedImage, regionAspectRatio: regionCG.width / regionCG.height)
     }
 
     /// One screen, for the key-up refresh. Reuses the shareable-content list
@@ -173,12 +243,13 @@ enum ScreenCaptureService {
     static func captureScreen(display: DisplayInfo, screenNumber: Int, isCursorScreen: Bool, positionDescription: String,
                               options requestedOptions: Options? = nil, encodesJPEG: Bool = true) async throws -> ScreenCapture {
         let options = requestedOptions ?? Options()
-        let shareableContent: SCShareableContent
+        let shareableContent: SCShareableContent?
         if !options.forcesFreshContentAndWindowFilter, let cachedContent = await ShareableContentCache.shared.recentContent(maximumAge: 3) {
             shareableContent = cachedContent
         } else {
-            shareableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            await ShareableContentCache.shared.store(shareableContent)
+            // A list that fails to come is fetched again inside the capture's retries.
+            shareableContent = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            if let shareableContent { await ShareableContentCache.shared.store(shareableContent) }
         }
         return try await captureScreen(display: display, screenNumber: screenNumber, isCursorScreen: isCursorScreen,
                                        positionDescription: positionDescription, shareableContent: shareableContent,
@@ -187,7 +258,7 @@ enum ScreenCaptureService {
 
     // MARK: - Private
 
-    private static func captureScreen(display: DisplayInfo, screenNumber: Int, isCursorScreen: Bool, positionDescription: String, shareableContent: SCShareableContent, options: Options, encodesJPEG: Bool = true) async throws -> ScreenCapture {
+    private static func captureScreen(display: DisplayInfo, screenNumber: Int, isCursorScreen: Bool, positionDescription: String, shareableContent: SCShareableContent?, options: Options, encodesJPEG: Bool = true) async throws -> ScreenCapture {
         let (nativeImage, regionCG) = try await captureNativeImage(
             of: display,
             includesOwnWindows: options.includesOwnWindows,
@@ -323,5 +394,33 @@ actor ShareableContentCache {
     func invalidate() {
         content = nil
         fetchDate = nil
+    }
+}
+
+/// Screen Recording permission, checked with every capture so a missing one is said plainly.
+enum ScreenRecordingAccess {
+    static var isGranted: Bool { CGPreflightScreenCaptureAccess() }
+}
+
+/// CGDisplayCreateImage, the pre-ScreenCaptureKit capture, as the last resort. The SDK marks it unavailable (macOS 15),
+/// so it is looked up at run time; nil when the system no longer has it or it returns nothing.
+enum LegacyDisplayCapture {
+    private typealias CreateImageFunction = @convention(c) (CGDirectDisplayID) -> Unmanaged<CGImage>?
+
+    private static let createImage: CreateImageFunction? = {
+        guard let handle = dlopen(nil, RTLD_NOW), let symbol = dlsym(handle, "CGDisplayCreateImage") else { return nil }
+        return unsafeBitCast(symbol, to: CreateImageFunction.self)
+    }()
+
+    /// The display (or a CG region of it) at native resolution.
+    static func image(of display: DisplayInfo, regionCG: CGRect) -> CGImage? {
+        guard let createImage, let whole = createImage(display.displayID)?.takeRetainedValue(), whole.width > 0, whole.height > 0 else { return nil }
+        let bounds = display.boundsCG
+        guard regionCG != bounds, bounds.width > 0, bounds.height > 0 else { return whole }
+        let scaleX = CGFloat(whole.width) / bounds.width
+        let scaleY = CGFloat(whole.height) / bounds.height
+        let crop = CGRect(x: (regionCG.minX - bounds.minX) * scaleX, y: (regionCG.minY - bounds.minY) * scaleY,
+                          width: regionCG.width * scaleX, height: regionCG.height * scaleY).integral
+        return whole.cropping(to: crop) ?? whole
     }
 }

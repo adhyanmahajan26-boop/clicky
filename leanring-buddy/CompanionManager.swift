@@ -1874,6 +1874,9 @@ final class CompanionManager: ObservableObject {
         /// use instead of detecting one, and text added after the user's words.
         var forcedModeHint: ModeHint?
         var extraUserText: String?
+        /// An action task's look at the screen after a batch: a capture that fails is retried by the task (and said
+        /// plainly if it still fails), so the turn says nothing about it itself.
+        var isActionTaskLook = false
         /// P7 observe turns: the marks a highlight step drew stay up.
         var keepsLiveScreenMarks = false
         /// P8: the fast path already looked at this transcript (it had nothing by that name): straight to Claude.
@@ -2148,7 +2151,8 @@ final class CompanionManager: ObservableObject {
             } catch {
                 print("⚠️ Companion response error: \(error)")
                 turnError = error
-                speakErrorFallback(for: error)
+                let isCaptureError = error is ScreenCaptureError || error is CapturePermissionError
+                if !(turnOptions.isActionTaskLook && isCaptureError) { speakErrorFallback(for: error) }
             }
 
             if let turnRecord {
@@ -2159,7 +2163,8 @@ final class CompanionManager: ObservableObject {
             if answerTurnInFlight == thisAnswerTurn { answerTurnInFlight = nil }
             turnOptions.onTurnFinished?(turnRecord?.turnDirectoryURL, turnError)
             // P7: an action task waits for its answer to end before it looks at the screen again.
-            actionTaskController.answerTurnDidFinish(turnError: turnError, wasCancelled: Task.isCancelled || turnError is CancellationError)
+            actionTaskController.answerTurnDidFinish(turnError: turnError, wasCancelled: Task.isCancelled || turnError is CancellationError,
+                                                     turnTaskWasCancelled: Task.isCancelled)
 
             if !Task.isCancelled {
                 // The Haiku standby lives only while this answer can draw marks
@@ -2492,6 +2497,11 @@ final class CompanionManager: ObservableObject {
                 : "I'm signed out of \(brainName). Sign in again from my Setup guide, then ask me again."
         case ClaudeCodeBridgeError.claudeCodeReportedError(let message) where message.localizedCaseInsensitiveContains("limit"):
             line = "You've hit your usage limit for now. Try again a bit later."
+        case is CapturePermissionError:
+            line = CaptureRecovery.permissionMissingMessage
+        case is ScreenCaptureError:
+            // It was the screen, not the brain (5 Dec: a capture failure was said as "something went wrong reaching my brain").
+            line = "I couldn't see the screen just now. Ask me again in a moment."
         default:
             line = "Something went wrong reaching my brain. Diagnostics in the menu bar has the details."
         }
