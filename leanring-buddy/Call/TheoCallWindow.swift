@@ -209,6 +209,7 @@ struct TheoCallView: View {
                 .textFieldStyle(.plain).font(.system(size: 13))
                 .focused($typingFocused)
                 .onSubmit(sayTypedLine)
+                .onExitCommand { session.isSpeakMode = false }
                 .padding(.horizontal, 12).frame(height: 34)
                 .background(RoundedRectangle(cornerRadius: 10).fill(DS.Colors.hover))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DS.Colors.borderSubtle, lineWidth: 1))
@@ -358,7 +359,9 @@ struct TheoCallView: View {
                         .background(Circle().fill(Color(hex: 0xE5484D)))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain).help("End the call").keyboardShortcut(.cancelAction)
+                .buttonStyle(.plain).help("End the call")
+                // In Speak mode Esc only closes the typing box (`speakBox`), never the call.
+                .keyboardShortcut(session.isSpeakMode ? nil : .cancelAction)
             }
             speakAndRepeat
             HStack(spacing: 6) {
