@@ -211,6 +211,9 @@ public enum ActionStep: Equatable, Sendable {
     case notes(ArticleNotes)
     /// Flies the spark to an element and leaves it there: pointing, with nothing pressed.
     case point(elementID: Int)
+    /// Draws a glowing box, ring or arrow on something for a few seconds (ClickyCore `ScreenHighlight`), nothing pressed:
+    /// so people watching see what "this button" means.
+    case outline(ScreenHighlightSpec)
 
     /// The DSL verb ("open_app").
     public var verb: String {
@@ -231,6 +234,7 @@ public enum ActionStep: Equatable, Sendable {
         case .readArticle: return "read_article"
         case .notes: return "notes"
         case .point: return "point"
+        case .outline: return "outline"
         }
     }
 
@@ -238,6 +242,9 @@ public enum ActionStep: Equatable, Sendable {
     public var referencedElementIDs: [Int] {
         switch self {
         case .click(let elementID), .point(let elementID): return [elementID]
+        case .outline(let spec):
+            if case .element(let elementID) = spec.target { return [elementID] }
+            return []
         case .type(let elementID, _, _), .scroll(let elementID, _, _), .selectCopy(let elementID, _): return elementID.map { [$0] } ?? []
         case .highlight(let targets, _):
             return targets.compactMap { target in
@@ -254,7 +261,7 @@ public enum ActionStep: Equatable, Sendable {
         case .openApp, .openURL, .search, .click, .clickText, .clickAt, .key, .switchWindow, .codeTask: return true
         case .type(_, _, let pressesReturn): return pressesReturn
         case .scroll: return true
-        case .selectCopy, .wait, .highlight, .summarize, .readArticle, .notes, .point: return false
+        case .selectCopy, .wait, .highlight, .summarize, .readArticle, .notes, .point, .outline: return false
         }
     }
 
@@ -325,6 +332,7 @@ public enum ActionStep: Equatable, Sendable {
         case .readArticle: return "read the article"
         case .notes(let notes): return "show \(notes.items.count) note\(notes.items.count == 1 ? "" : "s")"
         case .point(let elementID): return "point at #\(elementID)"
+        case .outline(let spec): return "outline \(spec.target.shortDescription)" + (spec.label.map { " (\(quoted($0, limit: 24)))" } ?? "")
         }
     }
 }
@@ -491,6 +499,17 @@ public enum ActionDSL {
         case "point", "point_at":
             guard let elementID = elementIdentifier(object["id"]) else { return reject("point needs the element's number from the list") }
             return .success(.point(elementID: elementID))
+
+        case "outline", "show", "box", "glow", "spotlight", "mark_box":
+            // {"do":"outline","id":12,"label":"Share","seconds":4} · {"text":"Equals"} · {"x":120,"y":40,"screen":2} (screenshot pixels).
+            var arguments = object
+            arguments.removeValue(forKey: "do")
+            arguments.removeValue(forKey: "action")
+            if let elementID = elementIdentifier(object["id"]) { arguments["id"] = elementID }
+            switch ScreenHighlightRequest.parse(arguments) {
+            case .success(let spec): return .success(.outline(spec))
+            case .failure(let error): return reject("outline: " + error.message)
+            }
 
         case "type":
             guard let text = object["text"] as? String, !text.isEmpty else { return reject("type needs text") }

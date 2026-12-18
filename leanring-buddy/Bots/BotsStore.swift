@@ -649,6 +649,10 @@ final class BotsStore: ObservableObject {
         if bot.owner == nil { prompt = BotPrompts.awarenessNote(for: bot, room: botID) + prompt }
         // Vello's own bot, and only it, knows the owner's coding projects and their threads ([THREAD:] lines, CodingThreads.swift).
         if bot.id == BotsRootView.theoID { prompt = CodingThreads.shared.turnNote() + prompt }
+        // Vello's own bot can show the owner things on their screen (`vello_highlight`) when the words are about the screen.
+        if bot.id == BotsRootView.theoID, ScreenHighlightWords.mentionsTheScreen(command ?? text) {
+            prompt = "(\(BotProtocol.highlightHowTo(owner: BotPrompts.ownerName)))\n\n" + prompt
+        }
         ownerSpoke(in: botID)
         screenTurns[botID] = 0
         reply(bot: bot, in: botID, prompt: prompt, session: record.sessions[botID]) { _ in }

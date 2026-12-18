@@ -17,7 +17,9 @@
 //    say {text}                    → speaks one line
 //    research {question, urls=[]}  → Haiku agents read the pages (or search the topic); waits for the brief
 //    board {action}                → next | back | replay | pause | export | close | state
-//    stop                          → stops speaking and anything in flight
+//    stop                          → stops speaking and anything in flight (highlights fade too)
+//    highlight {args}              → a glowing box / ring / marker held a few seconds (`vello_highlight`, ClickyCore ScreenHighlight)
+//    clearHighlights               → fades every highlight out
 //
 
 import AppKit
@@ -687,7 +689,23 @@ final class ClaudiaControlInbox {
         case "stop":
             companionManager.speechOutputClient.activeCoordinator?.bargeIn(.newQuestion)
             companionManager.speechOutputClient.stopPlayback()
+            HighlightOverlayController.shared.clear()
             reply(identifier, ok: true, result: nil, error: nil)
+
+        case "highlight":
+            let arguments = command["args"] as? [String: Any] ?? command
+            switch ScreenHighlightRequest.parse(arguments) {
+            case .failure(let problem):
+                reply(identifier, ok: false, result: nil, error: problem.message)
+            case .success(let spec):
+                Task {
+                    let outcome = await showHighlight(spec)
+                    reply(identifier, ok: outcome.error == nil, result: outcome.result, error: outcome.error)
+                }
+            }
+
+        case "clearHighlights":
+            reply(identifier, ok: true, result: ["cleared": HighlightOverlayController.shared.clear()], error: nil)
 
         default:
             reply(identifier, ok: false, result: nil, error: "unknown command \(commandName)")
@@ -695,6 +713,53 @@ final class ClaudiaControlInbox {
     }
 
     /// The answer's words without tags or blocks (turn.json rawResponse).
+    /// `vello_highlight`: finds the target (an id from the last `see`, the thing's words, screenshot pixels, or plain screen
+    /// points) and draws it. Ids need the `see` they came from; words and pixels look again when that's old.
+    private func showHighlight(_ spec: ScreenHighlightSpec) async -> (result: [String: Any]?, error: String?) {
+        var groundedTurn: GroundedTurn?
+        if spec.target.needsLook {
+            let age = lastSeen.map { Date().timeIntervalSince($0.date) } ?? .infinity
+            switch spec.target {
+            case .element:
+                guard age < 120, let seen = lastSeen?.turn else {
+                    return (nil, "element numbers come from claudia_see_screen: call it first, or give the thing's words")
+                }
+                groundedTurn = seen
+            case .text where age < 15, .rect(_, .screenshot, _) where age < 120, .point(_, .screenshot, _) where age < 120:
+                groundedTurn = lastSeen?.turn
+            default:
+                do {
+                    let fresh = try await companionManager.groundingCoordinator.prepareTurn(keyUpDate: Date())
+                    groundedTurn = fresh
+                } catch {
+                    return (nil, "couldn't see the screen: \(error.localizedDescription)")
+                }
+            }
+        }
+        let targetCG: CGRect
+        var foundAs: String?
+        if let groundedTurn {
+            let resolved = ActionExecutor(companionManager: companionManager).resolve(.outline(spec), groundedTurn: groundedTurn, ownerTranscript: "")
+            if let failure = resolved.failure { return (nil, failure) }
+            guard let frame = resolved.frameCG else { return (nil, "couldn't find where that is on screen") }
+            targetCG = frame
+            foundAs = resolved.facts?.label
+        } else {
+            guard let frame = ScreenHighlightGeometry.targetRectCG(spec.target, framesByScreenNumber: [:]) else { return (nil, "couldn't place that target") }
+            targetCG = frame
+        }
+        let shown: ShownHighlight
+        switch HighlightOverlayController.shared.show(targetCG: targetCG, spec: spec) {
+        case .success(let drawn): shown = drawn
+        case .failure(let problem): return (nil, problem.message)
+        }
+        var result = shown.summary
+        result["target"] = spec.target.shortDescription
+        if let foundAs, !foundAs.isEmpty { result["found"] = String(foundAs.prefix(60)) }
+        result["showing"] = HighlightOverlayController.shared.shownHighlights.count
+        return (result, nil)
+    }
+
     static func spokenAnswer(inTurn turnDirectoryURL: URL) -> String? {
         guard let data = try? Data(contentsOf: turnDirectoryURL.appendingPathComponent("turn.json")),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

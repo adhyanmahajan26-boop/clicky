@@ -416,6 +416,8 @@ public enum ActionTierClassifier {
             return ActionTierDecision(.free, "reading the article (scrolling at most)")
         case .point:
             return ActionTierDecision(.free, "pointing only, nothing is pressed")
+        case .outline:
+            return ActionTierDecision(.free, "a highlight drawn on top, nothing is pressed")
         case .notes:
             return ActionTierDecision(.free, "clicky's notes panel only")
         case .selectCopy:
@@ -489,9 +491,9 @@ public enum ActionTierClassifier {
         if case .key(let combo) = step {
             if refusedKeyCombos.contains(combo.displayText) { return ActionTierDecision(.refused, "\(combo.displayText) is a system-level shortcut") }
         }
-        // Waiting and code tasks touch no app.
+        // Waiting and code tasks touch no app; an outline only draws on top (a raw rect has no app at all).
         switch step {
-        case .wait, .codeTask: return nil
+        case .wait, .codeTask, .outline: return nil
         default: break
         }
         guard let target else {

@@ -65,6 +65,8 @@ final class AnswerSession: SpeechCoordinatorHost {
     private enum PreparedTag {
         case mark(LiveScreenMark)
         case point(ResolvedTarget, CaptureFrame)
+        /// [MARK:glow:…]: Vello's glowing highlight over this rect (CG), held a few seconds (HighlightOverlay).
+        case glow(CGRect, ScreenHighlightSpec)
         /// A POINT at an element of the board on screen.
         case boardPoint(String)
         case clear
@@ -549,6 +551,10 @@ final class AnswerSession: SpeechCoordinatorHost {
             guard let pointFrame = framesByScreenNumber.values.first(where: { $0.display.displayID == resolvedTarget.displayID }) else { return .unusable }
             return .point(resolvedTarget, pointFrame)
         }
+        if tag.glows {
+            let label = tag.note ?? tag.name
+            return .glow(resolvedTarget.frameCG, ScreenHighlightSpec(target: .rect(resolvedTarget.frameCG, space: .screen, screen: 1), style: .box, label: label))
+        }
         let source = LiveScreenMark.source(for: resolvedTarget)
         let context = MarkTracker.trackingContext(for: source == .accessibility ? resolvedTarget.axNode : nil, rectCG: resolvedTarget.frameCG, ax: ax)
         var recheckName: String?
@@ -708,10 +714,13 @@ final class AnswerSession: SpeechCoordinatorHost {
             startZoomCheckIfNeeded(mark)
         case .point(let target, let frame)?:
             companionManager.flyCompanion(to: target, frame: frame)
+        case .glow(let rectCG, let spec)?:
+            HighlightOverlayController.shared.show(targetCG: rectCG, spec: spec)
         case .boardPoint(let elementIdentifier)?:
             companionManager.boardController.point(atElement: elementIdentifier)
         case .clear?:
             companionManager.markController.clear()
+            HighlightOverlayController.shared.clear()
         case .snapshot(let snapshotRequest)?:
             fireSnapshot(snapshotRequest)
         case .unusable?, nil:
@@ -720,7 +729,7 @@ final class AnswerSession: SpeechCoordinatorHost {
         // A board step pointing at the real screen: the board steps aside.
         if index >= BoardNarrationScript.firstBoardTagIndex, let prepared = preparedTags[index] {
             switch prepared {
-            case .mark, .point: companionManager.boardController.realScreenTagFired()
+            case .mark, .point, .glow: companionManager.boardController.realScreenTagFired()
             default: break
             }
         }
@@ -787,6 +796,7 @@ final class AnswerSession: SpeechCoordinatorHost {
             guard !firedTags.contains(anchor.tagIndex) else { return nil }
             switch preparedTags[anchor.tagIndex] {
             case .mark(let mark)?: return MarkLayout.padded(mark.rectCG)
+            case .glow(let rectCG, _)?: return MarkLayout.padded(rectCG)
             case .point(let target, _)?: return target.frameCG
             default: return nil
             }

@@ -139,7 +139,7 @@ public enum SystemPromptBuilder {
         x,y is the element's top-left corner and w,h its size, in pixels of that screen's image. the value part only appears for fields, checkboxes, pop-ups, sliders. roles: btn link tf ta chk radio tab pop menu mi sld img txt cell row dock win. flags: ocr = text read from the screenshot (no accessibility info), dis = disabled, behind = covered by another app's window.\(badgeSentence)
 
         pointing and marking:
-        point the cursor with [POINT:target:label] and draw on screen with [MARK:style:target:label]. styles: circle, box, arrow, underline, spot, or 1 to 9 for numbered steps. use box for cards, images, buttons and page regions; underline for one text row in a dense list or table. [CLEAR] removes marks you drew earlier.
+        point the cursor with [POINT:target:label] and draw on screen with [MARK:style:target:label]. styles: circle, box, arrow, underline, spot, glow, or 1 to 9 for numbered steps. use box for cards, images, buttons and page regions; underline for one text row in a dense list or table. glow is a bright pulsing box that stays a few seconds and fades: use it on the thing whenever you say "this button", "here" or "that one" while showing or presenting something. [CLEAR] removes marks you drew earlier.
         targets, best first:
         - #57 — an id from the lists. you may add the centre you see: #57@1203,788 (pixels of that screen's image).
         - #3-#6 — consecutive ids as one box (rows, a group of buttons).

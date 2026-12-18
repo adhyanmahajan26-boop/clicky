@@ -78,6 +78,25 @@ enum ClaudiaMCPServer {
              description: "Read one public web page in Vello's own sandboxed browser (no sign-ins), the way a browser shows it: for pages a plain fetch comes back empty from (built by JavaScript, or that turn away bare requests). Returns its title and words.",
              properties: ["url": ["type": "string", "description": "The page's address."]],
              required: ["url"]),
+        Tool(name: "vello_highlight",
+             description: """
+             Draw a highlight on the user's real screen so they (and anyone watching) see exactly what you mean: a glowing, gently pulsing box, ring or arrow marker with an optional short label, held a few seconds, then faded. It never takes focus or blocks clicks and works on any display. Use it whenever you explain or present something on screen and say "this button", "here" or "that one". Several can show at once.
+             Give ONE target: "element" (its number from claudia_see_screen's list, or the thing's on-screen words like "Share"), "rect" {x, y, width, height} or "point" {x, y}. Rect and point are macOS screen points (top-left of the main display, y down: the same space as Accessibility frames) unless "space" is "screenshot", which means pixels of claudia_see_screen's image for "screen" N. Returns where it was drawn.
+             """,
+             properties: ["element": ["description": "An element's number from claudia_see_screen, or its on-screen words.", "type": ["integer", "string"]],
+                          "rect": ["type": "object", "description": "{x, y, width, height}",
+                                   "properties": ["x": ["type": "number"], "y": ["type": "number"], "width": ["type": "number"], "height": ["type": "number"]]],
+                          "point": ["type": "object", "description": "{x, y}; drawn as a ring unless style says otherwise.",
+                                    "properties": ["x": ["type": "number"], "y": ["type": "number"]]],
+                          "space": ["type": "string", "enum": ["screen", "screenshot"], "description": "Coordinates of rect/point (default screen)."],
+                          "screen": ["type": "integer", "description": "Which claudia_see_screen image, for space screenshot (default 1)."],
+                          "style": ["type": "string", "enum": ["box", "ring", "marker"], "description": "Default box (ring for a point)."],
+                          "label": ["type": "string", "description": "A few words shown beside it."],
+                          "seconds": ["type": "number", "description": "How long it stays, 1 to 15 (default 4)."]],
+             required: []),
+        Tool(name: "vello_clear_highlights",
+             description: "Fade out every highlight vello_highlight drew.",
+             properties: [:], required: []),
         Tool(name: "claudia_web_job",
              description: "Do one small job on the open web in Vello's own sandboxed browser, out of sight and with none of the owner's sign-ins: find a price, read a table, look something up on a site. It never signs in, buys, posts or sends. Returns what it found.",
              properties: ["job": ["type": "string", "description": "The job in plain words, with the site or link when there is one."]],
@@ -156,6 +175,8 @@ enum ClaudiaMCPServer {
             return text(answer.text, isError: !answer.ok)
         case "claudia_read_page": command = ["cmd": "readPage", "url": arguments["url"] ?? ""]; timeout = 90
         case "claudia_web_job": command = ["cmd": "webJob", "job": arguments["job"] ?? ""]; timeout = 600
+        case "vello_highlight": command = ["cmd": "highlight", "args": arguments]; timeout = 30
+        case "vello_clear_highlights": command = ["cmd": "clearHighlights"]; timeout = 15
         case "claudia_app":
             // Theo's own connector hub when this build has it (no Claude Code needed); else the Haiku lookup from before the hub.
             if ConnectorHub.isAvailable {

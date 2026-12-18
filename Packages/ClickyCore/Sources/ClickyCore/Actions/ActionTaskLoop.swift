@@ -190,7 +190,7 @@ public struct ActionTaskLoop: Equatable, Sendable {
         case .type(let elementID, let text, let pressesReturn):
             return "type:" + (label ?? elementID.map { "#\($0)" } ?? "focused") + "|" + text + (pressesReturn ? "|return" : "")
         case .scroll(_, let direction, _): return "scroll:" + direction.rawValue + (label.map { "|" + $0 } ?? "")
-        case .wait, .highlight, .summarize, .readArticle, .notes, .point, .selectCopy, .codeTask: return nil
+        case .wait, .highlight, .summarize, .readArticle, .notes, .point, .outline, .selectCopy, .codeTask: return nil
         }
     }
 

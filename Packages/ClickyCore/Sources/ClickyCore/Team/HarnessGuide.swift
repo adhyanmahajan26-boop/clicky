@@ -46,6 +46,7 @@ public enum HarnessGuide {
             ("Asking \(owner) to choose", BotProtocol.askingStyle),
             ("Proposing a change to how you work", BotProtocol.suggestHowTo(owner: owner)),
             ("Screens and research", BotProtocol.screenHowTo(owner: owner)),
+            ("Showing \(owner) something on their screen (Vello's own bot)", BotProtocol.highlightHowTo(owner: owner)),
             ("Apps (connectors)",
              "Use only the apps \(owner) gave you. If one looks unavailable at the start of a turn, it may still be loading: load its tools with ToolSearch and try once " +
              "before saying it needs connecting, and quote the real error if it fails. Never send, reply, forward, delete or share without \(owner)'s go-ahead: drafts are fine."),

@@ -394,6 +394,16 @@ public enum BotProtocol {
         "Writing or changing code doesn't go through this: use a ```prompt block."
     }
 
+    /// Vello's own bot (the only one with the screen tools): how it shows the owner something on their real screen. The
+    /// highlight is ClickyCore `ScreenHighlight`; the tools are in the app's MCP server (`ClaudiaMCPServer`).
+    public static func highlightHowTo(owner: String) -> String {
+        "When you explain or present something on \(owner)'s own screen and say \"this button\", \"here\" or \"that one\", show it: " +
+            "call the vello_highlight tool and a glowing box, ring or arrow marker stays on it for a few seconds, so \(owner) and anyone watching " +
+            "see exactly what you mean. Give the element's words (\"element\": \"Share\") or its number from claudia_see_screen, a rect or a point " +
+            "(screen points, or \"space\": \"screenshot\" with \"screen\" for pixels of that screenshot), and optionally a short label, a style (box, ring " +
+            "or marker) and seconds (1 to 15, default 4). Several can show at once; vello_clear_highlights takes them all away. It draws only: nothing is clicked."
+    }
+
     /// How a bot sets up a routine. Theo does the scheduling, so no scheduling tool or skill is needed.
     public static func routineHowTo(owner: String) -> String {
         "Routines: when \(owner) asks for something on a schedule (\"every weekday at 8, …\"), don't use any scheduling, " +

@@ -246,7 +246,9 @@ enum BotRunner {
         rules += ["Read(/\(logs)/bots-*.log)", "Grep(/\(logs)/bots-*.log)",
                   // macOS's own screenshots ("Screenshot 2026-12-05 at 10.02.11.png"), wherever they're saved.
                   "Read(/\(screenshotFolder)/Screenshot*)", "Read(/\(screenshotFolder)/Screen Shot*)",
-                  "mcp__plugin_theo_theo__claudia_see_screen", "mcp__plugin_theo_theo__claudia_thread_summary", "mcp__plugin_theo_theo__claudia_read_page"]
+                  "mcp__plugin_theo_theo__claudia_see_screen", "mcp__plugin_theo_theo__claudia_thread_summary", "mcp__plugin_theo_theo__claudia_read_page",
+                  // Draws only (a glowing box held a few seconds): Vello shows the owner what it means on their screen.
+                  "mcp__plugin_theo_theo__vello_highlight", "mcp__plugin_theo_theo__vello_clear_highlights"]
         return rules
     }
 

@@ -11,7 +11,8 @@
 //    [SNAP:screen|window|marks[+marks]]   (SnapshotTag.swift says what each covers)
 //    [SNAP:board]                          (save the open whiteboard, PDF + PNG)
 //
-//    style   circle | box | arrow | underline | spot | highlight | 1..9   (unknown → circle;
+//    style   circle | box | arrow | underline | spot | highlight | glow | 1..9   (unknown → circle;
+//            glow = a box that glows and pulses for a few seconds (ScreenHighlight), not a mark;
 //            a target in the style slot also means circle: [MARK:#57:Share])
 //    target  #n[@x,y] | #a-#b | "text"[~k][ in #n] | x,y | x,y,r (legacy → box)
 //            | x,y,w,h | none
@@ -73,6 +74,9 @@ public struct ParsedTag: Equatable, Sendable {
     /// which fall back to circle: only those (and steps) may be turned into
     /// an underline on a dense text row.
     public var hasExplicitStyle: Bool = false
+    /// [MARK:glow:…]: drawn as Vello's glowing highlight (a pulsing box held a few seconds, ClickyCore `ScreenHighlight`)
+    /// instead of a mark. Its style reads as box.
+    public var glows: Bool = false
 
     /// What to write on screen next to the mark: the note, else the name for
     /// arrows and numbered steps, else nothing.
@@ -224,11 +228,15 @@ public enum MarkTagParser {
 
         var style: MarkStyle?
         var hasExplicitStyle = false
+        var glows = false
         if keyword == .mark {
             guard let styleField = fields.first else { return nil }
             if parseTarget(styleField) != nil {
                 // [MARK:#57:Share] — no style given, a target in its slot.
                 style = .circle
+            } else if isGlowStyle(styleField) {
+                (style, hasExplicitStyle, glows) = (.box, true, true)
+                fields.removeFirst()
             } else {
                 (style, hasExplicitStyle) = parseStyle(styleField)
                 fields.removeFirst()
@@ -260,8 +268,14 @@ public enum MarkTagParser {
             }
         }
 
-        return ParsedTag(kind: keyword == .point ? .point : .mark, style: style, target: target,
-                         name: name, note: note, screenNumber: screenNumber, snapshot: nil, raw: rawTag, hasExplicitStyle: hasExplicitStyle)
+        var tag = ParsedTag(kind: keyword == .point ? .point : .mark, style: style, target: target,
+                            name: name, note: note, screenNumber: screenNumber, snapshot: nil, raw: rawTag, hasExplicitStyle: hasExplicitStyle)
+        tag.glows = glows
+        return tag
+    }
+
+    private static func isGlowStyle(_ field: String) -> Bool {
+        ["glow", "glowbox", "glow box", "spotlight"].contains(field.lowercased().trimmingCharacters(in: .whitespaces))
     }
 
     /// The field after "SNAP:": "screen", "window+marks", "marks" (spaces

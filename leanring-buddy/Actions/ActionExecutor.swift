@@ -114,6 +114,19 @@ final class ActionExecutor {
         case .click(let elementID), .point(let elementID):
             return resolveElement(elementID, in: groundedTurn)
 
+        case .outline(let spec):
+            switch spec.target {
+            case .element(let elementID): return resolveElement(elementID, in: groundedTurn)
+            case .text(let text):
+                let found = resolveClickText(text, in: groundedTurn)
+                return found.failure == nil ? found : ResolvedActionTarget(failure: "nothing on screen says \u{201C}\(text.prefix(60))\u{201D}; outline it by its number or its position")
+            case .rect(_, _, let screen), .point(_, _, let screen):
+                guard let rectCG = ScreenHighlightGeometry.targetRectCG(spec.target, framesByScreenNumber: groundedTurn.framesByScreenNumber) else {
+                    return ResolvedActionTarget(failure: "there's no screen \(screen) in the last look at the screen")
+                }
+                return ResolvedActionTarget(frameCG: rectCG)
+            }
+
         case .clickText(let text):
             return resolveClickText(text, in: groundedTurn)
 
@@ -506,6 +519,16 @@ final class ActionExecutor {
             guard let frame = target.frameCG, frame.width > 0, frame.height > 0 else { return ActionPerformResult(.failed(reason: "couldn't find where that is on screen")) }
             companionManager.flyCompanion(toScreenRectCG: frame)
             return ActionPerformResult(.done(detail: "pointing at it" + (target.facts?.label.map { " (\(String($0.prefix(40))))" } ?? "")))
+        case .outline(let spec):
+            // A glowing box (or ring, or arrow) held a few seconds over the target; nothing is pressed.
+            guard let frame = target.frameCG else { return ActionPerformResult(.failed(reason: "couldn't find where that is on screen")) }
+            let shown: ShownHighlight
+            switch HighlightOverlayController.shared.show(targetCG: frame, spec: spec) {
+            case .success(let drawn): shown = drawn
+            case .failure(let problem): return ActionPerformResult(.failed(reason: problem.message))
+            }
+            let what = target.facts?.label.map { " \u{201C}\(String($0.prefix(40)))\u{201D}" } ?? ""
+            return ActionPerformResult(.done(detail: "outlined\(what) on \(shown.displayName) for \(Int(spec.seconds.rounded())) s"))
         case .notes(let notes):
             companionManager.articleController.showNotes(notes, target: target.articleWindow)
             // The model normally says the summary as its spoken line; say it here only if it didn't.
@@ -768,7 +791,7 @@ final class ActionExecutor {
             }
             return (.failed(reason: "nothing to switch to"), nil)
 
-        case .highlight, .readArticle, .notes, .point:
+        case .highlight, .readArticle, .notes, .point, .outline:
             // Handled in perform.
             return (.failed(reason: "internal: handled elsewhere"), nil)
 
