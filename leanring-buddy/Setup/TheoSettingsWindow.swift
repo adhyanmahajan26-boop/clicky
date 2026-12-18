@@ -584,7 +584,15 @@ struct VoiceSettingsContent: View {
     /// How long a call waits after you stop talking before Vello answers.
     @AppStorage(CallTurnPatience.settingKey) private var callPatienceSeconds = CallTurnPatience.defaultSeconds
     @AppStorage(CallNearVoice.settingKey) private var callNearVoiceOnly = true
+    /// The persona calls speak as (`CallPersonaStore`): "default" is Vello's usual voice.
+    @AppStorage(CallPersonaStore.settingKey) private var callPersona = "default"
     @ObservedObject private var keys = ProviderKeys.shared
+
+    private var personaDetail: String {
+        let others = CallPersonaStore.all().count - 1
+        if others == 0 { return "Add a persona file to the Personas folder to give calls another voice." }
+        return "On a call, say “hindi mein bolo” or “english mein bolo” to switch. In group mode only your own voice switches it."
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -618,6 +626,16 @@ struct VoiceSettingsContent: View {
                             .font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundColor(DS.Colors.textSecondary)
                             .frame(width: 40, alignment: .trailing)
                     }
+                }
+                RowDivider()
+                SettingRow(title: "Voice and persona", detail: personaDetail) {
+                    Picker("Voice and persona", selection: Binding(get: { callPersona }, set: { chosen in
+                        callPersona = chosen
+                        TheoCallController.session?.choosePersona(chosen, why: "chosen in Settings")
+                    })) {
+                        ForEach(CallPersonaStore.all(), id: \.id) { Text(CallPersonaStore.title(of: $0)).tag($0.id) }
+                    }
+                    .labelsHidden().frame(width: 220)
                 }
                 RowDivider()
                 SettingRow(title: "Only hear voices near the Mac", detail: "People talking across the room don't count as you. Turn off if you sit far from the Mac.") {

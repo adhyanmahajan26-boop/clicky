@@ -42,7 +42,7 @@ enum TheoCallController {
         CompanionSpeechOutput.isZeroVolumeForTests = TheoProfile.isTest || CompanionSpeechOutput.isZeroVolumeForTests
         let session = TheoCallSession(store: BotsStore.shared, hub: manager.speechOutputClient.audioEngineHub, isLive: isLive, botID: botID)
         self.session = session
-        let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 660),
+        let created = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 700),
                                styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         created.title = "Call with \(session.botName)"
         created.titleVisibility = .hidden
@@ -80,6 +80,9 @@ struct TheoCallView: View {
     /// The call's own settings, right in the call: they were only in Settings › Voice, where they were hard to find.
     @AppStorage(CallTurnPatience.settingKey) private var callPatienceSeconds = CallTurnPatience.defaultSeconds
     @AppStorage(CallNearVoice.settingKey) private var nearVoiceOnly = true
+    /// Speak mode's line being typed.
+    @State private var typedLine = ""
+    @FocusState private var typingFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -99,6 +102,9 @@ struct TheoCallView: View {
                 Text(problem).font(.system(size: 11)).foregroundColor(DS.Colors.warning).padding(.horizontal, 22).padding(.bottom, 4)
                     .multilineTextAlignment(.center).lineLimit(2)
             }
+            if session.isSpeakMode {
+                speakBox
+            }
             controls
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,6 +120,9 @@ struct TheoCallView: View {
                     .font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundColor(DS.Colors.textTertiary)
             }
             Spacer()
+            if session.isVellosOwnBot {
+                personaMenu
+            }
             Menu {
                 ForEach(CallSettings.Language.allCases) { language in
                     Button(language.title) { session.changeLanguage(language) }
@@ -155,6 +164,112 @@ struct TheoCallView: View {
             .pointerCursor()
         }
         .padding(.leading, 76).padding(.trailing, 16).frame(height: 38)
+    }
+
+    /// Which voice and persona Vello speaks as: the usual one, or a persona from the Personas folder (Alt Dimension in
+    /// English or Hindi). Saying “hindi mein bolo” / “english mein bolo” switches too.
+    private var personaMenu: some View {
+        Menu {
+            Section("\(session.botName) speaks as") {
+                ForEach(CallPersonaStore.all(), id: \.id) { persona in
+                    Button {
+                        session.choosePersona(persona.id)
+                    } label: {
+                        if persona.id == session.persona.id {
+                            Label(CallPersonaStore.title(of: persona, botName: session.botName), systemImage: "checkmark")
+                        } else {
+                            Text(CallPersonaStore.title(of: persona, botName: session.botName))
+                        }
+                    }
+                }
+            }
+            Section {
+                Button("Open the Personas folder") {
+                    try? FileManager.default.createDirectory(at: CallPersonaStore.folder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(CallPersonaStore.folder)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "theatermasks").font(.system(size: 11))
+                Text(session.persona.id == SpacePersona.defaultID ? "Usual voice" : session.persona.name).font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(session.persona.id == SpacePersona.defaultID ? DS.Colors.textSecondary : DS.Colors.accentText)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("Voice and persona. On the call, “hindi mein bolo” or “english mein bolo” switches too.")
+        .pointerCursor()
+    }
+
+    /// Speak mode's box: what's typed is said word for word, at once, cutting in on anyone.
+    private var speakBox: some View {
+        HStack(spacing: 8) {
+            TextField("Type what \(session.botName) should say, then Return", text: $typedLine)
+                .textFieldStyle(.plain).font(.system(size: 13))
+                .focused($typingFocused)
+                .onSubmit(sayTypedLine)
+                .padding(.horizontal, 12).frame(height: 34)
+                .background(RoundedRectangle(cornerRadius: 10).fill(DS.Colors.hover))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DS.Colors.borderSubtle, lineWidth: 1))
+            Button(action: sayTypedLine) {
+                Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundColor(Color(hex: 0x17181C))
+                    .frame(width: 34, height: 34).background(Circle().fill(typedLine.trimmingCharacters(in: .whitespaces).isEmpty ? DS.Colors.textTertiary : Color.white))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain).help("Say it now").disabled(typedLine.trimmingCharacters(in: .whitespaces).isEmpty)
+            .pointerCursor()
+        }
+        .padding(.horizontal, 22).padding(.bottom, 6)
+        .onAppear { typingFocused = true }
+    }
+
+    private func sayTypedLine() {
+        let line = typedLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        session.sayTyped(line)
+        typedLine = ""
+        typingFocused = true
+    }
+
+    /// Speak mode's switch and Repeat, under the call's buttons.
+    private var speakAndRepeat: some View {
+        HStack(spacing: 10) {
+            Button { session.isSpeakMode.toggle() } label: {
+                Label("Speak mode", systemImage: "keyboard").font(.system(size: 12, weight: .medium))
+                    .foregroundColor(session.isSpeakMode ? Color(hex: 0x17181C) : DS.Colors.textPrimary)
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .background(Capsule().fill(session.isSpeakMode ? Color.white : DS.Colors.hover))
+                    .overlay(Capsule().strokeBorder(DS.Colors.borderSubtle, lineWidth: 1))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(session.isSpeakMode ? "Speak mode is on: type a line and \(session.botName) says it at once, word for word. Click to turn off."
+                  : "Speak mode: type a line and \(session.botName) says it at once, word for word, even over someone talking.")
+            .keyboardShortcut("k", modifiers: .command)
+            .pointerCursor()
+            Menu {
+                let lines = session.said.newestFirst
+                if lines.isEmpty {
+                    Text("Nothing said yet")
+                } else {
+                    Section("Say again") {
+                        ForEach(lines) { line in
+                            Button((line.wasTyped ? "⌨︎ " : "") + CallSaidHistory.menuTitle(line.text)) { session.repeatSaid(line.id) }
+                        }
+                    }
+                }
+            } label: {
+                Label("Repeat", systemImage: "arrow.counterclockwise").font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DS.Colors.textPrimary)
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .background(Capsule().fill(DS.Colors.hover))
+                    .overlay(Capsule().strokeBorder(DS.Colors.borderSubtle, lineWidth: 1))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Say one of \(session.botName)'s last \(CallSaidHistory.limit) lines again")
+            .pointerCursor()
+        }
     }
 
     private static let patienceChoices: [Double] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0]
@@ -245,6 +360,7 @@ struct TheoCallView: View {
                 }
                 .buttonStyle(.plain).help("End the call").keyboardShortcut(.cancelAction)
             }
+            speakAndRepeat
             HStack(spacing: 6) {
                 Text("Ears: \(session.earsName)")
                 Text("·")

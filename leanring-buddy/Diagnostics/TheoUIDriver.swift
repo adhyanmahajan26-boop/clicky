@@ -712,6 +712,28 @@ extension TheoUIDriver {
         case "uiCallGroupMode":
             TheoCallController.session?.setGroupMode(command["on"] as? Bool ?? true)
             respond(true, TheoCallController.session?.report() ?? [:], nil)
+        case "uiCallSay":
+            // Speak mode: {text} said at once, word for word, in the voice that's on.
+            guard let session = TheoCallController.session, let text = command["text"] as? String else { respond(false, nil, "Needs a call and text."); return true }
+            session.sayTyped(text)
+            respond(true, session.report(), nil)
+        case "uiCallRepeat":
+            // Repeat: {index} counts back from the newest said line (0 = the last one), or {text} of a said line.
+            guard let session = TheoCallController.session else { respond(false, nil, "Needs a call."); return true }
+            let newestFirst = session.said.newestFirst
+            let entry = (command["text"] as? String).flatMap { text in newestFirst.first { $0.text == text } }
+                ?? (command["index"] as? Int).flatMap { newestFirst.indices.contains($0) ? newestFirst[$0] : nil }
+            guard let entry else { respond(false, nil, "No such said line."); return true }
+            session.repeatSaid(entry.id)
+            respond(true, session.report(), nil)
+        case "uiCallPersona":
+            // {id}: the persona on this call ("default" for the usual voice); none: the list.
+            guard let session = TheoCallController.session else { respond(false, nil, "Needs a call."); return true }
+            if let id = command["id"] as? String { session.choosePersona(id, why: "test") }
+            respond(true, ["persona": session.persona.id, "personas": CallPersonaStore.all().map(\.id), "folder": CallPersonaStore.folder.path], nil)
+        case "uiCallSpeakMode":
+            TheoCallController.session?.isSpeakMode = command["on"] as? Bool ?? true
+            respond(true, TheoCallController.session?.report() ?? [:], nil)
         case "uiCallEnd":
             TheoCallController.end()
             respond(true, [:], nil)

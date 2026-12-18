@@ -290,6 +290,14 @@ final class TheoCallSession: ObservableObject {
     /// lines are marked by who they sounded like, other people's words never throw an answer away, and Vello answers only
     /// when spoken to or when it has something to add.
     @Published private(set) var isGroupMode = false
+    /// The persona Vello speaks as on this call (Settings › Voice, the call's persona menu, or the owner's own phrase,
+    /// "hindi mein bolo"): its style goes with each turn and its voice, a cloned one too, says the lines (`CallPersonaStore`).
+    /// Only Vello's own bot has personas.
+    @Published private(set) var persona = SpacePersona.everyday
+    /// Speak mode: the owner types a line and Vello says it word for word, at once, cutting in on anyone (`sayTyped`).
+    @Published var isSpeakMode = false
+    /// What Vello said lately, its own lines and typed ones, for Repeat (ClickyCore `CallSaidHistory`).
+    @Published private(set) var said = CallSaidHistory()
     let startedAt = Date()
 
     private let audio: CallAudio
@@ -408,6 +416,12 @@ final class TheoCallSession: ObservableObject {
     private var rawAnswerOfThisTurn = ""
     /// This turn's answer was [PASS]: Vello chose to stay quiet.
     private var turnPassed = false
+    /// A typed or repeated line is playing: nothing heard cuts it off; it ends by itself, or with the next typed line.
+    private var typedLineIsPlaying = false
+    /// Lines the owner had Vello say since the brain's last turn: the brain is told, so it knows they were said.
+    private var typedSinceLastTurn: [String] = []
+    /// Sarvam's voice as the call set it up, before any persona's: what the usual voice goes back to.
+    private var baseSarvamVoice: (speaker: String, language: String, pace: Double)?
 
     /// `botID` nil, or Vello's own bot's id: the call with Vello. Any other bot: a call with that bot.
     init(store: BotsStore, hub: AudioEngineHub, isLive: Bool, botID: String? = nil) {
@@ -427,6 +441,8 @@ final class TheoCallSession: ObservableObject {
 
     /// `openingWords`: what the owner said before the call began ("hey vello, …"), answered as the first turn.
     func start(openingWords: String = "") {
+        persona = isVellosOwnBot ? CallPersonaStore.active : .everyday
+        if persona.id != SpacePersona.defaultID { callLog("📞 Call: persona \(persona.name)") }
         // A flight left set from before the call would hide the riding spark for the whole call.
         if isVellosOwnBot { CompanionManager.current?.endStepFlights() }
         reportSparkWork()
@@ -531,10 +547,52 @@ final class TheoCallSession: ObservableObject {
             let ownSpeaker = CallVoiceChoice.voiceID(saved: bot?.callVoice, engine: .sarvam)
             let speaker = SarvamClient.speaker(ownSpeaker ?? SarvamVoiceConfig.speaker, in: voiceLanguage.setting)
             let sarvam = SarvamCallVoice(audio: audio, apiKey: key, speaker: speaker, languageCode: voiceLanguage.code, pace: SarvamVoiceConfig.pace)
+            baseSarvamVoice = (speaker, voiceLanguage.code, SarvamVoiceConfig.pace)
+            // The persona's voice is set before the first line, so the usual one isn't opened only to be closed again.
+            applyPersonaVoice(to: sarvam)
             use(voice: sarvam)
         } else {
+            if persona.voice != nil { callLog("📞 Call: no Sarvam key, so \(persona.name) speaks in the Mac's voice") }
             use(voice: AppleCallVoice(audio: audio, voiceIdentifier: CallVoiceChoice.voiceID(saved: bot?.callVoice, engine: .apple)))
         }
+    }
+
+    /// The persona that's on speaks in its voice: a cloned one (Sarvam's `voice_id`), a stock speaker, or the call's own.
+    /// A cloned voice that fails before any sound says that reply in the persona's speaker (`SarvamCallVoice`).
+    private func applyPersonaVoice(to sarvam: SarvamCallVoice) {
+        guard let base = baseSarvamVoice else { return }
+        guard let own = persona.voice, own.engine.hasPrefix("sarvam") else {
+            sarvam.setVoice(speaker: base.speaker, cloneVoiceID: nil, languageCode: base.language, pace: base.pace)
+            return
+        }
+        sarvam.setVoice(speaker: own.speaker ?? base.speaker, cloneVoiceID: own.cloneID, languageCode: own.language ?? base.language,
+                        pace: own.pace ?? base.pace)
+    }
+
+    /// A persona chosen in the call window, in Settings while the call runs, or by the owner's phrase: its style from the
+    /// next turn, its voice from the next line. It stays chosen for later calls.
+    func choosePersona(_ id: String, why: String = "chosen in the call window") {
+        guard isVellosOwnBot, state != .ended else { return }
+        let chosen = CallPersonaStore.all().first { $0.id == id } ?? .everyday
+        CallPersonaStore.setActive(chosen.id)
+        guard chosen.id != persona.id else { return }
+        persona = chosen
+        callLog("📞 Call: persona \(chosen.name) (\(why))")
+        if let sarvam = voice as? SarvamCallVoice { applyPersonaVoice(to: sarvam) }
+    }
+
+    /// The few words said in the new voice after the owner asked for it out loud.
+    private var personaAcknowledgement: String {
+        if persona.id == SpacePersona.defaultID { return "Okay, back to my usual voice." }
+        let isHindi = persona.id.contains("hindi") || persona.name.lowercased().contains("hindi")
+        return isHindi ? "Theek hai, ab Hindi mein baat karte hain." : "Alright, English it is."
+    }
+
+    /// What the voice is given for a line: a persona's voice gets its Hindi words in Devanagari (ClickyCore
+    /// `SpacePersona.voiceText`), so the cloned voice says them right; the line on screen stays as written.
+    private func voiceText(_ text: String) -> String {
+        guard voice is SarvamCallVoice, persona.voice != nil else { return text }
+        return persona.voiceText(text, script: .mixed)
     }
 
     private func use(voice newVoice: CallVoice) {
@@ -697,7 +755,7 @@ final class TheoCallSession: ObservableObject {
     private func speechStarted() {
         speechStartedAt = Date()
         speechEndedAt = nil
-        if (audio.isVoicePlaying || state == .speaking) && !isGroupMode {
+        if (audio.isVoicePlaying || state == .speaking) && !isGroupMode && !typedLineIsPlaying {
             // Talking over Vello's voice: it stops at once (the gate already wants a voice well above the speakers).
             // In a group a laugh or a "haan" over it is just people reacting: words decide there (`heardPartial`), so
             // Vello isn't cut off mid-sentence by every sound in the Space.
@@ -714,6 +772,8 @@ final class TheoCallSession: ObservableObject {
     /// The owner's words came in while Vello was still answering: if none of the answer was heard yet, the owner was just
     /// carrying on and the turn goes on as one; otherwise Vello stops.
     private func ownerWordsCameDuringTheAnswer() {
+        // A line the owner typed is said to the end, whoever talks over it (Speak mode).
+        if typedLineIsPlaying { return }
         // In a group the talk goes on while Vello writes: those words wait and go with the next turn. Starting the answer
         // over for each of them meant it came late or never (Air, 24 Nov, in an X Space).
         if isGroupMode, replyInProgress, !turnHasSounded, !audio.isVoicePlaying { return }
@@ -755,6 +815,7 @@ final class TheoCallSession: ObservableObject {
             lines[answerIndex].wasCut = true
         }
         if voiceWasPlaying { voiceLastStoppedAt = Date() }
+        typedLineIsPlaying = false
         voice?.stopNow()
         let screenReplyWasCut = replyInProgress && (replyIsScreenWork || replyHadBlock)
         if replyInProgress { brain?.interrupt() }
@@ -1035,6 +1096,22 @@ final class TheoCallSession: ObservableObject {
     private func takeTurn(_ words: String, lineID: UUID?, groupLines: [CallGroupMode.HeardLine]? = nil) {
         // Only the owner switches group mode by voice: someone else in the Space saying "group mode off" doesn't.
         let saidByTheOwner = groupLines.map { lines in lines.contains(where: \.isOwner) } ?? true
+        // A persona's own phrase ("hindi mein bolo", "english mein bolo") switches how Vello talks and sounds. A persona
+        // file can keep the switch to the owner ("switch_by": "boss"): in a group only the voice right at the Mac counts.
+        if isVellosOwnBot, let attempt = SpacePersonaSwitch.attempt(heard: words, personas: CallPersonaStore.all(), activeID: persona.id,
+                                                                     speaker: saidByTheOwner ? .boss : .other("someone in the group"),
+                                                                     returnPhrases: SpacePersona.callReturnPhrases) {
+            if let refused = attempt.refused {
+                callLog("📞 Call: persona switch to \(attempt.to) refused (\(refused))")
+            } else {
+                choosePersona(attempt.to, why: "the owner said so")
+                // Only the ask: a few words in the new voice and no turn for the brain. More words go on as a turn.
+                if words.split(whereSeparator: { $0.isWhitespace }).count <= Self.personaAskWords {
+                    sayWithoutThinking(personaAcknowledgement)
+                    return
+                }
+            }
+        }
         if saidByTheOwner, let groupCommand = CallGroupMode.command(in: words) {
             let turnOn = groupCommand == .start
             if turnOn != isGroupMode {
@@ -1091,6 +1168,40 @@ final class TheoCallSession: ObservableObject {
         ask(words, acknowledgesIfSlow: true, ownerWords: words)
     }
 
+    /// An utterance this short that switches the persona is only the ask ("Vello, hindi mein bolo").
+    static let personaAskWords = 6
+
+    // MARK: Speak mode and Repeat
+
+    /// Speak mode: the owner's typed line, said word for word (no brain) in the voice that's on, at once. Vello stops what
+    /// it was saying or writing, and nobody talking over the line cuts it off.
+    func sayTyped(_ text: String) {
+        let line = CallSaidHistory.cleaned(text)
+        guard state != .ended, !line.isEmpty else { return }
+        said.add(line, wasTyped: true)
+        sayNow(line, why: "typed")
+    }
+
+    /// Repeat: an earlier line said again, the same way as a typed one.
+    func repeatSaid(_ id: UUID) {
+        guard state != .ended, let entry = said.entry(id) else { return }
+        sayNow(entry.text, why: "repeated")
+    }
+
+    private func sayNow(_ line: String, why: String) {
+        if replyInProgress || audio.isVoicePlaying || state == .speaking || typedLineIsPlaying { bargeIn() }
+        typedSinceLastTurn.append(line)
+        if typedSinceLastTurn.count > CallSaidHistory.limit { typedSinceLastTurn.removeFirst(typedSinceLastTurn.count - CallSaidHistory.limit) }
+        pendingTurnTiming = nil
+        lines.append(Line(who: .theo, text: line, isLive: false))
+        state = .thinking
+        typedLineIsPlaying = true
+        callLog("📞 Call: saying a \(why) line (\(line.split(separator: " ").count) words) in \(persona.voice == nil ? voiceName : persona.name)")
+        let spoken = CallPrompt.speakable(line)
+        voice?.speak(voiceText(spoken.isEmpty ? line : spoken))
+        voice?.endOfTurn()
+    }
+
     /// Vello's name as the ears hear it: its own name and the usual mishearings.
     private var assistantNames: [String] {
         // Another bot also answers to a word of its name on its own ("Observer"), as people call it.
@@ -1128,7 +1239,7 @@ final class TheoCallSession: ObservableObject {
         pendingTurnTiming = nil
         lines.append(Line(who: .theo, text: text, isLive: false))
         state = .thinking
-        speak(text)
+        speak(text, remembers: false)
         voice?.endOfTurn()
     }
 
@@ -1169,7 +1280,11 @@ final class TheoCallSession: ObservableObject {
         theoLineID = line.id
         // A line from Sign to text: how to read sign glosses, on this turn only (SignGuessAsker.swift's SignedLineBrainNotes).
         let signedLineNote = ownerWords.flatMap(SignedLineBrainNotes.take(forMessage:)).map { "(\($0))\n\n" } ?? ""
-        let note = pendingLanguageNote + signedLineNote
+        // Lines the owner had Vello say (Speak mode, Repeat), and the persona's style and rules (none for the usual Vello).
+        let typedNote = CallTypedLine.brainNote(typedSinceLastTurn, owner: BotPrompts.ownerName).map { $0 + "\n" } ?? ""
+        typedSinceLastTurn = []
+        let personaNote = isVellosOwnBot ? persona.turnLines(standingNote: nil, stance: nil, tone: nil).map { $0 + "\n" }.joined() : ""
+        let note = pendingLanguageNote + signedLineNote + typedNote + personaNote
         pendingLanguageNote = ""
         brain.send(note + text, images: images, onDelta: { [weak self] delta in
             guard let self, self.turnNumber == turn, self.replyInProgress else { return }
@@ -1189,7 +1304,7 @@ final class TheoCallSession: ObservableObject {
             let speaksHindi = self.language == .hindi || self.language.meansHinglish
             let words = CallQuietLimit.acknowledgement(speaksHindi: speaksHindi, readsDevanagari: self.voice is SarvamCallVoice, turnNumber: turn)
             callLog("📞 Call: the answer is slow, saying a few words first")
-            self.speak(words)
+            self.speak(words, remembers: false)
         }
     }
 
@@ -1226,10 +1341,12 @@ final class TheoCallSession: ObservableObject {
         }
     }
 
-    private func speak(_ piece: String) {
+    /// `remembers`: kept for Repeat (an answer's lines; not the fixed few words like "one sec").
+    private func speak(_ piece: String, remembers: Bool = true) {
         let text = CallPrompt.speakable(piece)
         guard !text.isEmpty else { return }
-        voice?.speak(text)
+        if remembers, !CallGroupMode.saysPass(text) { said.add(text, wasTyped: false) }
+        voice?.speak(voiceText(text))
     }
 
     private func replyFinished(_ result: Result<String, Error>) {
@@ -1433,6 +1550,7 @@ final class TheoCallSession: ObservableObject {
 
     private func voiceFinished() {
         voiceLastStoppedAt = Date()
+        typedLineIsPlaying = false
         if state == .speaking || state == .thinking { state = .listening }
     }
 
@@ -1605,7 +1723,7 @@ final class TheoCallSession: ObservableObject {
         let words = CallPrompt.speakable(text)
         guard !words.isEmpty else { return }
         lines.append(Line(who: .theo, text: words, isLive: false))
-        voice?.speak(words)
+        voice?.speak(voiceText(words))
         if !replyInProgress { voice?.endOfTurn() }
     }
 
@@ -1653,6 +1771,12 @@ final class TheoCallSession: ObservableObject {
             "listenMode": isListenMode,
             "groupMode": isGroupMode,
             "holdingTurn": isHoldingTurn,
+            "persona": persona.id,
+            "personaName": persona.name,
+            "cloneVoice": (voice as? SarvamCallVoice)?.cloneVoiceID ?? "",
+            "speakMode": isSpeakMode,
+            "typedLinePlaying": typedLineIsPlaying,
+            "said": said.entries.map { ["id": $0.id.uuidString, "text": $0.text, "typed": $0.wasTyped] as [String: Any] },
             "lines": lines.map { ["who": $0.who == .addy ? "addy" : "theo", "text": $0.text, "live": $0.isLive, "cut": $0.wasCut, "heard": $0.wasOnlyHeard, "group": $0.isGroupTalk] as [String: Any] },
         ]
     }
